@@ -1,0 +1,137 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChatCircleDotsIcon } from "@phosphor-icons/react";
+import { Link, useParams } from "react-router";
+import { ApiError } from "../../lib/api";
+import { WorkspaceSidebar } from "../../components/workspace/WorkspaceSidebar";
+import { useAuth } from "../auth/hooks/authContext";
+import { ChatPanel } from "./ChatPanel";
+import { ConversationList } from "./ConversationList";
+import {
+  isConversationId, listAccounts, listConversations, type Account, type DeliveryUpdate, type Filters,
+} from "./api";
+import { accountName, latestStatus } from "./presentation";
+import { useCursorPages } from "./useCursorPages";
+import { useOutbox } from "./useOutbox";
+import { useRealtime } from "./useRealtime";
+import "./conversations.css";
+
+export function ConversationsPage() {
+  const { state, expireSession } = useAuth();
+  return state.status === "authenticated"
+    ? <Inbox key={state.user.id} name={state.user.full_name} onExpired={expireSession} />
+    : null;
+}
+
+function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
+  const { conversationId } = useParams();
+  const activeId = conversationId && isConversationId(conversationId) ? conversationId : undefined;
+  const [filters, setFilters] = useState<Filters>({ search: "", account: "", unread: "" });
+  const [search, setSearch] = useState("");
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accountsError, setAccountsError] = useState(false);
+  const [accountRevision, setAccountRevision] = useState(0);
+  const [deliveryUpdates, setDeliveryUpdates] = useState<DeliveryUpdate[]>([]);
+  const [revision, setRevision] = useState(0);
+  const workspace = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const value = search.trim();
+      setFilters((current) => current.search === value ? current : { ...current, search: value });
+    }, 240);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const element = workspace.current;
+    if (!viewport || !element) return;
+    const resize = () => {
+      if (viewport.scale === 1) {
+        element.style.setProperty("--inbox-viewport", `${viewport.height}px`);
+      }
+    };
+    resize();
+    viewport.addEventListener("resize", resize);
+    return () => viewport.removeEventListener("resize", resize);
+  }, []);
+
+  const onError = useCallback((error: unknown) => {
+    if (error instanceof ApiError && error.status === 401) onExpired();
+  }, [onExpired]);
+  const retryAccounts = () => setAccountRevision((current) => current + 1);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void listAccounts(signal).then((items) => {
+      if (signal.aborted) return;
+      setAccounts(items.sort((a, b) => accountName(a).localeCompare(accountName(b))));
+      setAccountsError(false);
+    }).catch((error: unknown) => {
+      if (signal.aborted) return;
+      onError(error);
+      setAccountsError(true);
+    });
+    return () => controller.abort();
+  }, [accountRevision, onError]);
+  const load = useCallback(
+    (cursor: string | null, signal: AbortSignal) => listConversations(filters, cursor, signal),
+    [filters],
+  );
+  const list = useCursorPages(JSON.stringify(filters), load, onError);
+  const outbox = useOutbox(onError, (id) => {
+    list.refresh();
+    if (activeId === id) setRevision((current) => current + 1);
+  });
+  const connected = useRealtime((changed) => {
+    if (!changed) retryAccounts();
+    list.refresh();
+    if (activeId && (!changed || changed.has(activeId))) setRevision((current) => current + 1);
+  }, onExpired, (update) => {
+    outbox.receive(update);
+    setDeliveryUpdates((current) => {
+      const previous = current.find((item) => item.messageId === update.messageId);
+      if (previous && latestStatus(previous.status, update.status) !== update.status) return current;
+      return [...current.filter((item) => item.messageId !== update.messageId).slice(-255), update];
+    });
+  });
+  const selected = list.snapshot?.items.find((item) => item.id === activeId);
+  const outgoing = activeId ? outbox.entries[activeId] : undefined;
+
+  return (
+    <div className="inbox workspace-shell" ref={workspace} data-chat={Boolean(activeId || conversationId)}>
+      <WorkspaceSidebar name={name} active="inbox" />
+      <ConversationList
+        activeId={activeId} accounts={accounts} filters={filters} search={search} connected={connected}
+        accountsError={accountsError} retryAccounts={retryAccounts}
+        conversations={list.snapshot?.items} error={list.error} hasMore={Boolean(list.snapshot?.next)}
+        loadingMore={Boolean(list.loadingMore)} onSearch={setSearch}
+        onFilters={(patch) => setFilters((current) => ({ ...current, ...patch }))}
+        loadMore={list.more} retry={list.refresh}
+      />
+      <main className="inbox-main">
+        {activeId ? (
+          <ChatPanel
+            key={activeId} id={activeId} preview={selected} revision={revision}
+            confirmed={outgoing?.messages} sending={outgoing?.sending}
+            uploadProgress={outgoing?.uploadProgress} sendAttachment={outbox.sendAttachment}
+            deliveryUpdates={deliveryUpdates.filter((item) => item.conversationId === activeId)}
+            reconcile={outbox.reconcile}
+            unconfirmed={Boolean(outgoing?.unconfirmed)} sendError={outgoing?.error}
+            onError={onError} onRead={list.refresh} send={outbox.send} checkSend={outbox.checkSend}
+          />
+        ) : (
+          <div className="inbox-empty inbox-empty--chat">
+            <span className="inbox-empty-mark">
+              <ChatCircleDotsIcon size={38} weight="duotone" aria-hidden="true" />
+            </span>
+            <h2>{conversationId ? "Conversation not found" : "Open a conversation"}</h2>
+            {conversationId
+              ? <Link to="/conversations">Back to conversations</Link>
+              : <p>Choose a conversation to read messages and reply.</p>}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

@@ -1,0 +1,381 @@
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+from sqlalchemy.orm import Session
+
+from app.conversations.models import Message, MessageAttachment, MessageStatus
+from app.conversations.queries import (
+    get_outgoing_by_key,
+    get_outgoing_target,
+    insert_pending_message,
+    latest_inbound_at,
+    link_waiting_replies,
+    lock_outgoing_for_delivery,
+    lock_outgoing_message,
+    outgoing_status_exists,
+    record_outgoing_activity,
+)
+from app.conversations.schemas import OutgoingMessage, OutgoingStatus
+from app.core.config import WhatsAppSettings
+from app.realtime.schemas import (
+    ConversationEvent,
+    ConversationEventData,
+    MessageEvent,
+    MessageEventData,
+)
+from app.realtime.service import EventBatch, event_transaction
+from app.whatsapp.client import WhatsAppAPIError, WhatsAppCloudClient
+from app.whatsapp.media import MediaFile, MediaStorage
+from app.whatsapp.media_queries import owned_attachment
+from app.whatsapp.models import WhatsAppAccount
+from app.whatsapp.schemas import DELIVERY_STATUSES, WebhookStatus
+
+STATUS_ORDER = {"pending": 0, "sent": 1, "failed": 2, "delivered": 3, "read": 4}
+
+
+class ConversationNotFound(Exception):
+    pass
+
+
+class OutgoingMessageForbidden(Exception):
+    pass
+
+
+class MessagingWindowClosed(Exception):
+    pass
+
+
+class IdempotencyConflict(Exception):
+    pass
+
+
+def _replay(
+    message: Message,
+    content: str | None,
+    message_type: str,
+    signature: dict[str, object] | None,
+) -> OutgoingMessage:
+    if (
+        message.content != content
+        or message.message_type != message_type
+        or (message.provider_metadata or {}).get("upload") != signature
+    ):
+        raise IdempotencyConflict
+    return OutgoingMessage.model_validate(message)
+
+
+def send_text(
+    db: Session,
+    client: WhatsAppCloudClient,
+    settings: WhatsAppSettings,
+    *,
+    user_id: UUID,
+    conversation_id: UUID,
+    key: UUID,
+    content: str,
+) -> tuple[OutgoingMessage, bool]:
+    return _send_outgoing(
+        db,
+        client,
+        settings,
+        user_id=user_id,
+        conversation_id=conversation_id,
+        key=key,
+        content=content,
+    )
+
+
+def send_attachment(
+    db: Session,
+    client: WhatsAppCloudClient,
+    settings: WhatsAppSettings,
+    storage: MediaStorage,
+    *,
+    user_id: UUID,
+    conversation_id: UUID,
+    key: UUID,
+    media: MediaFile,
+    caption: str | None,
+) -> tuple[OutgoingMessage, bool]:
+    return _send_outgoing(
+        db,
+        client,
+        settings,
+        user_id=user_id,
+        conversation_id=conversation_id,
+        key=key,
+        content=caption,
+        media=media,
+        storage=storage,
+    )
+
+
+def _send_outgoing(
+    db: Session,
+    client: WhatsAppCloudClient,
+    settings: WhatsAppSettings,
+    *,
+    user_id: UUID,
+    conversation_id: UUID,
+    key: UUID,
+    content: str | None,
+    media: MediaFile | None = None,
+    storage: MediaStorage | None = None,
+) -> tuple[OutgoingMessage, bool]:
+    message_type = media.type if media else "text"
+    signature = None
+    if media:
+        signature = {
+            "sha256": media.source_sha256 or media.sha256,
+            "mime": media.mime,
+            "filename": media.filename,
+            "voice": media.voice,
+        }
+    attachment_id = None
+    scope = {"user_id": user_id, "conversation_id": conversation_id}
+    with event_transaction(db) as events:
+        target = get_outgoing_target(db, **scope)
+        if target is None:
+            raise ConversationNotFound
+        existing = get_outgoing_by_key(db, **scope, key=key)
+        if existing is not None:
+            return _replay(existing, content, message_type, signature), False
+
+        account, contact = target
+        if (
+            not account.is_active
+            or account.waba_id != settings.waba_id
+            or account.phone_number_id != settings.phone_number_id
+            or contact.whatsapp_id != settings.authorized_recipient
+        ):
+            raise OutgoingMessageForbidden
+        now = datetime.now(UTC)
+        inbound_at = latest_inbound_at(db, **scope)
+        if inbound_at is None or not now - timedelta(hours=24) < inbound_at <= now:
+            raise MessagingWindowClosed
+
+        message = insert_pending_message(
+            db,
+            **scope,
+            key=key,
+            content=content,
+            timestamp=now,
+            message_type=message_type,
+            provider_metadata={"upload": signature} if signature else None,
+        )
+        if message is None:
+            # A concurrent request reserved the key and committed before this insert returned.
+            existing = get_outgoing_by_key(db, **scope, key=key)
+            if existing is None:
+                raise IdempotencyConflict
+            return _replay(existing, content, message_type, signature), False
+        message_id = message.id
+        if media is not None and storage is not None:
+            attachment_id = uuid4()
+            db.add(
+                MessageAttachment(
+                    id=attachment_id,
+                    user_id=user_id,
+                    message_id=message_id,
+                    media_type=media.type,
+                    mime_type=media.mime,
+                    filename=media.filename,
+                    file_size=media.size,
+                    storage_path=attachment_id.hex,
+                )
+            )
+        db.add(
+            MessageStatus(
+                user_id=user_id, message_id=message_id, status="pending", event_timestamp=now
+            )
+        )
+        events.append(
+            (
+                user_id,
+                MessageEvent(
+                    type="message.status_updated",
+                    data=MessageEventData(
+                        conversation_id=conversation_id,
+                        message_id=message_id,
+                        idempotency_key=key,
+                        status="pending",
+                    ),
+                ),
+            )
+        )
+        events.append(
+            (
+                user_id,
+                ConversationEvent(
+                    type="conversation.updated",
+                    data=ConversationEventData(conversation_id=conversation_id),
+                ),
+            )
+        )
+        if media is not None and storage is not None and attachment_id is not None:
+            # Validate all pending writes before promoting the temporary file.
+            # Keep it in place if the subsequent commit outcome is unknown.
+            db.flush()
+            media.path.replace(storage.path(attachment_id))
+
+    # The durable reservation is committed before the request leaves the process.
+    uploading = media is not None
+    try:
+        if media is not None and storage is not None and attachment_id is not None:
+            stored = replace(media, path=storage.path(attachment_id))
+            media_id = client.upload_media(stored)
+            with db.begin():
+                attachment = owned_attachment(db, user_id=user_id, attachment_id=attachment_id)
+                if attachment is None:
+                    raise OSError("Stored attachment is no longer available.")
+                attachment.media_id = media_id
+            uploading = False
+            provider_id = client.send_media(media, media_id, caption=content, message_id=message_id)
+        else:
+            provider_id = client.send_text(content or "", message_id=message_id)
+    except (WhatsAppAPIError, OSError) as error:
+        with event_transaction(db) as events:
+            message = lock_outgoing_message(db, **scope, message_id=message_id)
+            if message.status == "pending" and (
+                uploading or (isinstance(error, WhatsAppAPIError) and _is_definite_rejection(error))
+            ):
+                details: dict[str, object] = {"stage": "upload"} if uploading else {}
+                if isinstance(error, WhatsAppAPIError):
+                    details.update(
+                        {
+                            "http_status": error.status_code,
+                            "meta_code": error.code,
+                            "meta_subcode": error.subcode,
+                        }
+                    )
+                _record_status(
+                    db,
+                    message,
+                    "failed",
+                    datetime.now(UTC),
+                    details,
+                    events=events,
+                )
+            # No resend after a timeout, transport error or uncertain response. A
+            # signed delivery event can recover the provider ID using the callback ID.
+            return OutgoingMessage.model_validate(message), True
+
+    with event_transaction(db) as events:
+        message = lock_outgoing_message(db, **scope, message_id=message_id)
+        if message.whatsapp_message_id is None:
+            _bind_provider_id(db, message, provider_id)
+        if message.status == "pending":
+            _record_status(db, message, "sent", datetime.now(UTC), events=events)
+        return OutgoingMessage.model_validate(message), True
+
+
+def _is_definite_rejection(error: WhatsAppAPIError) -> bool:
+    status = error.status_code
+    return error.code is not None and status is not None and 400 <= status < 500 and status != 408
+
+
+def apply_delivery_status(
+    db: Session,
+    account: WhatsAppAccount,
+    event: WebhookStatus,
+    *,
+    events: EventBatch | None = None,
+) -> None:
+    if event.status not in DELIVERY_STATUSES:
+        return
+    try:
+        callback_id = (
+            UUID(event.biz_opaque_callback_data) if event.biz_opaque_callback_data else None
+        )
+    except ValueError:
+        callback_id = None
+    message = lock_outgoing_for_delivery(
+        db,
+        user_id=account.user_id,
+        account_id=account.id,
+        provider_id=event.id,
+        callback_id=callback_id,
+        recipient_id=event.recipient_id,
+    )
+    if message is None:
+        return
+    if message.whatsapp_message_id is None:
+        _bind_provider_id(db, message, event.id)
+    if outgoing_status_exists(
+        db,
+        user_id=message.user_id,
+        message_id=message.id,
+        status=event.status,
+        timestamp=event.timestamp,
+    ):
+        return
+    details = {"meta_codes": [error.code for error in event.errors]} if event.errors else None
+    _record_status(db, message, event.status, event.timestamp, details, events=events)
+
+
+def _bind_provider_id(db: Session, message: Message, provider_id: str) -> None:
+    message.whatsapp_message_id = provider_id
+    link_waiting_replies(
+        db,
+        user_id=message.user_id,
+        conversation_id=message.conversation_id,
+        message_id=message.id,
+        whatsapp_message_id=provider_id,
+    )
+
+
+def _record_status(
+    db: Session,
+    message: Message,
+    status: OutgoingStatus,
+    timestamp: datetime,
+    error_details: dict[str, object] | None = None,
+    *,
+    events: EventBatch | None = None,
+) -> None:
+    db.add(
+        MessageStatus(
+            user_id=message.user_id,
+            message_id=message.id,
+            status=status,
+            event_timestamp=timestamp,
+            error_details=error_details,
+        )
+    )
+    previous = message.status
+    if STATUS_ORDER[status] <= STATUS_ORDER.get(previous, -1):
+        return
+    accepted = status in ("sent", "delivered", "read")
+    activity_changed = previous in ("pending", "failed") and accepted
+    if activity_changed:
+        record_outgoing_activity(
+            db,
+            user_id=message.user_id,
+            conversation_id=message.conversation_id,
+            timestamp=message.message_timestamp,
+        )
+    message.status = status
+    if events is None:
+        return
+
+    data = MessageEventData(
+        conversation_id=message.conversation_id,
+        message_id=message.id,
+        idempotency_key=message.idempotency_key,
+        status=status,
+    )
+    if previous == "pending" and accepted:
+        events.append((message.user_id, MessageEvent(type="message.sent", data=data)))
+    if status != "sent":
+        events.append((message.user_id, MessageEvent(type="message.status_updated", data=data)))
+    if activity_changed:
+        events.append(
+            (
+                message.user_id,
+                ConversationEvent(
+                    type="conversation.updated",
+                    data=ConversationEventData(conversation_id=message.conversation_id),
+                ),
+            )
+        )

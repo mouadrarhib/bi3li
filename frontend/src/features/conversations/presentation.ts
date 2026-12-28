@@ -1,0 +1,65 @@
+import type { Account, Conversation, DeliveryUpdate, Message } from "./api";
+import { ApiError } from "../../lib/api";
+
+const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const full = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+export function formatTime(value: string) { return time.format(new Date(value)); }
+export function formatDay(value: string) { return day.format(new Date(value)); }
+export function fullTime(value: string) { return full.format(new Date(value)); }
+export function activityLabel(value: string) {
+  const stamp = new Date(value);
+  return stamp.toDateString() === new Date().toDateString() ? time.format(stamp) : date.format(stamp);
+}
+
+export function contactName(item: Conversation) {
+  return item.contact.name?.trim() || item.contact.phone;
+}
+
+export function accountName(account: Account) {
+  return account.name?.trim() || account.phone;
+}
+
+export function errorText(error: unknown, fallback: string) {
+  if (error instanceof ApiError && error.status === 404) return "This conversation is no longer available.";
+  if (error instanceof TypeError) return "Couldn’t connect to Bi3Li. Check your connection and try again.";
+  return fallback;
+}
+
+const deliveryOrder = ["pending", "sent", "failed", "delivered", "read"];
+
+export function latestStatus(current: string, incoming: string) {
+  return deliveryOrder.indexOf(incoming) > deliveryOrder.indexOf(current) ? incoming : current;
+}
+
+export function messageKey(message: Message) {
+  return message.idempotencyKey ? `send:${message.idempotencyKey}` : message.id;
+}
+
+export function mergedMessages(history: Message[], local: Message[], updates: DeliveryUpdate[]) {
+  const byKey = new Map<string, Message>();
+  const localById = new Map<string, Message>();
+  for (const message of local) {
+    byKey.set(messageKey(message), message);
+    localById.set(message.id, message);
+  }
+  for (const message of history) {
+    const key = messageKey(message);
+    const sent = byKey.get(key) ?? localById.get(message.id);
+    if (sent) byKey.delete(messageKey(sent));
+    byKey.set(key, sent ? { ...message, status: latestStatus(message.status, sent.status) } : message);
+  }
+  const statuses = new Map(updates.map((update) => [update.messageId, update.status]));
+  return Array.from(byKey.values(), (message) => {
+    const status = statuses.get(message.id);
+    return status ? { ...message, status: latestStatus(message.status, status) } : message;
+  }).sort((a, b) => {
+    // The API serializes UTC timestamps with up to six fractional digits.
+    const instant = Date.parse(a.timestamp) - Date.parse(b.timestamp);
+    if (instant) return instant;
+    const fraction = (value: string) => Number((value.match(/\.(\d+)/)?.[1] ?? "").padEnd(6, "0"));
+    return fraction(a.timestamp) - fraction(b.timestamp) || a.id.localeCompare(b.id);
+  });
+}

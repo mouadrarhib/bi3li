@@ -132,7 +132,8 @@ npm run dev
 
 Open [http://localhost:5173](http://localhost:5173). Vite forwards same-origin
 `/api` requests to FastAPI on port `8002`. The frontend restores an existing
-session with `/api/v1/auth/me`, then opens the protected dashboard or sign-in.
+session with `/api/v1/auth/me`, then opens Conversations or sign-in. Use
+**Account** in the inbox navigation to open the account-security dashboard.
 
 ### Frontend authentication
 
@@ -156,7 +157,7 @@ download or copy them.
    credentials feedback, and that submitting twice does not create duplicate requests.
 2. Sign in to a new account, scan the QR code in an authenticator app, verify
    a six-digit code, and copy or download the six recovery codes. Select
-   **Done** to open the dashboard, then reload to confirm session restoration.
+   **Done** to open Conversations, then reload to confirm session restoration.
 3. Verify MFA with **Remember this browser** enabled. Sign out normally and
    sign in again to confirm MFA is skipped. Use **Forget this browser on sign
    out** to confirm the next login asks for MFA again.
@@ -400,3 +401,547 @@ cd backend
 source .venv/bin/activate
 python -m pytest tests/unit/auth
 ```
+
+## WhatsApp conversation database (Milestone 2.1)
+
+From `backend/` with the virtual environment active, apply revision
+`82ad4bced3aa` and check it against the models:
+
+```bash
+alembic upgrade head
+alembic current --check-heads
+alembic check
+python -m pytest tests/unit/whatsapp tests/unit/contacts tests/unit/conversations
+```
+
+- `app.whatsapp` stores multiple numbers per user. A WhatsApp phone number ID
+  identifies a single connected number. There are no credential fields.
+- `app.contacts` stores one contact per user and WhatsApp ID. `app.conversations`
+  stores one conversation per account and contact. Composite foreign keys enforce
+  ownership for accounts, contacts, messages, status events, and attachments.
+  Replies must reference a message in the same conversation.
+- Messages support text, image, audio, video, document, and template types.
+  Supplied WhatsApp message IDs must be unique. Outbound messages can be stored
+  before a provider ID is assigned. Store only non-secret data in JSONB provider
+  metadata and error details; attachment paths are storage references.
+- Timestamps use PostgreSQL `TIMESTAMP WITH TIME ZONE`; the app's database
+  connections use UTC. Conversation lists are newest-first with empty threads
+  last. For the next message page, pass the last row's `(message_timestamp, id)`
+  to `list_messages` as `before`. Both sorts have matching indexes.
+
+The migration only adds tables and indexes. Downgrading this revision deletes
+the six new tables and their data.
+
+## WhatsApp Cloud API connection (Milestone 2.2)
+
+Set these values in your existing `backend/.env`:
+
+| Variable | Value |
+| --- | --- |
+| `META_ACCESS_TOKEN` | Meta access token with `whatsapp_business_management` and access to the configured WhatsApp Business Account. |
+| `META_APP_SECRET` | App secret from the Meta app dashboard. |
+| `META_VERIFY_TOKEN` | Private verification token you choose. |
+| `META_WABA_ID` | WhatsApp Business Account ID (digits). |
+| `META_PHONE_NUMBER_ID` | Meta's phone number ID (digits). |
+| `META_DISPLAY_NUMBER` | The account's display phone number with country code. |
+| `META_AUTHORIZED_RECIPIENT` | Authorized recipient's phone number with country code. |
+| `META_API_VERSION` | Supported Graph API version in `vNN.N` format. |
+
+Keep the access token, app secret, and verification token private. Phone numbers
+can include a leading `+` and formatting spaces, hyphens, periods, or parentheses.
+The connection check validates all eight settings locally. Only the access token
+is sent as a credential; the app secret, verification token, and authorized
+recipient are not verified by Meta in this milestone.
+
+Run the mocked unit tests from `backend/` with the virtual environment active:
+
+```bash
+python -m pytest
+```
+
+Run the live check separately from the same directory. It doesn't require
+PostgreSQL:
+
+```bash
+python -m app.cli check-whatsapp
+```
+
+The command uses read-only Graph API requests to verify the WABA ID, find the
+phone number ID within that account, and compare the normalized display number.
+It exits `0` when all three match or `1` for invalid configuration, a mismatch,
+or a connection failure. It never prints credentials or changes the Meta account.
+
+## WhatsApp webhook (Milestone 2.3)
+
+Configure the Meta settings in `backend/.env` as above. The webhook uses
+`META_VERIFY_TOKEN` for the GET challenge and `META_APP_SECRET` to authenticate
+POST bodies. Meta and Bi3Li must use the same verification token; keep both
+values private.
+
+From `backend/`, with the virtual environment active, apply migrations and
+associate the Meta test number with an existing active Bi3Li user:
+
+```bash
+alembic upgrade head
+python -m app.cli associate-whatsapp --email user@example.com
+```
+
+The command checks the configured identity against Meta with read-only requests
+and requires you to type `yes` before it writes the association. Running it
+again for the same active association is safe. It cannot transfer a number to
+another user.
+
+### Cloudflare Tunnel
+
+Start the backend from `backend/` on the same machine as `cloudflared`:
+
+```bash
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8002 --no-proxy-headers --no-access-log
+```
+
+In the Cloudflare dashboard, open **Networking → Tunnels**, select the existing
+tunnel, and add or edit a **Published application** on its **Routes** tab:
+
+| Setting | Value |
+| --- | --- |
+| Public hostname | `webhook.mouadrarhib.com` |
+| Path (regular expression) | `^/api/v1/whatsapp/webhook$` |
+| Service URL | `http://localhost:8002` |
+
+If the form has separate **Type** and **URL** fields, select **HTTP** and
+enter `localhost:8002` in the URL field. If it has a single **Service URL**
+field, enter `http://localhost:8002`. Keep the webhook path in the **Path**
+field. The public callback uses HTTPS; the local backend uses HTTP.
+
+Keep the existing connector running. The route forwards the full path to
+FastAPI. Remove any broader route for this hostname that points to Bi3Li.
+If the tunnel is locally managed, use the same `hostname`, `path`, and
+`service` in its existing `ingress` rules, before the catch-all rule.
+
+To restrict this hostname at the edge as well, open **Security rules** for
+`mouadrarhib.com` and create a WAF custom rule with action **Block** using
+this expression:
+
+```text
+(http.host eq "webhook.mouadrarhib.com" and
+ (http.request.uri.path ne "/api/v1/whatsapp/webhook" or
+  not (http.request.method in {"GET" "POST"})))
+```
+
+Only GET and POST to the webhook should reach Bi3Li through this hostname.
+Do not require a Cloudflare Access login or browser challenge for the callback:
+Meta authenticates with the configured verify token and POST signature. Keep
+request inspection and logs that capture query strings or bodies disabled;
+Meta sends the verify token in the GET query string.
+
+### Meta verification and manual testing
+
+1. Confirm the path restriction without sending any credentials:
+   `curl -i https://webhook.mouadrarhib.com/api/v1/health` should be blocked
+   (`403` with the WAF rule), never returning Bi3Li's health response.
+2. In the Meta app dashboard under **WhatsApp → Configuration**, set the
+   callback URL to `https://webhook.mouadrarhib.com/api/v1/whatsapp/webhook`
+   and enter the value of `META_VERIFY_TOKEN` from `backend/.env`. Click
+   **Verify and save**. Bi3Li returns Meta's challenge as plain text when
+   the mode and token match. Then subscribe to the **messages** webhook field
+   for the test WhatsApp Business Account.
+3. From your Meta-authorized test recipient's WhatsApp app, manually send a
+   text to the test display number, then send a reply or an image. Check in
+   PostgreSQL that the contact and conversation belong to the associated user,
+   the inbound messages exist, and each message increased `unread_count` once.
+   Check `messages.reply_to_id` for a reply to a stored message in that
+   conversation, and `message_attachments` for media metadata. No media is
+   downloaded.
+4. If a delivery is retried, verify that the same WhatsApp message ID still
+   appears once and did not increment unread again. Unsupported message types
+   and events for unassociated numbers are acknowledged without writing inbound
+   messages.
+
+Run the mocked backend unit tests with `python -m pytest` from `backend/`.
+
+## Outgoing WhatsApp text (Milestone 2.4)
+
+From `backend/`, apply the migration with `alembic upgrade head` before
+starting the backend with this milestone. The configured Meta test number
+must be associated with your Bi3Li user, the access token must have
+`whatsapp_business_messaging`, and the Meta **messages** webhook subscription
+must remain active for delivery and read updates.
+
+`POST /api/v1/conversations/{conversation_id}/messages` accepts a JSON
+`content` string (1–4,096 characters, nonblank) and requires a UUID
+`Idempotency-Key` header, a signed-in Bi3Li session cookie, and a trusted
+`Origin`. Sending is restricted to the configured WhatsApp account and
+`META_AUTHORIZED_RECIPIENT`. The conversation must belong to the signed-in
+user and have received an inbound message less than 24 hours ago. Sending
+does not extend that window or increment unread counts.
+
+### Manual send and delivery check
+
+1. From the configured authorized recipient's WhatsApp app, send a text to
+   the Meta test number. Find the new or updated conversation ID in PostgreSQL
+   for the associated Bi3Li user. Use a valid `bi3li_session` cookie for that
+   user in your API client.
+2. Send one request to the **local** backend. This example assumes a private
+   curl cookie jar containing the local session and the default trusted
+   development origin. Save the key to retry this same request.
+
+   ```bash
+   export CONVERSATION_ID='<conversation UUID>'
+   export COOKIE_JAR='<private path to your curl cookie jar>'
+   KEY=$(uuidgen)
+   curl -i --cookie "$COOKIE_JAR" \
+     -H 'Origin: http://localhost:5173' \
+     -H "Idempotency-Key: $KEY" \
+     -H 'Content-Type: application/json' \
+     --data '{"content":"Bi3Li manual test"}' \
+     "http://localhost:8002/api/v1/conversations/$CONVERSATION_ID/messages"
+   ```
+
+3. Expect `201` with `status: sent` when Meta accepts the message. Repeat
+   exactly the same request with the same key: `200` returns the existing
+   message ID and current status without sending again. The same key with
+   different text returns `409`; use a fresh key for each intentional new
+   message.
+4. Check that the text arrives and open it on the recipient's phone. Inspect
+   `messages.status` and `message_statuses` for the returned Bi3Li message ID.
+   Meta's signed webhooks update delivery status to `delivered` or `read`
+   when reported, or record `failed`. Duplicate callbacks do not add another
+   history entry, and late callbacks do not downgrade `read` or `delivered`.
+
+A definite Meta rejection returns `502` with a persisted `failed` message. A
+timeout or other uncertain outcome returns `202` with `pending`. Reuse the
+same key to inspect the saved result; do not use a new key to retry an
+uncertain delivery, since Meta may already have accepted it. Bi3Li does not
+automatically resend pending messages.
+
+## Conversation history (Milestone 2.5)
+
+From `backend/`, run `alembic upgrade head` before starting the backend. The
+migration adds a version for safe unread updates and an index for
+account-filtered conversation lists.
+
+All endpoints below require a valid `bi3li_session` cookie. Conversation
+details, history, and mark-as-read return `404` for missing conversations
+and for conversations owned by another user.
+
+| Endpoint | Behavior |
+| --- | --- |
+| `GET /api/v1/conversations` | Lists the user's conversations by latest activity, with empty conversations last. Includes contact and WhatsApp account details, the latest stored message preview, `unread_count`, and `read_version`. |
+| `GET /api/v1/conversations/{conversation_id}` | Returns the same details for one conversation. |
+| `GET /api/v1/conversations/{conversation_id}/messages` | Returns newest messages first, including direction, content, current status, reply previews, and attachment metadata. The message ID breaks timestamp ties. |
+| `POST /api/v1/conversations/{conversation_id}/read` | Clears the local unread count using the `read_version` the client saw. Returns `204`, or `409` if a newer inbound message arrived. Requires a trusted `Origin`. |
+
+The conversation list accepts `account_id` (Bi3Li's WhatsApp account UUID),
+`unread=true` or `unread=false`, and `search` (case-insensitive substring
+of the contact's name or phone number). Combine filters as needed.
+
+Both lists accept `limit` (default `30`, maximum `100`) and return
+`{"items": [...], "next_cursor": "...", "has_more": true}`. Use `next_cursor`
+as the `cursor` parameter on the same list with the same filters. A
+`null` cursor and `has_more: false` mean there are no older results. Invalid
+or mismatched cursors return `422`.
+
+Examples using a private curl cookie jar with a local session:
+
+```bash
+BASE=http://localhost:8002/api/v1/conversations
+curl --cookie "$COOKIE_JAR" --get "$BASE" \
+  --data-urlencode "account_id=$ACCOUNT_ID" \
+  --data-urlencode 'unread=true' \
+  --data-urlencode 'search=Example'
+
+curl --cookie "$COOKIE_JAR" "$BASE/$CONVERSATION_ID"
+curl --cookie "$COOKIE_JAR" "$BASE/$CONVERSATION_ID/messages?limit=30"
+
+# Set NEXT_CURSOR to the value returned by the previous messages page.
+curl --cookie "$COOKIE_JAR" --get "$BASE/$CONVERSATION_ID/messages" \
+  --data-urlencode "cursor=$NEXT_CURSOR"
+
+# Example: the conversation details returned read_version 7.
+curl -i --cookie "$COOKIE_JAR" "$BASE/$CONVERSATION_ID/read" \
+  -H 'Origin: http://localhost:5173' \
+  -H 'Content-Type: application/json' \
+  --data '{"read_version":7}'
+```
+
+Opening a conversation or fetching messages does not clear unread counts.
+After a `409`, refresh the details and newest messages before marking the
+updated conversation as read.
+
+## Real-time updates (Milestone 2.6)
+
+From `backend/` with the virtual environment active, install the WebSocket
+transport dependency and run one backend worker:
+
+```bash
+python -m pip install -e '.[test]'
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8002 --workers 1 \
+  --no-proxy-headers --no-access-log --ws auto --ws-max-size 1024 \
+  --ws-ping-interval 20 --ws-ping-timeout 20
+```
+
+Connect to `ws://localhost:8002/api/v1/ws` locally. The handshake requires the
+existing `bi3li_session` cookie and exactly one trusted `Origin` from
+`BI3LI_AUTH_CSRF_TRUSTED_ORIGINS` (including the existing development defaults).
+Do not put session credentials in the URL. The socket is receive-only;
+browsers answer the native WebSocket heartbeat automatically.
+
+Each authenticated connection receives updates only for its user, including
+when several tabs or devices are connected. Session checks run before sending
+an event and at least every 15 seconds while idle, without extending the
+session lifetime. Invalid, expired, or revoked sessions are rejected or closed
+with policy code `1008`. A slow connection whose queue fills is closed with
+`1013`; reconnect and refresh through REST.
+
+Events are sent only after the database transaction commits. Every event has
+an `event_id` (UUID), `type`, UTC `timestamp`, and `data`. For example:
+
+```json
+{
+  "event_id": "692257ab-04fa-4edf-9583-b85b316a8bcb",
+  "type": "message.status_updated",
+  "timestamp": "2026-12-28T12:00:00Z",
+  "data": {
+    "conversation_id": "2b8aaf00-68d3-477a-a3d6-cf35062b5bd1",
+    "message_id": "161ea4fe-e60b-447e-8ef2-344fc3935db7",
+    "status": "delivered"
+  }
+}
+```
+
+| Type | When it's sent |
+| --- | --- |
+| `message.received` | A new inbound message was saved. |
+| `message.sent` | Meta first confirmed an outgoing send. |
+| `message.status_updated` | An outgoing message was saved as `pending` or advanced to `delivered`, `read`, or `failed`. |
+| `conversation.created` | An inbound message created a conversation. |
+| `conversation.updated` | Inbound or outgoing activity changed an existing conversation. |
+| `conversation.read` | An explicit mark-as-read request succeeded. |
+
+Message events carry `conversation_id`, `message_id`, `status`, and
+`idempotency_key` (null for inbound and older messages without a key).
+Conversation events carry `conversation_id`. Fetch details and message text
+through the existing authenticated REST endpoints.
+
+### Manual WebSocket test
+
+1. Sign in locally. In the browser console of a tab on a trusted origin
+   (for example `http://localhost:5173`), open the socket:
+
+   ```js
+   const updates = new WebSocket("ws://localhost:8002/api/v1/ws");
+   updates.onmessage = ({ data }) => console.log(JSON.parse(data));
+   updates.onclose = ({ code }) => console.log("WebSocket closed:", code);
+   ```
+
+2. Open a second signed-in tab and repeat. Manually send an inbound WhatsApp
+   test message, use the Milestone 2.4 REST send example for a reply, or mark
+   the conversation as read. Both tabs for that user should receive the
+   corresponding notifications. A separate session for a different user
+   should receive none of them.
+3. Close one tab and confirm the other still receives events. Log out using
+   the session that owns the remaining socket and confirm it closes by the
+   next session check.
+4. Reconnect after signing back in and refresh `GET /api/v1/conversations`
+   and `GET /api/v1/conversations/{conversation_id}/messages`. If you loaded
+   older pages before disconnecting, refresh the newest page first. PostgreSQL
+   is the source of truth: the in-memory stream does not replay events missed
+   during a disconnect or restart, and events from concurrent requests may
+   arrive out of order.
+
+The public WhatsApp callback can remain restricted to the webhook path;
+connect to the WebSocket on the local backend for this milestone.
+
+## Conversations UI (Milestones 2.7 and 2.8)
+
+Apply the backend migrations and start the single-worker backend with WebSockets
+enabled as described above. Start Vite, sign in, and open `/conversations`.
+Desktop shows the workspace navigation, conversation list, and chat together.
+On mobile, selecting a conversation opens a full-screen chat with a back button.
+
+Vite forwards `/api/v1/ws` to the local backend while preserving the browser's
+origin and existing session cookie. Updates are notifications: the UI refreshes
+the affected data over REST and refreshes again after reconnecting. The inbox
+uses real conversation and message data throughout.
+
+- The account filter loads every account you own, including accounts that have
+  no conversations.
+- If a send is unconfirmed, use **Check send** in the same inbox session.
+  It reuses the original idempotency key. The inbox reconciles the pending
+  message with the canonical ID from REST history, the send response, or a
+  WebSocket update. The backend's test-recipient and 24-hour rules apply.
+- The UI displays attachment metadata only. It does not download attachments.
+
+### Manual checklist
+
+1. Sign in and open Conversations at widths of 360, 390, 430, 768, and 1440 px.
+   Check loading, empty, error, and expired-session states.
+2. Search by contact name or number, switch unread and account filters, and
+   scroll through multiple list pages. Open a conversation and load older
+   messages without losing your scroll position.
+3. Send a test text manually and check pending, sent, delivered, read, and
+   failed states as applicable. Confirm a retried request produces one message.
+4. Receive a message while at the bottom and again while reading older
+   messages. Confirm only the first case scrolls to the newest message. Open
+   and mark a conversation read, and check that newer unread messages are
+   preserved if they arrive during the read update.
+5. With two signed-in tabs or devices, check that new messages, status changes,
+   and unread counts agree. Disconnect one client, make another change, then
+    reconnect and confirm the missed update is restored from REST.
+
+## WhatsApp accounts and message synchronization (Milestone 2.9)
+
+With a signed-in session, `GET /api/v1/whatsapp/accounts` returns an array
+containing `id`, `phone_number`, `display_name`, and `is_active` for each
+WhatsApp account you own. `is_active` is the stored connection state in
+Bi3Li; this endpoint does not check Meta live. Accounts are returned even
+if they have no conversations. An account with no conversations can be
+selected in the inbox and shows an empty result.
+
+Send responses, conversation message history, and outgoing WebSocket events
+include `idempotency_key`. The key is null for inbound messages and older
+outgoing messages that were stored without one. A repeated send with the same
+key and content returns the saved message without sending again. Reusing the
+key with different content returns `409`.
+
+To check synchronization manually, open the same conversation in two tabs.
+Send a text in one tab and check that the pending bubble becomes the saved
+message rather than appearing twice. Confirm delivery updates don't revert
+to earlier statuses. If a send is unconfirmed, use **Check send** to retry
+with the original key.
+
+## WhatsApp media (Milestone 2.10)
+
+Install the updated backend dependencies (`python -m pip install -e '.[test]'`)
+and install FFmpeg so `ffprobe` is on `PATH`. On Fedora, `ffmpeg-free` provides
+it. Apply `alembic upgrade head` and restart the single-worker backend.
+The API also runs the inbound download worker; no separate service is needed.
+
+Set `BI3LI_MEDIA_ROOT` in `backend/.env` to a private storage directory. It
+defaults to `backend/.media`; relative paths are resolved from `backend/`.
+The API creates the directory if needed and requires owner-only permissions
+(use `chmod 700` on an existing directory). Never serve it as a static
+directory or route it through the public webhook tunnel.
+
+| Type | Accepted formats | Max size |
+| --- | --- | --- |
+| Images | JPEG, PNG | 5 MB |
+| Documents | Unencrypted PDF | 100 MB |
+| Audio | MP3 and OGG/Opus; for `voice=true`, see the browser recording formats below | 16 MB |
+| Video | MP4 with H.264 and optional AAC | 16 MB |
+
+Send one file using `POST /api/v1/conversations/{conversation_id}/messages/media`
+with multipart fields
+`file`, optional `caption` (up to 1,024 characters for images, PDFs, and
+videos), and optional `voice` (`false` by default). The request requires a
+trusted `Origin`, the session cookie, and a UUID `Idempotency-Key`. Only the
+configured test recipient may receive media, within the same 24-hour window
+as text. Status updates use the existing message history and WebSocket events.
+
+Example for a manually authorized send from the local backend:
+
+```bash
+KEY=$(uuidgen)
+curl -i --cookie "$COOKIE_JAR" \
+  -H 'Origin: http://localhost:5173' \
+  -H "Idempotency-Key: $KEY" \
+  -F 'file=@photo.jpg;type=image/jpeg' \
+  -F 'caption=Example caption' \
+  "http://localhost:8002/api/v1/conversations/$CONVERSATION_ID/messages/media"
+```
+
+Reuse the same key and file for a retry; Bi3Li returns the saved message and
+does not upload or send again. A failed upload records `failed`. If Meta's
+send result is uncertain, the message stays `pending` until a signed status
+event resolves it. Do not retry an uncertain send with a new key.
+
+Inbound media metadata is saved before the webhook returns. Downloads use the
+configured WhatsApp account, verify the expected size and checksum, and retry
+transient errors up to five attempts with increasing delays. Each attempt
+requests a fresh Meta media URL. History exposes attachment `availability`
+as `pending`, `available`, or `unavailable`; the worker emits
+`conversation.updated` when it finishes.
+
+Use the attachment ID from message history to stream a supported file:
+
+```bash
+curl --cookie "$COOKIE_JAR" -H 'Range: bytes=0-1023' \
+  "http://localhost:8002/api/v1/conversations/attachments/$ATTACHMENT_ID/content" \
+  --output sample.part
+```
+
+Add `?download=true` to request an attachment download. PDFs always download.
+Pending content returns `409`; unavailable or unowned content returns `404`.
+Meta credentials, temporary URLs, and local storage paths are never returned.
+
+For a manual check, send media from the authorized WhatsApp account to the
+test number and confirm the attachment becomes available in history. Download
+it with the owning session and confirm a different session cannot retrieve it.
+For outgoing media, check that repeating the same multipart request with the
+same key creates only one WhatsApp message.
+
+## Media in Conversations (Milestone 2.11)
+
+The Conversations UI requires the Milestone 2.10 backend migration and a
+restarted backend with its media worker and private storage available. The
+UI uses the authenticated API for every upload, playback, preview of a saved
+file, and download.
+
+- Use the paperclip to select a JPEG, PNG, PDF, MP3, OGG/Opus, or H.264 MP4.
+  Review it before sending and optionally add a caption to an image, PDF,
+  or video. Audio does not support captions.
+- Use the microphone to record, stop, and review a voice note before sending.
+  Recording requires microphone permission and `localhost` or HTTPS.
+- Open images full screen, download PDFs from their file cards, and play
+  videos inline. Audio shows a seek control, elapsed time, duration, and
+  playback speed. After playback starts, a waveform appears when the browser
+  can decode the audio through Web Audio.
+- If an upload fails definitively, retry from the preview. For an uncertain
+  send, use **Check send**; it reuses the original idempotency key. Incoming
+  media may show **Preparing attachment** until the download worker finishes.
+
+### Manual media checklist
+
+1. At 360, 390, 430, 768, and 1440 px, check the composer, preview, caption
+   field with the mobile keyboard open, and full-screen image close control.
+2. Send each supported file type to the authorized recipient. Check progress,
+   captions where supported, and the delivery status in a second inbox tab.
+3. Receive an image, PDF, audio file, and video. Verify they become available,
+   the PDF downloads, video plays inline, and audio can seek and change speed.
+4. Deny microphone permission, retry with permission, cancel a recording,
+   and then record and preview one before sending. Try a browser without
+   microphone recording support to verify the fallback message.
+5. Interrupt a send and use **Check send**. Check that the same message
+   appears once, then reconnect a tab and verify the attachment is still available.
+
+## Cross-browser voice notes (Milestone 2.12)
+
+Install FFmpeg and FFprobe on the backend machine. FFmpeg must include the
+`libopus` encoder. On Fedora, install `ffmpeg-free`; on Ubuntu, install
+`ffmpeg`. Verify the binaries and encoder:
+
+```bash
+ffmpeg -version
+ffprobe -version
+ffmpeg -hide_banner -encoders | grep libopus
+```
+
+The backend looks for `ffmpeg` and `ffprobe` on `PATH`. If needed, set
+`BI3LI_MEDIA_FFMPEG` and `BI3LI_MEDIA_FFPROBE` in `backend/.env` to their
+executable paths. The FFprobe setting also applies to regular audio and video
+attachments, including incoming media. Restart the backend after changing
+these settings.
+
+The browser selects a supported recording format with `MediaRecorder`.
+The existing media endpoint accepts WebM, MP4/M4A, and OGG audio when
+`voice=true`. The backend validates the actual audio and converts it to mono
+OGG/Opus for WhatsApp. Compatible mono OGG/Opus is kept without re-encoding.
+Recordings are limited to 16 MB and five minutes, with a one-second allowance
+for the last browser audio chunk. Uploaded audio files without `voice=true`
+still use the regular attachment format rules.
+
+For a manual check, record, preview, and send a short note in a WebM-capable
+browser, an MP4-capable Safari browser, and a browser that records OGG/Opus.
+Check that each arrives as a WhatsApp voice note. On mobile, use a secure HTTPS
+origin and grant microphone permission. Cancel a recording to verify the
+microphone is released, and reuse **Check send** after an interrupted request.

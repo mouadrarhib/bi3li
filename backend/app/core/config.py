@@ -1,7 +1,8 @@
+import re
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -9,17 +10,13 @@ ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(
-        env_prefix="BI3LI_", env_file=ENV_FILE, extra="ignore"
-    )
+    model_config = SettingsConfigDict(env_prefix="BI3LI_", env_file=ENV_FILE, extra="ignore")
 
     app_name: str = "Bi3Li"
 
 
 class AuthSettings(BaseSettings):
-    model_config = SettingsConfigDict(
-        env_prefix="BI3LI_AUTH_", env_file=ENV_FILE, extra="ignore"
-    )
+    model_config = SettingsConfigDict(env_prefix="BI3LI_AUTH_", env_file=ENV_FILE, extra="ignore")
 
     environment: Literal["development", "production"] = "development"
     challenge_ttl_seconds: int = Field(default=300, gt=0)
@@ -51,9 +48,7 @@ class AuthSettings(BaseSettings):
 
 
 class DatabaseSettings(BaseSettings):
-    model_config = SettingsConfigDict(
-        env_prefix="BI3LI_DB_", env_file=ENV_FILE, extra="ignore"
-    )
+    model_config = SettingsConfigDict(env_prefix="BI3LI_DB_", env_file=ENV_FILE, extra="ignore")
 
     host: str = "localhost"
     port: int = 5432
@@ -71,3 +66,61 @@ class DatabaseSettings(BaseSettings):
             port=self.port,
             database=self.name,
         )
+
+
+class MediaSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="BI3LI_MEDIA_", env_file=ENV_FILE, extra="ignore", hide_input_in_errors=True
+    )
+
+    root: Path = Path(".media")
+    ffmpeg: str = Field(default="ffmpeg", min_length=1, pattern=r"^[^\x00]+$")
+    ffprobe: str = Field(default="ffprobe", min_length=1, pattern=r"^[^\x00]+$")
+
+    @property
+    def directory(self) -> Path:
+        return ENV_FILE.parent / self.root
+
+
+def normalize_international_number(value: str) -> str:
+    number = re.sub(r"[ ().-]", "", value).removeprefix("+")
+    if not re.fullmatch(r"[1-9][0-9]{1,14}", number):
+        raise ValueError("Use an international number with its country code.")
+    return number
+
+
+class WhatsAppWebhookSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="META_", env_file=ENV_FILE, extra="ignore", hide_input_in_errors=True
+    )
+
+    app_secret: SecretStr
+    verify_token: SecretStr
+
+    @field_validator("app_secret", "verify_token")
+    @classmethod
+    def validate_secret(cls, value: SecretStr) -> SecretStr:
+        if not value.get_secret_value().strip():
+            raise ValueError("A nonblank value is required.")
+        return value
+
+
+class WhatsAppSettings(WhatsAppWebhookSettings):
+    access_token: SecretStr
+    waba_id: str = Field(pattern=r"^[0-9]+$", max_length=255)
+    phone_number_id: str = Field(pattern=r"^[0-9]+$", max_length=255)
+    display_number: str
+    authorized_recipient: str
+    api_version: str = Field(pattern=r"^v[0-9]+\.[0-9]+$")
+
+    @field_validator("access_token")
+    @classmethod
+    def validate_bearer_token(cls, value: SecretStr) -> SecretStr:
+        if not re.fullmatch(r"[\x21-\x7e]+", value.get_secret_value()):
+            raise ValueError("Use a token without whitespace or non-ASCII characters.")
+        return value
+
+    @field_validator("display_number", "authorized_recipient")
+    @classmethod
+    def validate_number(cls, value: str) -> str:
+        return normalize_international_number(value)

@@ -11,6 +11,7 @@ from app.auth.queries import (
     consume_recovery_code,
     get_mfa_factor,
     get_user_by_email,
+    get_user_session,
     insert_login_challenge,
     insert_mfa_factor,
     insert_recovery_codes,
@@ -142,9 +143,7 @@ def start_login(
     with db.begin():
         user = get_user_by_email(db, credentials.email)
         password_hash = user.hashed_password if user else DUMMY_PASSWORD_HASH
-        password_valid = verify_password(
-            credentials.password.get_secret_value(), password_hash
-        )
+        password_valid = verify_password(credentials.password.get_secret_value(), password_hash)
         if not password_valid or user is None or not user.is_active:
             raise InvalidCredentialsError
 
@@ -194,9 +193,7 @@ def _rotate_trusted_browser(
     return new_token
 
 
-def _remember_trusted_browser(
-    db: Session, user_id: UUID, token: str | None, now: datetime
-) -> str:
+def _remember_trusted_browser(db: Session, user_id: UUID, token: str | None, now: datetime) -> str:
     rotated_token = _rotate_trusted_browser(db, user_id, token, now)
     if rotated_token is not None:
         return rotated_token
@@ -282,8 +279,10 @@ def recover_mfa(db: Session, token: str | None, code: str, challenge_ttl_seconds
 
         factor = get_mfa_factor(db, user.id)
         challenge.attempts += 1
-        if factor is not None and factor.is_enabled and consume_recovery_code(
-            db, user.id, hash_recovery_code(code), now
+        if (
+            factor is not None
+            and factor.is_enabled
+            and consume_recovery_code(db, user.id, hash_recovery_code(code), now)
         ):
             challenge.consumed_at = now
             restricted_token = generate_challenge_token()
@@ -336,9 +335,7 @@ def verify_mfa(
         step = verify_totp_time_step(secret, code, now)
         challenge.attempts += 1
         previous_step = None if challenge.is_recovery else factor.last_used_time_step
-        if step is not None and (
-            previous_step is None or step > previous_step
-        ):
+        if step is not None and (previous_step is None or step > previous_step):
             factor.last_used_time_step = step
             challenge.consumed_at = now
             recovery_codes = None
@@ -374,7 +371,12 @@ def verify_mfa(
 
 
 def _require_user_session(
-    db: Session, token: str | None, idle_timeout_seconds: int, *, lock_owner: bool = False
+    db: Session,
+    token: str | None,
+    idle_timeout_seconds: int,
+    *,
+    lock_owner: bool = False,
+    read_only: bool = False,
 ) -> tuple[UserSession, User, datetime]:
     if not is_auth_token(token):
         raise InvalidSessionError
@@ -383,25 +385,34 @@ def _require_user_session(
     if lock_owner and lock_session_owner(db, token_hash) is None:
         raise InvalidSessionError
 
-    record = lock_user_session(db, token_hash)
+    record = get_user_session(db, token_hash) if read_only else lock_user_session(db, token_hash)
     if record is None:
         raise InvalidSessionError
 
     session, user = record
     now = datetime.now(UTC)
-    idle_deadline = session.last_activity_at + timedelta(seconds=idle_timeout_seconds)
     if (
         not user.is_active
         or session.revoked_at is not None
-        or min(session.expires_at, idle_deadline) <= now
+        or _session_deadline(session, idle_timeout_seconds) <= now
     ):
         raise InvalidSessionError
     return session, user, now
 
 
-def authenticate_session(
-    db: Session, token: str | None, idle_timeout_seconds: int
-) -> UserProfile:
+def _session_deadline(session: UserSession, idle_timeout_seconds: int) -> datetime:
+    idle_deadline = session.last_activity_at + timedelta(seconds=idle_timeout_seconds)
+    return min(session.expires_at, idle_deadline)
+
+
+def check_session(db: Session, token: str, idle_timeout_seconds: int) -> tuple[UUID, datetime]:
+    """Validate a session without prolonging it for a passive connection."""
+    with db.begin():
+        session, user, _ = _require_user_session(db, token, idle_timeout_seconds, read_only=True)
+        return user.id, _session_deadline(session, idle_timeout_seconds)
+
+
+def authenticate_session(db: Session, token: str | None, idle_timeout_seconds: int) -> UserProfile:
     with db.begin():
         session, user, now = _require_user_session(db, token, idle_timeout_seconds)
         session.last_activity_at = now
@@ -422,7 +433,9 @@ def revoke_session(
         session.revoked_at = now
         if forget_browser and is_auth_token(trusted_browser_token):
             revoke_trusted_browsers(
-                db, session.user_id, now,
+                db,
+                session.user_id,
+                now,
                 token_hash=hash_trusted_browser_token(trusted_browser_token),
             )
 

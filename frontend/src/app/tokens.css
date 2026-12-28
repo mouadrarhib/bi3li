@@ -50,6 +50,13 @@
   --duration-spin: 800ms;
 }
 
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-ui);
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
     --surface: #101b23;

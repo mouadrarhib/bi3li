@@ -4,11 +4,11 @@ Revision ID: 414c6600b44b
 Create Date: 2026-12-28 17:31:11.966759
 
 """
+
 from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
-
 
 revision: str = "414c6600b44b"
 down_revision: str | Sequence[str] | None = None
@@ -37,9 +37,7 @@ def upgrade() -> None:
             server_default=sa.func.now(),
             nullable=False,
         ),
-        sa.CheckConstraint(
-            "email = lower(btrim(email))", name="ck_users_email_normalized"
-        ),
+        sa.CheckConstraint("email = lower(btrim(email))", name="ck_users_email_normalized"),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(op.f("ix_users_email"), "users", ["email"], unique=True)

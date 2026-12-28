@@ -5,11 +5,11 @@ Revises: ff9c400580f3
 Create Date: 2026-12-28 17:40:56.286688
 
 """
+
 from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
-
 
 revision: str = "d3e4820a10ba"
 down_revision: str | Sequence[str] | None = "ff9c400580f3"

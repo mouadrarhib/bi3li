@@ -1,0 +1,121 @@
+import { useEffect, useEffectEvent, useState } from "react";
+import { getMe } from "../auth/api/authApi";
+import { ApiError, isRecord } from "../../lib/api";
+import { deliveryStatuses, isConversationId, type DeliveryUpdate } from "./api";
+
+const eventTypes = new Set([
+  "message.received", "message.sent", "message.status_updated",
+  "conversation.created", "conversation.updated", "conversation.read",
+]);
+
+export function useRealtime(
+  onSync: (conversationIds: ReadonlySet<string> | null) => void,
+  onExpired: () => void,
+  onDelivery: (update: DeliveryUpdate) => void,
+) {
+  const [connected, setConnected] = useState(false);
+  const sync = useEffectEvent(onSync);
+  const expired = useEffectEvent(onExpired);
+  const delivery = useEffectEvent(onDelivery);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const url = new URL("/api/v1/ws", window.location.href);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    const seen = new Set<string>();
+    let socket: WebSocket | undefined;
+    let reconnectTimer: number | undefined;
+    let syncTimer: number | undefined;
+    let failures = 0;
+    let openedAt: number | undefined;
+    let probed = false;
+    let changed = new Set<string>();
+
+    function connect() {
+      if (controller.signal.aborted) return;
+      openedAt = undefined;
+      socket = new WebSocket(url);
+      socket.onopen = () => {
+        openedAt = Date.now();
+        probed = false;
+        setConnected(true);
+        window.clearTimeout(syncTimer);
+        syncTimer = undefined;
+        changed.clear();
+        sync(null);
+      };
+      socket.onmessage = ({ data }: MessageEvent<unknown>) => {
+        if (typeof data !== "string") return;
+        let frame: unknown;
+        try { frame = JSON.parse(data); } catch { return; }
+        if (!isRecord(frame) || typeof frame.type !== "string" || !eventTypes.has(frame.type)
+          || typeof frame.event_id !== "string" || typeof frame.timestamp !== "string"
+          || !isRecord(frame.data) || typeof frame.data.conversation_id !== "string"
+          || !isConversationId(frame.data.conversation_id) || seen.has(frame.event_id)) return;
+
+        seen.add(frame.event_id);
+        if (seen.size > 256) {
+          const oldest = seen.values().next().value;
+          if (oldest !== undefined) seen.delete(oldest);
+        }
+        const conversationId = frame.data.conversation_id;
+        changed.add(conversationId);
+        if (frame.type === "message.sent" || frame.type === "message.status_updated") {
+          const { message_id, idempotency_key, status } = frame.data;
+          const validStatus = deliveryStatuses.find((value) => value === status);
+          if (typeof message_id === "string" && isConversationId(message_id) && validStatus) {
+            delivery({
+              conversationId, messageId: message_id, status: validStatus,
+              idempotencyKey: typeof idempotency_key === "string" ? idempotency_key : null,
+            });
+          }
+        }
+        if (syncTimer === undefined) {
+          syncTimer = window.setTimeout(() => {
+            syncTimer = undefined;
+            const batch = changed;
+            changed = new Set();
+            sync(batch);
+          }, 125);
+        }
+      };
+      socket.onclose = () => {
+        if (controller.signal.aborted) return;
+        setConnected(false);
+        if (!probed) {
+          probed = true;
+          // Browsers don't expose the HTTP status of rejected WebSocket handshakes.
+          void getMe(controller.signal).catch((error: unknown) => {
+            if (controller.signal.aborted || socket?.readyState === WebSocket.OPEN) return;
+            if (error instanceof ApiError && error.status === 401) {
+              controller.abort();
+              window.clearTimeout(reconnectTimer);
+              socket?.close();
+              expired();
+            } else {
+              // Retry a failed probe after reconnect backoff. A successful
+              // probe must not repeatedly extend the idle session.
+              probed = false;
+            }
+          });
+        }
+        if (openedAt !== undefined && Date.now() - openedAt > 10_000) failures = 0;
+        const delay = Math.min(30_000, 600 * 2 ** Math.min(failures++, 6)) * (.85 + Math.random() * .15);
+        reconnectTimer = window.setTimeout(connect, delay);
+      };
+    }
+
+    connect();
+    return () => {
+      controller.abort();
+      window.clearTimeout(reconnectTimer);
+      window.clearTimeout(syncTimer);
+      if (socket) {
+        socket.onopen = socket.onmessage = socket.onclose = null;
+        socket.close();
+      }
+    };
+  }, []);
+
+  return connected;
+}

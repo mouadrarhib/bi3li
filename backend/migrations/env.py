@@ -2,9 +2,12 @@ from alembic import context
 from sqlalchemy import create_engine
 from sqlalchemy.pool import NullPool
 
-from app.auth import models  # noqa: F401 - register the auth tables with Base.metadata
+from app.auth import models as auth_models  # noqa: F401
+from app.contacts import models as contact_models  # noqa: F401
+from app.conversations import models as conversation_models  # noqa: F401
 from app.core.config import DatabaseSettings
 from app.db.base import Base
+from app.whatsapp import models as whatsapp_models  # noqa: F401
 
 target_metadata = Base.metadata
 

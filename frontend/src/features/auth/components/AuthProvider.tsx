@@ -26,6 +26,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState({ status: "anonymous", notice });
   }, [clearSetup]);
 
+  const expireSession = useCallback(() => {
+    resetSession("Your session has expired. Sign in again.");
+  }, [resetSession]);
+
   const checkSession = useCallback(async ({
     background = false,
     afterSignIn = false,
@@ -220,7 +224,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider value={{
-      state, submitting, isSubmitting, retrySession, signIn, leaveMfa, continueToVerification, loadSetupQr,
+      state, submitting, isSubmitting, retrySession, expireSession, signIn, leaveMfa, continueToVerification, loadSetupQr,
       handleMfaError, verify, recover, finishRecoveryCodes, regenerateCodes, revokeBrowsers, signOut,
     }}>
       {children}

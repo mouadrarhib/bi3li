@@ -39,20 +39,24 @@ def get_user_by_email(db: Session, email: str) -> User | None:
 
 
 def insert_login_challenge(
-    db: Session, *, user_id: UUID, token_hash: str, expires_at: datetime,
+    db: Session,
+    *,
+    user_id: UUID,
+    token_hash: str,
+    expires_at: datetime,
     is_recovery: bool = False,
 ) -> None:
     db.add(
         LoginChallenge(
-            user_id=user_id, token_hash=token_hash, expires_at=expires_at,
+            user_id=user_id,
+            token_hash=token_hash,
+            expires_at=expires_at,
             is_recovery=is_recovery,
         )
     )
 
 
-def lock_login_challenge(
-    db: Session, token_hash: str
-) -> tuple[LoginChallenge, User] | None:
+def lock_login_challenge(db: Session, token_hash: str) -> tuple[LoginChallenge, User] | None:
     # Lock the user first: recovery can revoke other challenges and sessions.
     owner = db.execute(
         select(User.id)
@@ -101,15 +105,20 @@ def insert_user_session(
     )
 
 
-def lock_user_session(
-    db: Session, token_hash: str
+def lock_user_session(db: Session, token_hash: str) -> tuple[UserSession, User] | None:
+    return get_user_session(db, token_hash, for_update=True)
+
+
+def get_user_session(
+    db: Session, token_hash: str, *, for_update: bool = False
 ) -> tuple[UserSession, User] | None:
     statement = (
         select(UserSession, User)
         .join(User, User.id == UserSession.user_id)
         .where(UserSession.token_hash == token_hash)
-        .with_for_update(of=UserSession)
     )
+    if for_update:
+        statement = statement.with_for_update(of=UserSession)
     return db.execute(statement).tuples().one_or_none()
 
 
@@ -146,14 +155,8 @@ def lock_trusted_browser(db: Session, user_id: UUID, token_hash: str) -> Trusted
     return db.scalar(statement)
 
 
-def insert_trusted_browser(
-    db: Session, *, user_id: UUID, token_hash: str, now: datetime
-) -> None:
-    db.add(
-        TrustedBrowser(
-            user_id=user_id, token_hash=token_hash, created_at=now, last_used_at=now
-        )
-    )
+def insert_trusted_browser(db: Session, *, user_id: UUID, token_hash: str, now: datetime) -> None:
+    db.add(TrustedBrowser(user_id=user_id, token_hash=token_hash, created_at=now, last_used_at=now))
 
 
 def revoke_trusted_browsers(
@@ -236,8 +239,9 @@ def claim_auth_attempt(
         return 0
 
     remaining = db.scalar(
-        select(extract("epoch", AuthRateLimit.expires_at - func.statement_timestamp()))
-        .where(AuthRateLimit.scope == scope, AuthRateLimit.client_ip == client_ip)
+        select(extract("epoch", AuthRateLimit.expires_at - func.statement_timestamp())).where(
+            AuthRateLimit.scope == scope, AuthRateLimit.client_ip == client_ip
+        )
     )
     return max(1, ceil(remaining or 0))
 

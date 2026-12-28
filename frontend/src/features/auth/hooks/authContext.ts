@@ -6,6 +6,7 @@ export type AuthContextValue = {
   submitting: boolean;
   isSubmitting: () => boolean;
   retrySession: () => void;
+  expireSession: () => void;
   signIn: (credentials: LoginCredentials) => Promise<LoginStatus>;
   leaveMfa: () => void;
   continueToVerification: () => void;

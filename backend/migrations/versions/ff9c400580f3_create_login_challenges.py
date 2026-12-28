@@ -5,11 +5,11 @@ Revises: 414c6600b44b
 Create Date: 2026-12-28 17:36:06.955545
 
 """
+
 from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
-
 
 revision: str = "ff9c400580f3"
 down_revision: str | Sequence[str] | None = "414c6600b44b"
@@ -36,9 +36,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("token_hash"),
     )
-    op.create_index(
-        op.f("ix_login_challenges_user_id"), "login_challenges", ["user_id"]
-    )
+    op.create_index(op.f("ix_login_challenges_user_id"), "login_challenges", ["user_id"])
 
 
 def downgrade() -> None:

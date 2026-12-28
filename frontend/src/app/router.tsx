@@ -7,13 +7,18 @@ import { RecoveryPage } from "../features/auth/pages/RecoveryPage";
 import { SetupPage } from "../features/auth/pages/SetupPage";
 import { VerifyPage } from "../features/auth/pages/VerifyPage";
 import { DashboardPage } from "../features/dashboard/DashboardPage";
+import { ConversationsPage } from "../features/conversations/ConversationsPage";
 
 export const router = createBrowserRouter([
+  { path: "/", element: <Navigate replace to="/conversations" /> },
+  {
+    path: "/conversations/:conversationId?",
+    element: <AuthGate screen="conversations"><ConversationsPage /></AuthGate>,
+  },
+  { path: "/dashboard", element: <AuthGate screen="dashboard"><DashboardPage /></AuthGate> },
   {
     element: <AuthLayout />,
     children: [
-      { path: "/", element: <Navigate replace to="/dashboard" /> },
-      { path: "/dashboard", element: <AuthGate screen="dashboard"><DashboardPage /></AuthGate> },
       { path: "/auth", element: <Navigate replace to="/auth/login" /> },
       { path: "/auth/login", element: <AuthGate screen="login"><LoginPage /></AuthGate> },
       { path: "/auth/setup", element: <AuthGate screen="setup"><SetupPage /></AuthGate> },

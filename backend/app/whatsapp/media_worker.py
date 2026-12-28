@@ -1,0 +1,151 @@
+import asyncio
+from base64 import b64encode
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from logging import getLogger
+
+from fastapi import FastAPI
+from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.conversations.models import MessageAttachment
+from app.core.config import MediaSettings, WhatsAppSettings
+from app.db.session import get_session_factory
+from app.realtime.schemas import ConversationEvent, ConversationEventData
+from app.realtime.service import event_transaction
+from app.whatsapp.client import WhatsAppAPIError, WhatsAppCloudClient
+from app.whatsapp.media import (
+    InvalidMedia,
+    MediaStorage,
+    get_format,
+    mime_base,
+    safe_filename,
+    validate_content,
+)
+from app.whatsapp.media_queries import claim_download
+
+MAX_ATTEMPTS = 5
+logger = getLogger(__name__)
+
+
+def _run_job(
+    client: WhatsAppCloudClient, settings: WhatsAppSettings, storage: MediaStorage
+) -> bool:
+    factory = get_session_factory()
+    with factory() as db:
+        return download_next(db, client, settings, storage)
+
+
+async def _run_worker(
+    stop: asyncio.Event, settings: WhatsAppSettings, storage: MediaStorage
+) -> None:
+    with WhatsAppCloudClient(settings) as client:
+        while not stop.is_set():
+            try:
+                worked = await asyncio.to_thread(_run_job, client, settings, storage)
+            except (SQLAlchemyError, ValidationError, OSError):
+                logger.warning("WhatsApp media queue unavailable")
+                worked = False
+            if not worked:
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=5)
+                except TimeoutError:
+                    continue
+
+
+@asynccontextmanager
+async def media_worker_lifespan(_app: FastAPI):
+    try:
+        settings = WhatsAppSettings()
+        media_settings = MediaSettings()
+        storage = MediaStorage(media_settings.directory, ffprobe=media_settings.ffprobe)
+    except (ValidationError, OSError, RuntimeError):
+        yield
+        return
+    stop = asyncio.Event()
+    task = asyncio.create_task(_run_worker(stop, settings, storage))
+    try:
+        yield
+    finally:
+        stop.set()
+        await task
+
+
+def download_next(
+    db: Session,
+    client: WhatsAppCloudClient,
+    settings: WhatsAppSettings,
+    storage: MediaStorage,
+) -> bool:
+    with event_transaction(db) as events:
+        job = claim_download(
+            db,
+            now=datetime.now(UTC),
+            waba_id=settings.waba_id,
+            phone_number_id=settings.phone_number_id,
+        )
+        if job is None:
+            return False
+        attachment, message = job
+        attachment.download_attempts += 1
+        try:
+            _download(client, storage, attachment)
+        except (OSError, WhatsAppAPIError):
+            if attachment.download_attempts < MAX_ATTEMPTS:
+                attachment.download_after = datetime.now(UTC) + timedelta(
+                    seconds=15 * 2 ** (attachment.download_attempts - 1)
+                )
+                return True
+        except InvalidMedia:
+            pass
+        attachment.download_after = None
+        events.append(
+            (
+                message.user_id,
+                ConversationEvent(
+                    type="conversation.updated",
+                    data=ConversationEventData(conversation_id=message.conversation_id),
+                ),
+            )
+        )
+        return True
+
+
+def _download(
+    client: WhatsAppCloudClient, storage: MediaStorage, attachment: MessageAttachment
+) -> None:
+    if attachment.media_id is None:
+        raise InvalidMedia("Missing provider media ID.")
+    # Resolve the short-lived URL again on every attempt, including after an expired URL.
+    location = client.media_location(attachment.media_id)
+    mime = mime_base(location.mime_type)
+    spec = get_format(mime)
+    if spec.type != attachment.media_type or location.file_size > spec.limit:
+        raise InvalidMedia("Media metadata does not match the attachment.")
+    digest = sha256()
+    size = 0
+    with storage.temporary() as path:
+        chunks = client.iter_media_bytes(location)
+        try:
+            with path.open("wb") as output:
+                for chunk in chunks:
+                    size += len(chunk)
+                    if size > location.file_size:
+                        raise InvalidMedia("Downloaded file exceeds its expected size.")
+                    digest.update(chunk)
+                    output.write(chunk)
+        finally:
+            chunks.close()
+        if size != location.file_size:
+            raise WhatsAppAPIError("Download WhatsApp media", "response")
+        if location.sha256 not in (digest.hexdigest(), b64encode(digest.digest()).decode()):
+            raise InvalidMedia("Downloaded media checksum did not match.")
+        validate_content(path, mime, ffprobe=storage.ffprobe)
+        filename = safe_filename(attachment.filename, mime)
+        path.replace(storage.path(attachment.id))
+    attachment.mime_type = mime
+    attachment.file_size = size
+    attachment.filename = filename
+    attachment.storage_path = attachment.id.hex

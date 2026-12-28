@@ -5,11 +5,11 @@ Revises: 33f8738698a7
 Create Date: 2026-12-28 17:57:02.931880
 
 """
+
 from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
-
 
 revision: str = "175948ab0cc0"
 down_revision: str | Sequence[str] | None = "33f8738698a7"

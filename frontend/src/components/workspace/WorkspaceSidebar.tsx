@@ -1,0 +1,31 @@
+import { ChatsCircleIcon, ShieldCheckIcon } from "@phosphor-icons/react";
+import { Link } from "react-router";
+import { initials } from "../../lib/initials";
+import "./workspace.css";
+
+export function WorkspaceSidebar({ name, active }: { name: string; active: "inbox" | "account" }) {
+  return (
+    <aside className="workspace-sidebar">
+      <Link className="auth-logo workspace-brand" to="/conversations" aria-label="Bi3Li conversations">
+        <span className="auth-logo-mark" aria-hidden="true"><span /></span>
+        <span>Bi3Li</span>
+      </Link>
+      <nav className="workspace-nav" aria-label="Workspace">
+        <span className="workspace-nav-label" aria-hidden="true">Workspace</span>
+        <Link to="/conversations" aria-current={active === "inbox" ? "page" : undefined}>
+          <ChatsCircleIcon size={22} weight={active === "inbox" ? "duotone" : "regular"} aria-hidden="true" /> Inbox
+        </Link>
+        <Link to="/dashboard" aria-current={active === "account" ? "page" : undefined}>
+          <ShieldCheckIcon size={22} weight={active === "account" ? "duotone" : "regular"} aria-hidden="true" /> Account
+        </Link>
+      </nav>
+      <div className="workspace-sidebar-footer">
+        <span className="workspace-user-mark" aria-hidden="true">{initials(name)}</span>
+        <div className="workspace-identity">
+          <span className="workspace-user" title={name} dir="auto">{name}</span>
+          <span className="workspace-user-caption">Signed in</span>
+        </div>
+      </div>
+    </aside>
+  );
+}

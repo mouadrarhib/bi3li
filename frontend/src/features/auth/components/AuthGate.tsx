@@ -7,7 +7,7 @@ import { Spinner } from "../../../components/ui/Spinner";
 import { useAuth } from "../hooks/authContext";
 import { AuthScreen } from "./AuthScreen";
 
-type Screen = "login" | "setup" | "verify" | "recovery" | "codes" | "dashboard";
+type Screen = "login" | "setup" | "verify" | "recovery" | "codes" | "dashboard" | "conversations";
 
 export function AuthGate({ screen, children }: { screen: Screen; children: ReactNode }) {
   const { state, retrySession } = useAuth();
@@ -30,7 +30,8 @@ export function AuthGate({ screen, children }: { screen: Screen; children: React
     if (state.recoveryCodes) {
       return screen === "codes" ? children : <Navigate replace to="/auth/recovery-codes" />;
     }
-    return screen === "dashboard" ? children : <Navigate replace to="/dashboard" />;
+    return screen === "dashboard" || screen === "conversations"
+      ? children : <Navigate replace to="/conversations" />;
   }
   if (screen === "login") return children;
 

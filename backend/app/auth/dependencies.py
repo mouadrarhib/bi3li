@@ -5,6 +5,7 @@ from typing import Annotated
 from cryptography.fernet import Fernet
 from fastapi import Cookie, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
+from starlette.requests import HTTPConnection
 
 from app.auth.schemas import UserProfile
 from app.auth.service import InvalidSessionError, authenticate_session, reserve_auth_attempt
@@ -19,18 +20,20 @@ def get_auth_settings() -> AuthSettings:
     return AuthSettings()
 
 
+def has_trusted_origin(connection: HTTPConnection, settings: AuthSettings) -> bool:
+    origins = connection.headers.getlist("origin")
+    return (
+        len(origins) == 1 and origins[0] != "null" and origins[0] in settings.allowed_csrf_origins
+    )
+
+
 def require_csrf_origin(
     request: Request, settings: Annotated[AuthSettings, Depends(get_auth_settings)]
 ) -> None:
     if request.method in {"GET", "HEAD", "OPTIONS"}:
         return
 
-    origins = request.headers.getlist("origin")
-    if (
-        len(origins) != 1
-        or origins[0] == "null"
-        or origins[0] not in settings.allowed_csrf_origins
-    ):
+    if not has_trusted_origin(request, settings):
         raise HTTPException(
             status_code=403,
             detail="Untrusted request origin",
