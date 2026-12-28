@@ -15,6 +15,7 @@ from app.core.config import MediaSettings, WhatsAppSettings
 from app.db.session import get_session_factory
 from app.realtime.schemas import ConversationEvent, ConversationEventData
 from app.realtime.service import event_transaction
+from app.transcription.queries import enqueue_transcription
 from app.whatsapp.client import WhatsAppAPIError, WhatsAppCloudClient
 from app.whatsapp.media import (
     InvalidMedia,
@@ -31,20 +32,25 @@ logger = getLogger(__name__)
 
 
 def _run_job(
-    client: WhatsAppCloudClient, settings: WhatsAppSettings, storage: MediaStorage
+    client: WhatsAppCloudClient,
+    settings: WhatsAppSettings,
+    storage: MediaStorage,
+    auto_transcribe: bool,
 ) -> bool:
     factory = get_session_factory()
     with factory() as db:
-        return download_next(db, client, settings, storage)
+        return download_next(db, client, settings, storage, auto_transcribe=auto_transcribe)
 
 
 async def _run_worker(
-    stop: asyncio.Event, settings: WhatsAppSettings, storage: MediaStorage
+    stop: asyncio.Event, settings: WhatsAppSettings, storage: MediaStorage, auto_transcribe: bool
 ) -> None:
     with WhatsAppCloudClient(settings) as client:
         while not stop.is_set():
             try:
-                worked = await asyncio.to_thread(_run_job, client, settings, storage)
+                worked = await asyncio.to_thread(
+                    _run_job, client, settings, storage, auto_transcribe
+                )
             except (SQLAlchemyError, ValidationError, OSError):
                 logger.warning("WhatsApp media queue unavailable")
                 worked = False
@@ -56,7 +62,7 @@ async def _run_worker(
 
 
 @asynccontextmanager
-async def media_worker_lifespan(_app: FastAPI):
+async def media_worker_lifespan(_app: FastAPI, *, auto_transcribe: bool = False):
     try:
         settings = WhatsAppSettings()
         media_settings = MediaSettings()
@@ -65,7 +71,7 @@ async def media_worker_lifespan(_app: FastAPI):
         yield
         return
     stop = asyncio.Event()
-    task = asyncio.create_task(_run_worker(stop, settings, storage))
+    task = asyncio.create_task(_run_worker(stop, settings, storage, auto_transcribe))
     try:
         yield
     finally:
@@ -78,6 +84,8 @@ def download_next(
     client: WhatsAppCloudClient,
     settings: WhatsAppSettings,
     storage: MediaStorage,
+    *,
+    auto_transcribe: bool = False,
 ) -> bool:
     with event_transaction(db) as events:
         job = claim_download(
@@ -100,6 +108,16 @@ def download_next(
                 return True
         except InvalidMedia:
             pass
+        else:
+            metadata = (message.provider_metadata or {}).get("media")
+            if (
+                auto_transcribe
+                and message.direction == "inbound"
+                and attachment.media_type == "audio"
+                and isinstance(metadata, dict)
+                and metadata.get("voice") is True
+            ):
+                enqueue_transcription(db, attachment)
         attachment.download_after = None
         events.append(
             (

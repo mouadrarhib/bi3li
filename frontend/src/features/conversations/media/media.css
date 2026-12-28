@@ -118,6 +118,39 @@
 .inbox-audio-speed { font-size: var(--text-xs); font-weight: 800; }
 .inbox-audio-track small { font-variant-numeric: tabular-nums; text-align: start; }
 
+.inbox-transcript {
+  /* Keep the player’s width independent of the transcript’s length. */
+  contain: inline-size;
+  min-inline-size: 0;
+  margin-block-start: var(--space-1);
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--line);
+}
+.inbox-transcript-text { text-align: start; unicode-bidi: plaintext; }
+.inbox-transcript-text:dir(rtl) { font-family: var(--font-arabic); }
+.inbox-transcript-status {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+.inbox-transcript-status > svg, .inbox-transcript-status > .ui-spinner { flex: none; align-self: center; }
+.inbox-transcript-warning { color: var(--danger); }
+.inbox-transcript-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.inbox-transcript-actions .inbox-transcript-toggle {
+  min-block-size: var(--touch-target);
+  padding: var(--space-1) var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+.inbox-transcript-toggle[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.inbox-transcript-copy { margin-inline-start: auto; }
+.inbox-transcript-actions button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 .inbox-media-dialog, .inbox-image-viewer {
   box-sizing: border-box;
   padding: 0;
@@ -211,6 +244,8 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .inbox-media-dialog[open] { animation: inbox-media-enter var(--duration-enter) var(--ease-enter) both; }
+  .inbox-transcript-toggle > svg { transition: transform var(--duration-press) var(--ease-enter); }
+  .inbox-transcript .ui-spinner-ring { animation-iteration-count: 6; }
   @keyframes inbox-media-enter {
     from { opacity: .8; transform: translateY(7px); }
     to { opacity: 1; transform: translateY(0); }

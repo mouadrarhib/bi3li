@@ -15,6 +15,12 @@ class MessageEventData(ConversationEventData):
     status: Literal["received", "pending", "sent", "delivered", "read", "failed"]
 
 
+class TranscriptionEventData(ConversationEventData):
+    message_id: UUID
+    attachment_id: UUID
+    transcription_id: UUID
+
+
 class EventEnvelope[Data: BaseModel](BaseModel):
     event_id: UUID = Field(default_factory=uuid4)
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
@@ -29,4 +35,8 @@ class MessageEvent(EventEnvelope[MessageEventData]):
     type: Literal["message.received", "message.sent", "message.status_updated"]
 
 
-type RealtimeEvent = MessageEvent | ConversationEvent
+class TranscriptionEvent(EventEnvelope[TranscriptionEventData]):
+    type: Literal["transcription.completed", "transcription.failed"]
+
+
+type RealtimeEvent = MessageEvent | ConversationEvent | TranscriptionEvent

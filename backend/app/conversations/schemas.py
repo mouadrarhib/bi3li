@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints, field_validator
 
+from app.transcription.schemas import AttachmentTranscription
 from app.whatsapp.schemas import WhatsAppAccountDetails
 
 OutgoingStatus = Literal["pending", "sent", "delivered", "read", "failed"]
@@ -100,6 +101,7 @@ class AttachmentMetadata(BaseModel):
     filename: str | None
     file_size: int | None
     availability: Literal["pending", "available", "unavailable"] = "unavailable"
+    transcription: AttachmentTranscription | None = None
 
 
 class HistoryMessage(BaseModel):

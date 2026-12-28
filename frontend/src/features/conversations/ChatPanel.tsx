@@ -3,7 +3,7 @@ import {
   WarningCircleIcon, WhatsappLogoIcon,
 } from "@phosphor-icons/react";
 import {
-  useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState,
+  memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState,
   type FormEvent,
 } from "react";
 import { Link } from "react-router";
@@ -13,6 +13,7 @@ import { ApiError } from "../../lib/api";
 import { getConversation, listMessages, markRead, type Conversation, type DeliveryUpdate, type Message } from "./api";
 import {
   accountName, contactName, errorText, formatDay, formatTime, fullTime, mergedMessages, messageKey,
+  sameMessage,
 } from "./presentation";
 import { useCursorPages } from "./useCursorPages";
 import { useScrollSentinel } from "./useScrollSentinel";
@@ -61,7 +62,7 @@ function Delivery({ status }: { status: string }) {
   );
 }
 
-function Bubble({ message, continued }: { message: Message; continued: boolean }) {
+const Bubble = memo(function Bubble({ message, continued }: { message: Message; continued: boolean }) {
   return (
     <div className={`inbox-message inbox-message--${message.direction}`}
       data-message={messageKey(message)} data-continued={continued}>
@@ -83,7 +84,7 @@ function Bubble({ message, continued }: { message: Message; continued: boolean }
       </div>
     </div>
   );
-}
+}, (previous, next) => previous.continued === next.continued && sameMessage(previous.message, next.message));
 
 type Props = {
   id: string; revision: number; preview?: Conversation; confirmed?: Message[];

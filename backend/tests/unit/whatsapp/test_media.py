@@ -253,3 +253,62 @@ def test_download_stops_after_retry_limit(settings, tmp_path):
     assert attachment.download_attempts == 5
     assert attachment.storage_path is None
     assert attachment.download_after is None
+
+
+@pytest.mark.parametrize(
+    ("enabled", "direction", "media_type", "voice", "downloaded", "queued"),
+    [
+        (True, "inbound", "audio", True, True, True),
+        (False, "inbound", "audio", True, True, False),
+        (True, "inbound", "audio", False, True, False),
+        (True, "inbound", "audio", None, True, False),
+        (True, "inbound", "video", True, True, False),
+        (True, "outbound", "audio", True, True, False),
+        (True, "inbound", "audio", True, False, False),
+    ],
+)
+def test_download_queues_only_successful_incoming_voice_notes(
+    settings, enabled, direction, media_type, voice, downloaded, queued
+):
+    db = MagicMock(spec=Session)
+    message = Message(
+        id=uuid4(),
+        user_id=uuid4(),
+        conversation_id=uuid4(),
+        direction=direction,
+        provider_metadata={"media": {"voice": voice}},
+    )
+    attachment = MessageAttachment(
+        id=uuid4(),
+        user_id=message.user_id,
+        message_id=message.id,
+        media_type=media_type,
+        download_attempts=0,
+    )
+
+    def download(_client, _storage, stored_attachment):
+        if not downloaded:
+            raise InvalidMedia("invalid test data")
+        stored_attachment.storage_path = stored_attachment.id.hex
+
+    def enqueue(session, stored_attachment):
+        assert session is db
+        assert stored_attachment is attachment
+        assert stored_attachment.storage_path == attachment.id.hex
+        db.begin.return_value.__exit__.assert_not_called()
+
+    with (
+        patch("app.whatsapp.media_worker.claim_download", return_value=(attachment, message)),
+        patch("app.whatsapp.media_worker._download", side_effect=download),
+        patch("app.whatsapp.media_worker.enqueue_transcription", side_effect=enqueue) as queue,
+    ):
+        assert download_next(
+            db,
+            Mock(spec=WhatsAppCloudClient),
+            settings,
+            Mock(spec=MediaStorage),
+            auto_transcribe=enabled,
+        )
+
+    assert queue.call_count == int(queued)
+    db.begin.return_value.__exit__.assert_called_once_with(None, None, None)

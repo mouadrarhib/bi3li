@@ -1,5 +1,5 @@
 import { PauseIcon, PlayIcon } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { clock } from "./formats";
 
 const bars = 48;
@@ -21,7 +21,9 @@ function waveform(buffer: AudioBuffer) {
   return peaks.map((peak) => Math.max(2, 24 * peak / max));
 }
 
-export function AudioPlayer({ url, name, onError }: { url: string; name: string; onError: () => void }) {
+export const AudioPlayer = memo(function AudioPlayer({
+  url, name, onError,
+}: { url: string; name: string; onError: () => void }) {
   const audio = useRef<HTMLAudioElement>(null);
   const waveRequest = useRef<AbortController | null>(null);
   const [peaks, setPeaks] = useState<number[]>([]);
@@ -128,4 +130,4 @@ export function AudioPlayer({ url, name, onError }: { url: string; name: string;
         aria-label={`Playback speed ${speed} times; change speed`} onClick={cycleSpeed}>{speed}×</button>
     </div>
   );
-}
+});

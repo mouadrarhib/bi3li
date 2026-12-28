@@ -49,7 +49,7 @@ from app.conversations.service import (
     send_attachment,
     send_text,
 )
-from app.core.config import MediaSettings, WhatsAppSettings
+from app.core.config import WhatsAppSettings
 from app.db.session import get_db
 from app.whatsapp.client import WhatsAppCloudClient
 from app.whatsapp.media import (
@@ -59,6 +59,7 @@ from app.whatsapp.media import (
     MediaTooLarge,
     safe_filename,
 )
+from app.whatsapp.media_dependencies import get_media_storage
 from app.whatsapp.media_queries import owned_attachment
 from app.whatsapp.voice import InvalidVoice, VoiceProcessingUnavailable
 
@@ -141,14 +142,6 @@ def get_send_settings() -> WhatsAppSettings:
         raise HTTPException(503, "WhatsApp sending unavailable", headers=NO_STORE) from None
 
 
-def get_media_storage() -> MediaStorage:
-    try:
-        settings = MediaSettings()
-        return MediaStorage(settings.directory, ffmpeg=settings.ffmpeg, ffprobe=settings.ffprobe)
-    except (ValidationError, OSError, RuntimeError):
-        raise HTTPException(503, "Media storage unavailable", headers=NO_STORE) from None
-
-
 @router.get("")
 def list_conversations(
     filters: Annotated[ConversationFilters, Query()],
@@ -170,10 +163,12 @@ def conversation_details(
 @router.get("/{conversation_id}/messages")
 def list_conversation_messages(
     conversation_id: UUID,
+    response: Response,
     pagination: Annotated[HistoryPagination, Query()],
     user: Annotated[UserProfile, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> HistoryPage[HistoryMessage]:
+    response.headers.update(NO_STORE)
     return get_message_history(
         db, user_id=user.id, conversation_id=conversation_id, pagination=pagination
     )

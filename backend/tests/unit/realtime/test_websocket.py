@@ -172,3 +172,15 @@ async def test_slow_subscription_closes_on_overflow():
         assert await asyncio.wait_for(connection.next_event(), timeout=1) is None
 
     assert not manager._subscriptions
+
+
+async def test_notification_recovery_reconnects_clients_to_refresh_history(realtime):
+    manager, _, _ = realtime
+    async with socket() as (receive, _):
+        assert (await receive())["type"] == "websocket.accept"
+
+        await asyncio.to_thread(manager.require_resync)
+
+        assert (await receive())["code"] == 1013
+
+    assert not manager._subscriptions

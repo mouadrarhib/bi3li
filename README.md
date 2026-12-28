@@ -945,3 +945,214 @@ browser, an MP4-capable Safari browser, and a browser that records OGG/Opus.
 Check that each arrives as a WhatsApp voice note. On mobile, use a secure HTTPS
 origin and grant microphone permission. Cancel a recording to verify the
 microphone is released, and reuse **Check send** after an interrupted request.
+
+## Local fihrIA-ASR (Milestone 3.1)
+
+[fihrIA-ASR 0.6B GGUF](https://huggingface.co/fihriaLab/fihrIA-ASR-0.6B-GGUF)
+runs on CPU at `http://127.0.0.1:8090` using llama.cpp build **9199 or newer**.
+Run these commands from the Bi3Li root.
+
+### Install or reuse local files
+
+Check `command -v llama-server` and `llama-server --version` if it is on `PATH`.
+Reuse a compatible installation and existing weights. The startup script
+accepts `LLAMA_SERVER` and `FIHRIA_MODEL_DIR` overrides. It otherwise looks in
+`.local/fihria-asr/server/`, then on `PATH` for the executable, and in
+`.local/fihria-asr/model/` for the weights. Keep the server's shared libraries
+beside the binary if using a release archive.
+
+On this machine, the existing `automotive-crm` assets can be linked once:
+
+```bash
+speech="$(realpath ../automotive-crm/.local/speech/fihria)"
+mkdir -p .local/fihria-asr
+ln -sT "$speech/llama-b13171" .local/fihria-asr/server
+ln -sT "$speech/9214202587e3" .local/fihria-asr/model
+```
+
+If no compatible server is installed, this is the verified upstream
+Linux x86-64 CPU release. Skip this step when reusing a server:
+
+```bash
+mkdir -p .local/fihria-asr
+(
+    set -e
+    cd .local/fihria-asr
+    curl -fLO https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-ubuntu-x64.tar.gz
+    tar -xzf llama-b13171-bin-ubuntu-x64.tar.gz
+    ln -sT llama-b13171 server
+    ./server/llama-server --version
+)
+```
+
+If you are missing any model files, use `curl` to fetch only those files
+from the official repository:
+
+```bash
+(
+    set -e
+    model_dir="${FIHRIA_MODEL_DIR:-.local/fihria-asr/model}"
+    mkdir -p "$model_dir"
+    base=https://huggingface.co/fihriaLab/fihrIA-ASR-0.6B-GGUF/resolve/9214202587e33a5d26772567df96ab529b5e5343
+    for name in fihria-asr-0.6b-Q4_K_M.gguf mmproj-fihria-asr-0.6b-BF16.gguf sample.wav; do
+        if [ ! -s "$model_dir/$name" ]; then
+            curl -fL "$base/$name" -o "$model_dir/$name.part"
+            mv "$model_dir/$name.part" "$model_dir/$name"
+        fi
+    done
+)
+```
+
+The `.local/fihria-asr/` directory is Git-ignored.
+
+### Start, verify, and stop
+
+Start the server in the foreground:
+
+```bash
+./scripts/start-fihria-asr.sh
+```
+
+The script enables the Jinja chat template and uses the publisher's
+8192-token context, f16 KV cache, batch size 2048, and microbatch size 512.
+One server slot gives the local transcription the full context. The process
+listens only on loopback with the web UI and slot monitoring disabled.
+
+In a second terminal, check health and transcribe the official 3.11-second
+sample (`curl`, `base64`, and `jq` required):
+
+```bash
+curl -fsS http://127.0.0.1:8090/health
+(
+    set -o pipefail
+    sample="${FIHRIA_MODEL_DIR:-.local/fihria-asr/model}/sample.wav"
+    base64 -w0 "$sample" |
+        jq -Rs '{messages: [{"role":"system","content":""},
+            {"role":"user","content":[{"type":"input_audio",
+            "input_audio":{"data":.,"format":"wav"}}]}],
+            temperature: 0, max_tokens: 512}' |
+        curl -fsS --max-time 120 -H 'Content-Type: application/json' --data-binary @- \
+            -w '%{stderr}Request time: %{time_total}s\n' \
+            http://127.0.0.1:8090/v1/chat/completions |
+        jq -er '.choices[0].message.content | strings | select(length > 0)'
+)
+```
+
+Health should return `{"status":"ok"}`. After the `language Darija` prefix
+and optional `<asr_text>` marker, expect `التلفون ديالي طاح وتهرس ليه l'écran`.
+For Linux memory usage, replace `12345` with the PID printed at startup:
+
+```bash
+grep -E '^Vm(RSS|HWM):' /proc/12345/status
+```
+
+`VmRSS` is current resident memory; `VmHWM` is peak resident memory since
+startup. To stop the server, press `Ctrl+C` in the startup terminal or send
+`kill -TERM 12345` with that same PID.
+
+## Manual audio transcription API (Milestone 3.2)
+
+Start the local fihrIA-ASR server above and run the backend as usual. Set these
+values in `backend/.env` to override the defaults:
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `ASR_BASE_URL` | `http://127.0.0.1:8090` | Trusted local llama-server base URL |
+| `ASR_CONNECT_TIMEOUT_SECONDS` | `3` | Time allowed to connect to llama-server |
+| `ASR_READ_TIMEOUT_SECONDS` | `120` | llama-server HTTP inactivity timeout |
+| `ASR_CONVERSION_TIMEOUT_SECONDS` | `30` | FFmpeg conversion timeout |
+
+The full ASR request is capped at the connect timeout plus twice the read
+timeout. The endpoint reuses `BI3LI_MEDIA_ROOT` and `BI3LI_MEDIA_FFMPEG`. It
+accepts stored MP3 or OGG/Opus audio up to 301 seconds and converts it to
+mono 16 kHz PCM WAV in memory without writing a transcription copy to disk.
+
+`POST /api/v1/transcription/attachments/{attachment_id}` takes no body. Use
+an existing, ready attachment UUID, a signed-in session cookie, and a trusted
+`Origin`. The attachment must belong to the signed-in user. For example, using
+the private curl cookie jar from the earlier API examples:
+
+```bash
+ATTACHMENT_ID='<audio attachment UUID>'
+curl -fsS --cookie "$COOKIE_JAR" -H 'Origin: http://localhost:5173' \
+  -X POST "http://127.0.0.1:8002/api/v1/transcription/attachments/$ATTACHMENT_ID"
+```
+
+The response contains `text`, `language` (or `null` when absent), and
+`processing_duration_seconds` (conversion plus inference). Transcripts are
+returned with `Cache-Control: no-store` and are not persisted. A missing or
+unowned attachment returns `404`; a pending download returns `409`; a non-audio
+attachment returns `415`; invalid or overlong audio returns `422`. An invalid
+ASR response returns `502`, an unavailable server or converter returns `503`,
+and a conversion or ASR timeout returns `504`.
+
+Run the mock-based unit tests from `backend/` with the virtual environment
+active. They do not require llama-server, FFmpeg, or PostgreSQL:
+
+```bash
+python -m pytest tests/unit/transcription
+python -m pytest
+```
+
+## Automatic WhatsApp voice transcription (Milestone 3.3)
+
+From `backend/` with the virtual environment active, apply the migration:
+
+```bash
+alembic upgrade head
+alembic current --check-heads
+alembic check
+```
+
+Set `ASR_AUTO_TRANSCRIBE=true` in `backend/.env` and restart the API. The
+default is `false`; manual transcription remains available either way.
+Start the local llama-server as described above. In a separate terminal from
+`backend/`, activate the same virtual environment and start the worker:
+
+```bash
+source .venv/bin/activate
+python -m app.transcription.worker
+```
+
+The API and worker use the same PostgreSQL database and private
+`BI3LI_MEDIA_ROOT`. They also use the existing ASR settings above. Press
+`Ctrl+C` to stop the worker after its current attempt. If it is interrupted
+before saving the result, the job becomes eligible for retry after its lease
+expires. The lease is the conversion timeout plus the connect timeout, twice
+the read timeout, and 30 seconds. Temporary failures and expired leases allow
+up to two retries, after 15 and 30 seconds; invalid audio fails immediately.
+
+Only incoming messages marked as WhatsApp voice notes are queued, and only
+after their media downloads successfully while the feature is enabled.
+Previously downloaded notes are not backfilled. A note has one transcription
+job per attachment. To verify manually, send a voice note from the authorized
+WhatsApp test contact and fetch that conversation's message history as its
+owner. The audio attachment's `transcription` field should move from `pending`
+or `processing` to `completed`, with `transcription_text`, `detected_language`,
+and processing duration in seconds. The field is `null` when no job exists.
+
+The API sends `transcription.completed` and `transcription.failed` on the
+owner's WebSocket after the final status commits. The event contains the
+conversation, message, attachment, and transcription IDs. Fetch history for
+the saved transcript or failure reason. Events are not replayed; if the
+PostgreSQL listener reconnects, open clients reconnect and refresh history.
+Run the mocked backend suite with `python -m pytest` from `backend/`.
+
+## Voice transcripts in Conversations (Milestone 3.4)
+
+Follow the automatic transcription setup above and open the note’s conversation.
+The transcript appears below its audio player. The bubble shows when the note
+is being transcribed or the transcript is unavailable. Use **Show more** or
+**Show less** for longer transcripts and **Show transcript** or **Hide
+transcript** for short ones. The copy button always copies the full text.
+
+History loads saved transcripts, and `transcription.completed` and
+`transcription.failed` refresh the open chat without reloading the audio
+player. For manual verification, send a fresh voice note and keep the
+conversation open. Check the live update while playing audio and while
+reading older messages, then reopen the conversation to check persistence.
+Try an Arabic or mixed Darija transcript and a French transcript, the copy and
+expand controls, and the unavailable state. Check the layout at 360, 390,
+430, 768, and 1440 px, including with reduced motion enabled.
+
+From `frontend/`, run `npm run lint`, `npm run typecheck`, and `npm run build`.

@@ -12,3 +12,9 @@ node_modules/
 dist/
 *.tsbuildinfo
 /backend/.media/
+
+# Local ASR assets and llama.cpp runtime.
+/.local/fihria-asr/
+*.gguf
+*.gguf.part
+llama-server

@@ -3,6 +3,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from app.core.ffmpeg import run_ffmpeg_tool
+
 MAX_VOICE_BYTES = 16_000_000
 # Allow one second for the browser to finish flushing its final audio chunk.
 MAX_VOICE_SECONDS = 301
@@ -29,14 +31,7 @@ class VoiceProcessingUnavailable(Exception):
 
 def _run(command: list[str], *, timeout: int) -> bytes:
     try:
-        return subprocess.run(
-            command,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=timeout,
-            check=True,
-        ).stdout
+        return run_ffmpeg_tool(command, timeout=timeout)
     except OSError:
         raise VoiceProcessingUnavailable from None
     except subprocess.TimeoutExpired:

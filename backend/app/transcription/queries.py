@@ -1,0 +1,91 @@
+from collections.abc import Sequence
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from app.conversations.models import Message, MessageAttachment
+from app.transcription import FIHRIA_MODEL_NAME
+from app.transcription.models import MessageTranscription, TranscriptionStatus
+
+NOTIFICATION_CHANNEL = "bi3li_transcription"
+
+
+def enqueue_transcription(db: Session, attachment: MessageAttachment) -> None:
+    db.execute(
+        insert(MessageTranscription)
+        .values(
+            user_id=attachment.user_id,
+            message_id=attachment.message_id,
+            attachment_id=attachment.id,
+            model_name=FIHRIA_MODEL_NAME,
+        )
+        .on_conflict_do_nothing(constraint="uq_message_transcriptions_attachment")
+    )
+
+
+def lock_due_transcription(db: Session, *, now: datetime) -> MessageTranscription | None:
+    return db.scalar(
+        select(MessageTranscription)
+        .where(MessageTranscription.available_at <= now)
+        .order_by(MessageTranscription.available_at, MessageTranscription.id)
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    )
+
+
+def lock_transcription_claim(
+    db: Session, *, transcription_id: UUID, user_id: UUID, claim_token: UUID
+) -> MessageTranscription | None:
+    return db.scalar(
+        select(MessageTranscription)
+        .where(
+            MessageTranscription.id == transcription_id,
+            MessageTranscription.user_id == user_id,
+            MessageTranscription.status == "processing",
+            MessageTranscription.claim_token == claim_token,
+        )
+        .with_for_update()
+    )
+
+
+def list_attachment_transcriptions(
+    db: Session, *, user_id: UUID, attachment_ids: Sequence[UUID]
+) -> Sequence[MessageTranscription]:
+    return db.scalars(
+        select(MessageTranscription).where(
+            MessageTranscription.user_id == user_id,
+            MessageTranscription.attachment_id.in_(attachment_ids),
+        )
+    ).all()
+
+
+def notify_terminal_transcription(db: Session, transcription_id: UUID) -> None:
+    # PostgreSQL delivers NOTIFY only if the transaction commits.
+    db.execute(select(func.pg_notify(NOTIFICATION_CHANNEL, str(transcription_id))))
+
+
+def get_terminal_transcription(
+    db: Session, transcription_id: UUID
+) -> tuple[UUID, UUID, UUID, UUID, TranscriptionStatus] | None:
+    statement = (
+        select(
+            MessageTranscription.user_id,
+            Message.conversation_id,
+            MessageTranscription.message_id,
+            MessageTranscription.attachment_id,
+            MessageTranscription.status,
+        )
+        .join(
+            Message,
+            (Message.user_id == MessageTranscription.user_id)
+            & (Message.id == MessageTranscription.message_id),
+        )
+        .where(
+            MessageTranscription.id == transcription_id,
+            MessageTranscription.status.in_(("completed", "failed")),
+        )
+    )
+    return db.execute(statement).tuples().one_or_none()

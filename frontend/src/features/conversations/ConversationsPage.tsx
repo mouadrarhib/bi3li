@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatCircleDotsIcon } from "@phosphor-icons/react";
 import { Link, useParams } from "react-router";
 import { ApiError } from "../../lib/api";
@@ -85,18 +85,24 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
   });
   const connected = useRealtime((changed) => {
     if (!changed) retryAccounts();
-    list.refresh();
-    if (activeId && (!changed || changed.has(activeId))) setRevision((current) => current + 1);
+    if (!changed || changed.conversations.size > 0) list.refresh();
+    if (activeId && (!changed || changed.conversations.has(activeId) || changed.transcriptions.has(activeId))) {
+      setRevision((current) => current + 1);
+    }
   }, onExpired, (update) => {
     outbox.receive(update);
     setDeliveryUpdates((current) => {
       const previous = current.find((item) => item.messageId === update.messageId);
-      if (previous && latestStatus(previous.status, update.status) !== update.status) return current;
+      if (previous && latestStatus(previous.status, update.status) === previous.status) return current;
       return [...current.filter((item) => item.messageId !== update.messageId).slice(-255), update];
     });
   });
   const selected = list.snapshot?.items.find((item) => item.id === activeId);
   const outgoing = activeId ? outbox.entries[activeId] : undefined;
+  const activeDeliveryUpdates = useMemo(
+    () => deliveryUpdates.filter((item) => item.conversationId === activeId),
+    [activeId, deliveryUpdates],
+  );
 
   return (
     <div className="inbox workspace-shell" ref={workspace} data-chat={Boolean(activeId || conversationId)}>
@@ -115,7 +121,7 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
             key={activeId} id={activeId} preview={selected} revision={revision}
             confirmed={outgoing?.messages} sending={outgoing?.sending}
             uploadProgress={outgoing?.uploadProgress} sendAttachment={outbox.sendAttachment}
-            deliveryUpdates={deliveryUpdates.filter((item) => item.conversationId === activeId)}
+            deliveryUpdates={activeDeliveryUpdates}
             reconcile={outbox.reconcile}
             unconfirmed={Boolean(outgoing?.unconfirmed)} sendError={outgoing?.error}
             onError={onError} onRead={list.refresh} send={outbox.send} checkSend={outbox.checkSend}

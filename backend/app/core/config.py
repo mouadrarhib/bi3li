@@ -2,7 +2,7 @@ import re
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -80,6 +80,38 @@ class MediaSettings(BaseSettings):
     @property
     def directory(self) -> Path:
         return ENV_FILE.parent / self.root
+
+
+class ASRSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="ASR_", env_file=ENV_FILE, extra="ignore", hide_input_in_errors=True
+    )
+
+    base_url: AnyHttpUrl = AnyHttpUrl("http://127.0.0.1:8090")
+    connect_timeout_seconds: float = Field(default=3, gt=0, allow_inf_nan=False)
+    read_timeout_seconds: float = Field(default=120, gt=0, allow_inf_nan=False)
+    conversion_timeout_seconds: float = Field(default=30, gt=0, allow_inf_nan=False)
+
+    @property
+    def request_timeout_seconds(self) -> float:
+        # Bound the entire request as well as HTTPX's per-operation timeouts.
+        return self.connect_timeout_seconds + 2 * self.read_timeout_seconds
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_base_url(cls, value: AnyHttpUrl) -> AnyHttpUrl:
+        if any(
+            part is not None
+            for part in (value.username, value.password, value.query, value.fragment)
+        ):
+            raise ValueError("Use an ASR base URL without credentials, a query, or a fragment.")
+        return value
+
+
+class ASRAutomationSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="ASR_", env_file=ENV_FILE, extra="ignore")
+
+    auto_transcribe: bool = False
 
 
 def normalize_international_number(value: str) -> str:

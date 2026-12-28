@@ -21,6 +21,12 @@ export type Message = {
 export type Attachment = {
   id: string; type: string; name: string | null; bytes: number | null;
   availability: "available" | "pending" | "unavailable"; mime: string | null;
+  transcription: AttachmentTranscription | null;
+};
+export type AttachmentTranscription = {
+  status: "pending" | "processing" | "completed" | "failed";
+  text: string | null;
+  language: string | null;
 };
 export type DeliveryUpdate = {
   conversationId: string; messageId: string; idempotencyKey: string | null; status: DeliveryStatus;
@@ -97,6 +103,20 @@ function account(value: unknown): Account {
   };
 }
 
+function transcription(value: unknown): AttachmentTranscription | null {
+  if (value === null || value === undefined) return null;
+  const data = record(value);
+  const { status } = data;
+  if (status !== "pending" && status !== "processing" && status !== "completed" && status !== "failed") {
+    throw new ApiContractError();
+  }
+  return {
+    status,
+    text: optionalString(data.transcription_text),
+    language: optionalString(data.detected_language),
+  };
+}
+
 function message(value: unknown): Message {
   const data = record(value);
   return {
@@ -114,6 +134,7 @@ function message(value: unknown): Message {
         id, type: string(attachment.media_type), name: optionalString(attachment.filename),
         mime: optionalString(attachment.mime_type), bytes: attachment.file_size === null ? null : count(attachment.file_size),
         availability: state ?? "unavailable",
+        transcription: transcription(attachment.transcription),
       };
     }),
   };
@@ -162,7 +183,10 @@ export function attachmentUrl(id: string, download = false): string {
 }
 
 export function mediaPlaceholder(key: string, { file, kind }: MediaDraft): Attachment {
-  return { id: key, type: kind, name: file.name, bytes: file.size, mime: file.type, availability: "pending" };
+  return {
+    id: key, type: kind, name: file.name, bytes: file.size, mime: file.type,
+    availability: "pending", transcription: null,
+  };
 }
 
 export function sendMedia(

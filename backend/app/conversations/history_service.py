@@ -27,6 +27,8 @@ from app.conversations.schemas import (
 from app.conversations.service import ConversationNotFound
 from app.realtime.schemas import ConversationEvent, ConversationEventData
 from app.realtime.service import event_transaction
+from app.transcription.queries import list_attachment_transcriptions
+from app.transcription.schemas import AttachmentTranscription
 from app.whatsapp.schemas import WhatsAppAccountDetails
 
 
@@ -100,9 +102,19 @@ def get_message_history(
     page_rows = rows[: pagination.limit]
     attachments: dict[UUID, list[AttachmentMetadata]] = defaultdict(list)
     if page_rows:
-        for attachment in list_attachments_for_messages(
+        stored_attachments = list_attachments_for_messages(
             db, user_id=user_id, message_ids=[message.id for message in page_rows]
-        ):
+        )
+        audio_ids = [
+            attachment.id for attachment in stored_attachments if attachment.media_type == "audio"
+        ]
+        transcriptions: dict[UUID, AttachmentTranscription] = {}
+        if audio_ids:
+            for job in list_attachment_transcriptions(
+                db, user_id=user_id, attachment_ids=audio_ids
+            ):
+                transcriptions[job.attachment_id] = AttachmentTranscription.model_validate(job)
+        for attachment in stored_attachments:
             state = "unavailable"
             if attachment.storage_path == attachment.id.hex:
                 state = "available"
@@ -110,7 +122,10 @@ def get_message_history(
                 state = "pending"
             attachments[attachment.message_id].append(
                 AttachmentMetadata.model_validate(attachment).model_copy(
-                    update={"availability": state}
+                    update={
+                        "availability": state,
+                        "transcription": transcriptions.get(attachment.id),
+                    }
                 )
             )
 

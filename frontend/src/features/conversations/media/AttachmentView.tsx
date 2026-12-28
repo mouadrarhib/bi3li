@@ -1,8 +1,9 @@
 import { ArrowSquareOutIcon, DownloadSimpleIcon, FileIcon, XIcon } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../../../components/ui/Button";
 import { attachmentUrl, type Attachment } from "../api";
 import { AudioPlayer } from "./AudioPlayer";
+import { Transcript } from "./Transcript";
 import { fileSize } from "./formats";
 
 function ImageViewer({ url, name, close }: { url: string; name: string; close: () => void }) {
@@ -32,7 +33,7 @@ export function AttachmentView({ attachment }: { attachment: Attachment }) {
   const url = attachmentUrl(id);
   const [expanded, setExpanded] = useState(false);
   const [failed, setFailed] = useState(false);
-  const fail = () => setFailed(true);
+  const fail = useCallback(() => setFailed(true), []);
 
   return (
     <div className="inbox-media">
@@ -70,6 +71,7 @@ export function AttachmentView({ attachment }: { attachment: Attachment }) {
       ) : type === "audio" ? (
         <AudioPlayer url={url} name={name} onError={fail} />
       ) : <a href={attachmentUrl(id, true)} download>Download {name}</a>}
+      {type === "audio" && attachment.transcription && <Transcript transcription={attachment.transcription} />}
       {expanded && <ImageViewer url={url} name={name} close={() => setExpanded(false)} />}
     </div>
   );

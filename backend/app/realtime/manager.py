@@ -67,6 +67,18 @@ class ConnectionManager:
                 # A worker can finish committing while the server's loop is shutting down.
                 continue
 
+    def require_resync(self) -> None:
+        # Closing each subscription makes clients run their existing reconnect refresh.
+        with self._lock:
+            subscriptions = tuple(
+                subscription for group in self._subscriptions.values() for subscription in group
+            )
+        for subscription in subscriptions:
+            try:
+                subscription.loop.call_soon_threadsafe(subscription.close)
+            except RuntimeError:
+                continue
+
 
 connection_manager = ConnectionManager()
 

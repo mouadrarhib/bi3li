@@ -14,6 +14,7 @@ from PIL import Image
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
+from app.core.ffmpeg import run_ffmpeg_tool
 from app.whatsapp.voice import MAX_VOICE_BYTES, VOICE_INPUTS, InvalidVoice, prepare_voice
 
 MediaType = Literal["image", "document", "audio", "video"]
@@ -21,6 +22,7 @@ MAX_MEDIA_BYTES = 100_000_000
 MAX_MULTIPART_BYTES = MAX_MEDIA_BYTES + 64 * 1024
 CHUNK_SIZE = 64 * 1024
 SUPPORTED_MEDIA_TYPES = ("image", "document", "audio", "video")
+AUDIO_DEMUXERS = {"audio/ogg": "ogg", "audio/mpeg": "mp3"}
 
 
 class InvalidMedia(Exception):
@@ -82,7 +84,7 @@ class MediaFile:
 
 
 def _validate_av(path: Path, mime: str, ffprobe: str) -> None:
-    demuxer = {"video/mp4": "mov", "audio/ogg": "ogg", "audio/mpeg": "mp3"}[mime]
+    demuxer = "mov" if mime == "video/mp4" else AUDIO_DEMUXERS[mime]
     command = [
         ffprobe,
         "-v",
@@ -100,15 +102,7 @@ def _validate_av(path: Path, mime: str, ffprobe: str) -> None:
     if mime == "video/mp4":
         command += ["-enable_drefs", "0", "-use_absolute_path", "0"]
     try:
-        result = subprocess.run(
-            [*command, str(path.absolute())],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            check=True,
-            timeout=10,
-        )
-        info = json.loads(result.stdout)
+        info = json.loads(run_ffmpeg_tool([*command, str(path.absolute())], timeout=10))
         streams = sorted((stream["codec_type"], stream["codec_name"]) for stream in info["streams"])
         if any(int(stream.get("nb_read_packets", 0)) <= 0 for stream in info["streams"]):
             raise InvalidMedia("Media contains an empty track.")
@@ -173,11 +167,14 @@ class MediaStorage:
     def path(self, attachment_id: UUID) -> Path:
         return self.root / attachment_id.hex
 
+    def require_private_root(self) -> None:
+        if self.root.stat().st_mode & 0o077:
+            raise PermissionError("Media directory must be private.")
+
     @contextmanager
     def temporary(self) -> Iterator[Path]:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if self.root.stat().st_mode & 0o077:
-            raise PermissionError("Media directory must be private.")
+        self.require_private_root()
         with NamedTemporaryFile(dir=self.root, prefix=".partial-", delete=False) as temporary:
             path = Path(temporary.name)
         try:

@@ -151,6 +151,9 @@ class MessageStatus(Base):
 class MessageAttachment(Base):
     __tablename__ = "message_attachments"
     __table_args__ = (
+        UniqueConstraint(
+            "user_id", "message_id", "id", name="uq_message_attachments_owner_message_id"
+        ),
         ForeignKeyConstraint(
             ["user_id", "message_id"],
             [Message.user_id, Message.id],

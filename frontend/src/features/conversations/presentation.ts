@@ -1,4 +1,4 @@
-import type { Account, Conversation, DeliveryUpdate, Message } from "./api";
+import type { Account, Attachment, Conversation, DeliveryUpdate, Message } from "./api";
 import { ApiError } from "../../lib/api";
 
 const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
@@ -36,6 +36,22 @@ export function latestStatus(current: string, incoming: string) {
 
 export function messageKey(message: Message) {
   return message.idempotencyKey ? `send:${message.idempotencyKey}` : message.id;
+}
+
+function sameAttachment(a: Attachment, b: Attachment) {
+  return a === b || (a.id === b.id && a.type === b.type && a.name === b.name
+    && a.bytes === b.bytes && a.mime === b.mime && a.availability === b.availability
+    && a.transcription?.status === b.transcription?.status && a.transcription?.text === b.transcription?.text
+    && a.transcription?.language === b.transcription?.language);
+}
+
+export function sameMessage(a: Message, b: Message) {
+  return a === b || (a.id === b.id && a.direction === b.direction && a.type === b.type
+    && a.text === b.text && a.timestamp === b.timestamp && a.status === b.status
+    && a.idempotencyKey === b.idempotencyKey && a.replyId === b.replyId
+    && a.reply?.id === b.reply?.id && a.reply?.text === b.reply?.text && a.reply?.type === b.reply?.type
+    && a.attachments.length === b.attachments.length
+    && a.attachments.every((attachment, index) => sameAttachment(attachment, b.attachments[index])));
 }
 
 export function mergedMessages(history: Message[], local: Message[], updates: DeliveryUpdate[]) {
