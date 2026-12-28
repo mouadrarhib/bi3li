@@ -1,0 +1,73 @@
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import URL
+
+ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="BI3LI_", env_file=ENV_FILE, extra="ignore"
+    )
+
+    app_name: str = "Bi3Li"
+
+
+class AuthSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="BI3LI_AUTH_", env_file=ENV_FILE, extra="ignore"
+    )
+
+    environment: Literal["development", "production"] = "development"
+    challenge_ttl_seconds: int = Field(default=300, gt=0)
+    cookie_secure: bool = True
+    login_rate_limit_attempts: int = Field(default=5, gt=0)
+    login_rate_limit_window_seconds: int = Field(default=60, gt=0)
+    mfa_encryption_key: SecretStr | None = None
+    session_idle_timeout_seconds: int = Field(default=1800, gt=0)
+    session_absolute_timeout_seconds: int = Field(default=43200, gt=0)
+    recent_mfa_seconds: int = Field(default=300, gt=0)
+    csrf_trusted_origins: list[str] | None = None
+
+    @property
+    def secure_cookies(self) -> bool:
+        return self.environment == "production" or self.cookie_secure
+
+    @property
+    def allowed_csrf_origins(self) -> list[str]:
+        if self.csrf_trusted_origins is not None:
+            return self.csrf_trusted_origins
+        if self.environment == "production":
+            return []
+        return [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:8002",
+            "http://127.0.0.1:8002",
+        ]
+
+
+class DatabaseSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="BI3LI_DB_", env_file=ENV_FILE, extra="ignore"
+    )
+
+    host: str = "localhost"
+    port: int = 5432
+    name: str = "bi3li_db"
+    user: str
+    password: SecretStr
+
+    @property
+    def url(self) -> URL:
+        return URL.create(
+            "postgresql+psycopg",
+            username=self.user,
+            password=self.password.get_secret_value(),
+            host=self.host,
+            port=self.port,
+            database=self.name,
+        )

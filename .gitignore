@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+# Keep local environment files private while tracking the example.
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+*.tsbuildinfo

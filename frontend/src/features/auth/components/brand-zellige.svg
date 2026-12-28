@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 660">
+  <defs>
+    <linearGradient id="tile" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#23735c"/>
+      <stop offset="1" stop-color="#0b352f"/>
+    </linearGradient>
+    <pattern id="zellige" width="116" height="116" patternUnits="userSpaceOnUse">
+      <rect width="116" height="116" fill="#102c29"/>
+      <path d="m58 4 15 23 27-10-10 27 22 14-22 15 10 27-27-10-15 22-15-22-27 10 10-27L4 58l22-14-10-27 27 10Z"
+            fill="url(#tile)" stroke="#659d7f" stroke-width="1.1"/>
+      <path d="m58 24 10 16 18-8-7 17 14 9-14 10 7 17-18-7-10 16-10-16-18 7 7-17-14-10 14-9-7-17 18 8Z"
+            fill="none" stroke="#8fb596" stroke-opacity=".65"/>
+      <path d="m58 41 17 17-17 17-17-17Zm0 8 9 9-9 9-9-9Z" fill="#a98748" fill-rule="evenodd"/>
+      <path d="m0 0 12 12L0 24m116-24-12 12 12 12M0 116l12-12L0 92m116 24-12-12 12-12"
+            fill="none" stroke="#9a824a" stroke-opacity=".65"/>
+    </pattern>
+    <linearGradient id="shade" x1=".15" x2="1" y1="0" y2="1">
+      <stop stop-color="#102322" stop-opacity=".68"/>
+      <stop offset=".6" stop-color="#122923" stop-opacity=".05"/>
+      <stop offset="1" stop-color="#0f172a" stop-opacity=".44"/>
+    </linearGradient>
+  </defs>
+  <path d="M234 660V389c0-134 75-217 203-264 128 47 203 130 203 264v271Z"
+        fill="#192c2e" stroke="#d4a853" stroke-opacity=".58"/>
+  <path d="M249 660V391c0-125 69-204 188-250 119 46 188 125 188 250v269Z"
+        fill="none" stroke="#8a9e76" stroke-opacity=".7"/>
+  <path d="M260 660V395c0-120 65-194 177-239 112 45 177 119 177 239v265Z" fill="url(#zellige)"/>
+  <path d="M260 660V395c0-120 65-194 177-239 112 45 177 119 177 239v265Z" fill="url(#shade)"/>
+  <path d="M203 660V398c0-151 82-249 234-302 152 53 234 151 234 302v262"
+        fill="none" stroke="#75a28d" stroke-opacity=".28"/>
+  <path d="M174 660V404c0-169 93-279 263-334 170 55 263 165 263 334v256"
+        fill="none" stroke="#d4a853" stroke-opacity=".13"/>
+</svg>
