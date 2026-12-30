@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.conversations.models import Message, MessageAttachment
+from app.reply_suggestions.queries import enqueue_preparation, owns_unanswered_message
 from app.transcription import FIHRIA_MODEL_NAME
 from app.transcription.models import MessageTranscription, TranscriptionStatus
 
@@ -65,6 +66,23 @@ def list_attachment_transcriptions(
 def notify_terminal_transcription(db: Session, transcription_id: UUID) -> None:
     # PostgreSQL delivers NOTIFY only if the transaction commits.
     db.execute(select(func.pg_notify(NOTIFICATION_CHANNEL, str(transcription_id))))
+
+
+def schedule_completed_transcript(db: Session, job: MessageTranscription) -> None:
+    conversation_id = db.scalar(
+        select(Message.conversation_id).where(
+            Message.user_id == job.user_id,
+            Message.id == job.message_id,
+            Message.direction == "inbound",
+        )
+    )
+    if conversation_id is not None and owns_unanswered_message(
+        db,
+        job.user_id,
+        conversation_id,
+        job.message_id,
+    ):
+        enqueue_preparation(db, job.user_id, conversation_id)
 
 
 def get_terminal_transcription(

@@ -12,6 +12,19 @@
 .inbox-reply-launch { min-inline-size: 0; margin-block-end: var(--space-2); }
 .inbox-reply-launch > .ui-button { color: var(--focus); }
 .inbox-reply-launch > [role="status"] { display: block; color: var(--text-muted); }
+.inbox-prepared-reply {
+  margin-block-end: var(--space-1);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.inbox-prepared-reply p {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.inbox-prepared-reply + .ui-button { margin-inline-end: var(--space-2); }
 
 .inbox-reply-dialog.library-dialog { --library-viewport: var(--inbox-viewport, 100dvh); }
 .inbox-reply-dialog .library-dialog-head,

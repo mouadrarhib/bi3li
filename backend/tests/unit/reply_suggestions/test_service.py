@@ -128,7 +128,7 @@ def run():
             finally:
                 assert len(requests) == 1
                 load.assert_any_call(db, USER, CONVERSATION, MESSAGE)
-                context.assert_called_once_with(db, USER, CONVERSATION, turn)
+                context.assert_called_once_with(db, USER, CONVERSATION, turn, customer_burst=())
                 intelligence.return_value.state_through.assert_called_once_with(
                     db, turn.timestamp, MESSAGE
                 )

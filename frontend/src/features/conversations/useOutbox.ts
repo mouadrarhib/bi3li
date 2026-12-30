@@ -7,7 +7,7 @@ import {
 import type { MediaDraft } from "./media/formats";
 import { latestStatus, messageKey } from "./presentation";
 import { NewCustomerMessage, requireCurrentSource, type RecommendationSource } from "./recommendations";
-import { attachmentLimit, canSendReplyText, dispatchApprovedReply } from "./replySuggestions";
+import { attachmentLimit, canSendReplyText, dispatchApprovedReply, requirePreparedSource } from "./replySuggestions";
 
 export type TextDraft = { text: string; sourceIds: string[] };
 type Submission = {
@@ -231,12 +231,16 @@ export function useOutbox(onError: (error: unknown) => void) {
     const progress = (next: number) => update(id, (entry) => ({
       ...entry, batch: { items, next, running: true, reply: true },
     }));
+    let started = false;
     progress(0);
     void dispatchApprovedReply(
       draft, items,
-      () => requireCurrentSource(id, source, controller.signal),
+      () => !started && source.generation
+        ? requirePreparedSource(id, source, controller.signal)
+        : requireCurrentSource(id, source, controller.signal),
       (step, index) => {
         if (controller.signal.aborted) return Promise.resolve("uncertain");
+        started = true;
         progress(index);
         const base = { key: crypto.randomUUID(), expectedReadVersion: source.readVersion };
         return submit(id, "resource" in step
@@ -256,7 +260,7 @@ export function useOutbox(onError: (error: unknown) => void) {
       onError(error);
       update(id, (entry) => ({
         ...entry, error: error instanceof NewCustomerMessage
-          ? "A new customer message arrived. The reply was not sent."
+          ? "The customer conversation changed. No further parts of the reply were sent."
           : "Couldn’t check for new messages. The reply was not sent.",
       }));
       changed(id);

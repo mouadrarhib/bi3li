@@ -39,4 +39,8 @@ class TranscriptionEvent(EventEnvelope[TranscriptionEventData]):
     type: Literal["transcription.completed", "transcription.failed"]
 
 
-type RealtimeEvent = MessageEvent | ConversationEvent | TranscriptionEvent
+class PreparationEvent(EventEnvelope[ConversationEventData]):
+    type: Literal["reply_preparation.updated"] = "reply_preparation.updated"
+
+
+type RealtimeEvent = MessageEvent | ConversationEvent | TranscriptionEvent | PreparationEvent

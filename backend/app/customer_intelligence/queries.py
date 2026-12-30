@@ -17,7 +17,7 @@ def load_entries(
         Conversation.user_id == user_id, Conversation.id == conversation_id
     )
     if for_update:
-        owner = owner.with_for_update()
+        owner = owner.with_for_update(key_share=True)  # Serialize ledger writers, allow FK checks.
     if db.scalar(owner) is None:
         raise LookupError("Conversation not found.")
     return db.scalars(

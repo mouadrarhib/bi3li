@@ -1220,8 +1220,9 @@ source metadata and chronological context and commits the response through V2.
 Add `?evaluate=true` for the [request, completion, validation and reloaded state](backend/evaluation/README.md#inspecting-an-application-extraction).
 
 Extraction is disabled by default. The server settings are `DEEPSEEK_ENABLED`,
-`DEEPSEEK_MODEL` and `DEEPSEEK_API_KEY` in `backend/.env`. Only an explicit
-request with extraction enabled can contact DeepSeek. To check the application
+`DEEPSEEK_MODEL` and `DEEPSEEK_API_KEY` in `backend/.env`. The API uses these
+settings for both on-demand requests and opt-in automatic reply preparation.
+To check the application
 path offline, use the PostgreSQL setup above and run from `backend/`:
 
 ```bash
@@ -1471,6 +1472,60 @@ the existing outbox first, and the text does not go out if an attachment send
 fails or its status is unconfirmed. New customer messages invalidate the draft;
 the send endpoints reject unsent parts of an approved reply if the conversation
 has advanced. A human-assistance result leaves the manual composer available.
+
+### Automatic reply preparation
+
+Run `alembic upgrade head` from `backend/` before starting the updated API.
+With DeepSeek configured and enabled, turn on **Account → Reply assistance →
+Automatically prepare replies**. The setting is off by default and applies to
+new messages across the salesperson's conversations. It does not queue a
+historical backfill. For voice notes, enable the existing automatic transcription
+workflow and run its worker. If a voice note cannot be transcribed, the
+conversation shows a human-assistance flag.
+
+Two workers per API process claim PostgreSQL jobs with renewable leases. One
+job per conversation groups messages with a three-second quiet period, waits
+for pending transcripts, and passes the full unanswered burst to the reply
+engine. Bursts above 32 messages or 16 KiB are flagged for human review.
+Individual messages beyond the reply engine's input limit also require human
+review. A pending transcription keeps the burst waiting until transcription
+completes or fails.
+Existing intelligence receipts are reused. The workers run the same reply
+engine as manual generation, with up to three attempts. Expired leases can be
+recovered by another worker. If a process stops after an AI response but before
+committing it, recovery may repeat that provider call.
+
+#### Validation and operating limits
+
+| Synthetic workload | AI calls | Preparation p50 / p95 | Queue wait p95 |
+| --- | ---: | ---: | ---: |
+| 20 concurrent conversations, 10 delayed transcripts, mocked AI | 50 | 7.9s / 11.7s | 2.4s |
+| 6 conversations with live DeepSeek, including 2 completed transcripts | 14 | 24.8s / 43.5s | 19.8s |
+
+Preparation is measured from intake to the saved result. Queue wait starts
+after the three-second grouping window and after the required transcripts are
+available. The two worker slots are shared across conversations, and each worker
+extracts evidence for new messages before requesting one reply for the burst.
+Live extraction latency can therefore delay other conversations. These small
+validation runs are not production capacity estimates. Neither completed run
+made duplicate AI calls, and reading prepared drafts made no AI calls.
+
+The inbox reads the saved draft, resource IDs, and assistance flag from
+PostgreSQL, and refreshes them over the existing WebSocket. Choose **Review
+prepared reply** to edit the draft and preview resources without an AI call.
+**Suggest reply** and **Regenerate** still request a new draft. Sending still
+requires salesperson approval. Live validation found that a draft can imply
+photos or documents are included even when they have only been recommended.
+Salespeople should check and edit the wording against the attachments they
+actually select. The workflow is suitable for human-reviewed preparation;
+automatic sending has not been validated.
+
+To verify the worker with mocked AI and isolated PostgreSQL, use the same
+PostgreSQL test setup described above and run from `backend/`:
+
+```bash
+DEEPSEEK_ENABLED=false python -m pytest -q tests/integration/test_reply_preparation.py
+```
 
 Run the mocked reply preview browser tests from `frontend/` with
 `npx playwright-core install chromium --only-shell` once, then

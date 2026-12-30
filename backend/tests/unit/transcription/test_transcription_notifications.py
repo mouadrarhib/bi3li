@@ -6,8 +6,25 @@ import pytest
 from psycopg import Notify, OperationalError
 from sqlalchemy.orm import Session
 
-from app.transcription.notifications import _listen, relay_transcription_notification
+from app.transcription.notifications import (
+    _listen,
+    relay_preparation_notification,
+    relay_transcription_notification,
+)
 from app.transcription.queries import NOTIFICATION_CHANNEL
+
+
+def test_preparation_notifications_send_only_an_owner_scoped_invalidation():
+    user, thread = uuid4(), uuid4()
+    with patch("app.transcription.notifications.connection_manager.publish") as publish:
+        relay_preparation_notification(f"invalid:{thread}")
+        relay_preparation_notification(f"{user}:{thread}")
+
+    publish.assert_called_once()
+    owner, event = publish.call_args.args
+    assert owner == user
+    assert event.type == "reply_preparation.updated"
+    assert event.data.model_dump() == {"conversation_id": thread}
 
 
 @pytest.mark.parametrize("status", ["completed", "failed"])

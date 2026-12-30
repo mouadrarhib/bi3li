@@ -230,7 +230,7 @@ async def test_api_requires_trusted_origin_session_and_explicit_enablement(monke
             "app.auth.dependencies.authenticate_session", side_effect=[InvalidSessionError(), user]
         ),
         patch("app.customer_intelligence.router.DeepSeekSettings", return_value=disabled),
-        patch("app.customer_intelligence.router.Client") as client,
+        patch("app.customer_intelligence.provider.httpx.Client") as client,
     ):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"

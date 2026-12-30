@@ -6,9 +6,12 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StringConstraints,
     model_validator,
 )
+
+from app.reply_suggestions.models import JobStatus
 
 MAX_SUPPORTING_RESOURCES = 5
 MAX_APPROVED_CHARS = 800
@@ -34,6 +37,20 @@ class SuggestedReply(BaseModel):
     suggested_reply: str | None
     supporting_resource_ids: list[UUID]
     human_assistance_required: bool
+
+
+class PreparationSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: StrictBool
+
+
+class PreparedReply(BaseModel):
+    status: JobStatus = "idle"
+    generation: str | None = None
+    read_version: int | None = None
+    message_id: UUID | None = None
+    suggestion: SuggestedReply | None = None
 
 
 class ReplyProposal(BaseModel):

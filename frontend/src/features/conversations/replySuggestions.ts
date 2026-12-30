@@ -1,6 +1,6 @@
 import { ApiContractError, isRecord, requestJson } from "../../lib/api";
 import { isId, type ResourceMedia } from "../resources/api";
-import { loadRecommendationItems, requireCurrentSource, type RecommendationSource } from "./recommendations";
+import { loadRecommendationItems, NewCustomerMessage, requireCurrentSource, type RecommendationSource } from "./recommendations";
 import type { MediaSendResult, TextDraft } from "./useOutbox";
 
 const replyLimit = 4096;
@@ -23,18 +23,55 @@ function parseSuggestion(value: unknown) {
   return { text: value.suggested_reply, needsHelp: value.human_assistance_required, ids };
 }
 
+const preparationStates = ["idle", "queued", "waiting_transcription", "processing", "ready", "failed"] as const;
+
+export function getPreparedReply(conversationId: string, signal: AbortSignal) {
+  return requestJson(`/api/v1/conversations/${conversationId}/prepared-reply`, (value) => {
+    if (!isRecord(value)) throw new ApiContractError();
+    const status = preparationStates.find((entry) => entry === value.status);
+    if (!status) throw new ApiContractError();
+    if (status === "idle") return { status };
+    const { generation, read_version: version, message_id: id } = value;
+    if (typeof generation !== "string" || !/^[1-9]\d*$/.test(generation)
+      || typeof version !== "number" || !Number.isSafeInteger(version) || version < 0
+      || (id !== null && !isId(id))) throw new ApiContractError();
+    const suggestion = status === "ready" ? parseSuggestion(value.suggestion) : undefined;
+    if (suggestion?.text && !id) throw new ApiContractError();
+    return { status, suggestion, source: id ? { messageId: id, readVersion: version, generation } : undefined };
+  }, { signal });
+}
+
+export type PreparedReply = Awaited<ReturnType<typeof getPreparedReply>>;
+
+export async function requirePreparedSource(
+  conversationId: string, source: RecommendationSource, signal: AbortSignal,
+) {
+  const current = await getPreparedReply(conversationId, signal);
+  if (current.status !== "ready" || current.source?.generation !== source.generation
+    || current.source?.readVersion !== source.readVersion
+    || current.source?.messageId !== source.messageId) throw new NewCustomerMessage();
+}
+
+export async function loadReplyResources(
+  conversationId: string, suggestion: ReturnType<typeof parseSuggestion>, signal: AbortSignal,
+) {
+  const { text, needsHelp, ids } = suggestion;
+  const groups = await Promise.all(ids.map((id) => loadRecommendationItems(conversationId, id, 0, signal)));
+  const available = groups.filter((items) => items.length > 0);
+  return { text, needsHelp, groups: available, unavailable: available.length !== ids.length };
+}
+
 export async function loadReplySuggestion(
   conversationId: string, source: RecommendationSource, signal: AbortSignal,
 ) {
   await requireCurrentSource(conversationId, source, signal);
-  const { text, needsHelp, ids } = await requestJson(
+  const suggestion = await requestJson(
     `/api/v1/conversations/${conversationId}/messages/${source.messageId}/reply-suggestion`,
     parseSuggestion, { method: "POST", signal },
   );
-  const groups = await Promise.all(ids.map((id) => loadRecommendationItems(conversationId, id, 0, signal)));
+  const result = await loadReplyResources(conversationId, suggestion, signal);
   await requireCurrentSource(conversationId, source, signal);
-  const available = groups.filter((items) => items.length > 0);
-  return { text, needsHelp, groups: available, unavailable: available.length !== ids.length };
+  return result;
 }
 
 type ApprovedStep = { resource: ResourceMedia } | { draft: TextDraft };

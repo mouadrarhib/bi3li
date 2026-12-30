@@ -22,6 +22,7 @@ from app.realtime.schemas import (
     MessageEventData,
 )
 from app.realtime.service import event_transaction
+from app.reply_suggestions.queries import enqueue_preparation
 from app.whatsapp.client import WhatsAppAPIError, WhatsAppCloudClient
 from app.whatsapp.media import SUPPORTED_MEDIA_TYPES
 from app.whatsapp.models import WhatsAppAccount
@@ -238,4 +239,8 @@ def persist_incoming_message(
     record_incoming_activity(
         db, user_id=user_id, conversation_id=conversation_id, timestamp=event.timestamp
     )
+    if (message_type == "audio" and media is not None and media.voice is True) or (
+        message_type == "text" and content and content.strip()
+    ):
+        enqueue_preparation(db, user_id, conversation_id)
     return conversation_id, message_id, created

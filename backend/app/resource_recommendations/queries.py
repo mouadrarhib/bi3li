@@ -185,7 +185,12 @@ def _sent_vehicle_context(
 
 
 def conversation_context(
-    db: Session, user_id: UUID, conversation_id: UUID, turn: CustomerTurn
+    db: Session,
+    user_id: UUID,
+    conversation_id: UUID,
+    turn: CustomerTurn,
+    *,
+    customer_burst: tuple[CustomerTurn, ...] = (),
 ) -> dict[str, object]:
     readable = _readable_turns(user_id, conversation_id, turn)
     if turn.reply_to_id is not None:
@@ -193,16 +198,26 @@ def conversation_context(
         readable = readable.where(Message.id != turn.reply_to_id)
     else:
         quoted = None
+    if customer_burst:
+        readable = readable.where(Message.id.not_in([item.message_id for item in customer_burst]))
     recent = db.execute(
         readable.order_by(Message.message_timestamp.desc(), Message.id.desc()).limit(
             RECENT_TURN_LIMIT
         )
     ).all()
-    context: dict[str, object] = {
-        "earlier_turns": [_context_turn(*row[1:]) for row in reversed(recent)]
-    }
+    earlier = [((row.timestamp, row.id), _context_turn(*row[1:])) for row in recent]
+    for item in customer_burst:
+        entry = _context_turn(item.timestamp, "inbound", item.source, item.text)
+        if item.message_id != turn.reply_to_id:
+            earlier.append(((item.timestamp, item.message_id), entry))
+    context: dict[str, object] = {"earlier_turns": [entry for _, entry in sorted(earlier)]}
     if quoted is not None:
-        context["quoted_turn"] = _context_turn(*quoted[1:])
+        full_quote = next((item for item in customer_burst if item.message_id == quoted.id), None)
+        context["quoted_turn"] = (
+            _context_turn(full_quote.timestamp, "inbound", full_quote.source, full_quote.text)
+            if full_quote is not None
+            else _context_turn(*quoted[1:])
+        )
     if len(recent) == RECENT_TURN_LIMIT:
         earliest_recent = recent[-1]
         older = readable.where(

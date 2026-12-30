@@ -6,7 +6,7 @@ const intents = ["resource_request", "vehicle_comparison", "ambiguous", "human_a
 
 export class NewCustomerMessage extends Error {}
 
-export type RecommendationSource = { messageId: string; readVersion: number };
+export type RecommendationSource = { messageId: string; readVersion: number; generation?: string };
 
 export function latestRecommendationMessage(messages: readonly Message[]) {
   let message: Message | undefined;

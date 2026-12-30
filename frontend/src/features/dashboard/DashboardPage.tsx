@@ -8,6 +8,7 @@ import { initials } from "../../lib/initials";
 import { useAuth } from "../auth/hooks/authContext";
 import { useAuthAction } from "../auth/hooks/useAuthAction";
 import { RecommendationFeedback } from "./RecommendationFeedback";
+import { ReplyPreparationSettings } from "./ReplyPreparationSettings";
 import "./dashboard.css";
 
 const securityActions = {
@@ -104,6 +105,8 @@ export function DashboardPage() {
                 })}
               </Card>
             </section>
+
+            <ReplyPreparationSettings />
 
             <section aria-labelledby="dashboard-session">
               <Card className="dashboard-card dashboard-session">

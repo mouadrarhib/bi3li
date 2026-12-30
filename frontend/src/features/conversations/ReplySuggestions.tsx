@@ -8,13 +8,25 @@ import { ItemPreview } from "../resources/ItemPreview";
 import { LibraryDialog } from "../resources/LibraryDialog";
 import { useLibraryQuery } from "../resources/useLibraryQuery";
 import { loadRecommendationItems, NewCustomerMessage, type RecommendationSource } from "./recommendations";
-import { attachmentLimit, canSendReplyText, loadReplySuggestion } from "./replySuggestions";
+import {
+  attachmentLimit, canSendReplyText, loadReplyResources, loadReplySuggestion, requirePreparedSource,
+  type PreparedReply,
+} from "./replySuggestions";
 import type { TextDraft } from "./useOutbox";
 import "../resources/resources.css";
 import "./reply-suggestions.css";
 
 type Result = Awaited<ReturnType<typeof loadReplySuggestion>>;
-type State = { status: "loading" | "error" } | { status: "ready"; result: Result };
+type State = { status: "loading" | "error"; prepared: boolean } | {
+  status: "ready"; result: Result; source: RecommendationSource;
+};
+
+const preparationLabels = {
+  queued: "Reply preparation queued.",
+  waiting_transcription: "Waiting for the voice transcript.",
+  processing: "Preparing a reply…",
+  failed: "Automatic preparation couldn’t finish.",
+};
 
 function ReplyResourceGroup({ initial, conversationId, selected, text, changeItem, preview }: {
   initial: PickerItem[]; conversationId: string; selected: ReadonlyMap<string, ResourceMedia>;
@@ -65,10 +77,10 @@ function ReplyResourceGroup({ initial, conversationId, selected, text, changeIte
   </li>;
 }
 
-export default function ReplySuggestions({ conversationId, source, blocked, onError, refresh, send }: {
-  conversationId: string; source: RecommendationSource; blocked: boolean;
+export default function ReplySuggestions({ conversationId, source, prepared, blocked, onError, refresh, send }: {
+  conversationId: string; source?: RecommendationSource; prepared?: PreparedReply; blocked: boolean;
   onError: (error: unknown) => void; refresh: () => void;
-  send: (draft: TextDraft, items: readonly ResourceMedia[]) => boolean;
+  send: (source: RecommendationSource, draft: TextDraft, items: readonly ResourceMedia[]) => boolean;
 }) {
   const [state, setState] = useState<State>();
   const [text, setText] = useState("");
@@ -80,26 +92,37 @@ export default function ReplySuggestions({ conversationId, source, blocked, onEr
   const [generation, setGeneration] = useState(0);
   const request = useRef<AbortController | null>(null);
   const launch = useRef<HTMLButtonElement>(null);
+  const preparedLaunch = useRef<HTMLButtonElement>(null);
   const input = useId();
   useLayoutEffect(() => () => request.current?.abort(), []);
 
   function dismiss() {
+    const fromPrepared = state?.status === "ready" ? Boolean(state.source.generation) : state?.prepared;
     request.current?.abort();
     request.current = null;
     setPreview(undefined);
     setState(undefined);
     setNotice("");
-    requestAnimationFrame(() => launch.current?.focus());
+    requestAnimationFrame(() => (fromPrepared ? preparedLaunch.current ?? launch.current : launch.current)?.focus());
   }
 
-  async function generate() {
-    if (request.current || blocked) return;
+  const preparedSource = prepared?.source;
+  const suggestion = prepared?.suggestion;
+  const manualSource = source ?? (suggestion?.text ? preparedSource : undefined);
+
+  async function generate(usePrepared = false) {
+    const target = usePrepared ? preparedSource : manualSource;
+    if (!target || request.current || blocked) return;
+    const currentSource = usePrepared ? target : { messageId: target.messageId, readVersion: target.readVersion };
     const controller = new AbortController();
     request.current = controller;
-    setState({ status: "loading" });
+    setState({ status: "loading", prepared: usePrepared });
     setNotice("");
     try {
-      const result = await loadReplySuggestion(conversationId, source, controller.signal);
+      const result = usePrepared && suggestion
+        ? await loadReplyResources(conversationId, suggestion, controller.signal)
+        : await loadReplySuggestion(conversationId, currentSource, controller.signal);
+      if (usePrepared) await requirePreparedSource(conversationId, currentSource, controller.signal);
       if (controller.signal.aborted) return;
       setText(result.text ?? "");
       setSelected(new Map());
@@ -107,16 +130,16 @@ export default function ReplySuggestions({ conversationId, source, blocked, onEr
         .filter((item) => item.kind === "text" && Boolean(item.text && result.text?.includes(item.text))));
       setReviewed(false);
       setGeneration((value) => value + 1);
-      setState({ status: "ready", result });
+      setState({ status: "ready", result, source: currentSource });
     } catch (error) {
       if (controller.signal.aborted) return;
       if (error instanceof NewCustomerMessage) {
         dismiss();
-        setNotice("New customer message. Refreshing the conversation…");
+        setNotice("The conversation changed. Refreshing…");
         refresh();
       } else {
         onError(error);
-        setState({ status: "error" });
+        setState({ status: "error", prepared: usePrepared });
       }
     } finally {
       if (request.current === controller) request.current = null;
@@ -139,29 +162,49 @@ export default function ReplySuggestions({ conversationId, source, blocked, onEr
 
   const result = state?.status === "ready" ? state.result : undefined;
   const editable = result && !result.needsHelp && result.text !== null;
-  const canApprove = editable && reviewed && !blocked && canSendReplyText(text);
+  const stale = state?.status === "ready" && state.source.generation !== undefined
+    && (state.source.generation !== preparedSource?.generation || prepared?.status !== "ready");
+  const canApprove = editable && reviewed && !blocked && !stale && canSendReplyText(text);
 
   function approve() {
-    if (!canApprove) return;
+    if (!canApprove || state?.status !== "ready") return;
     const sourceIds = textSources.filter((item) => item.text && text.includes(item.text))
       .map((item) => item.id).slice(0, 10);
-    if (!send({ text, sourceIds }, [...selected.values()])) {
+    if (!send(state.source, { text, sourceIds }, [...selected.values()])) {
       setNotice("Another send is in progress. Try again when it finishes.");
       return;
     }
     dismiss();
   }
 
+  const label = prepared && prepared.status in preparationLabels
+    ? preparationLabels[prepared.status as keyof typeof preparationLabels] : undefined;
+  if (!manualSource && !suggestion && !label && !state) return null;
   return <div className="inbox-reply-launch">
+    {label && <span role="status">{label}</span>}
+    {suggestion && <div className="inbox-prepared-reply" role="status">
+      {suggestion.needsHelp ? "Human assistance required."
+        : suggestion.text ? <>
+          <strong>Prepared reply</strong>
+          <p dir="auto">{suggestion.text}</p>
+          {suggestion.ids.length > 0 && <small>
+            {suggestion.ids.length} recommended {suggestion.ids.length === 1 ? "resource" : "resources"}
+          </small>}
+        </>
+          : "No reply suggested for this message."}
+    </div>}
+    {suggestion?.text && preparedSource && <Button ref={preparedLaunch} variant="secondary" aria-haspopup="dialog"
+      disabled={blocked} onClick={() => void generate(true)}>Review prepared reply</Button>}
+    {manualSource &&
     <Button ref={launch} variant="quiet" aria-haspopup="dialog" disabled={blocked}
       onClick={() => void generate()}>
       <SparkleIcon size={17} aria-hidden="true" /> Suggest reply
-    </Button>
+    </Button>}
     {!state && notice && <span role="status">{notice}</span>}
     {state && <LibraryDialog title="Reply suggestion" close={dismiss} className="inbox-reply-dialog">
       <div className="library-dialog-body">
-        {state.status === "loading" && <p role="status"><Spinner /> Generating a reply…</p>}
-        {state.status === "error" && <p role="alert">Couldn’t generate a reply. Try again or write a message.</p>}
+        {state.status === "loading" && <p role="status"><Spinner /> Loading reply…</p>}
+        {state.status === "error" && <p role="alert">Couldn’t load the reply. Try again or write a message.</p>}
         {result?.needsHelp && <div className="inbox-reply-handoff" role="status">
           <UserCircleIcon size={22} aria-hidden="true" />
           <div><strong>Human assistance required</strong><p>Review the request and respond manually.</p></div>
@@ -199,11 +242,17 @@ export default function ReplySuggestions({ conversationId, source, blocked, onEr
           {selected.size > 0 && <p>Attachments are sent first. If one can’t be confirmed, the reply stops.</p>}
         </>}
         {notice && <p role="status">{notice}</p>}
+        {stale && <p role="status">This prepared reply has changed. Review the latest suggestion before sending.</p>}
       </div>
       <footer className="library-dialog-actions">
         <Button variant="quiet" onClick={dismiss}>Dismiss</Button>
-        {state.status !== "loading" && <Button variant="secondary" disabled={blocked} onClick={() => void generate()}>
-          <ArrowClockwiseIcon size={17} aria-hidden="true" /> {state.status === "error" ? "Try again" : "Regenerate"}
+        {state.status === "error" && (state.prepared ? preparedSource : manualSource)
+          && <Button variant="secondary" disabled={blocked} onClick={() => void generate(state.prepared)}>
+            Try again
+          </Button>}
+        {state.status === "ready" && manualSource && <Button variant="secondary" disabled={blocked}
+          onClick={() => void generate()}>
+          <ArrowClockwiseIcon size={17} aria-hidden="true" /> Regenerate
         </Button>}
         {editable && <Button disabled={!canApprove} onClick={approve}>
           <PaperPlaneTiltIcon size={17} aria-hidden="true" />

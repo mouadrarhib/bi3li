@@ -11,7 +11,7 @@ after(() => vite.close());
 const {
   latestRecommendationMessage, loadRecommendations, NewCustomerMessage, recordRecommendationFeedback,
 } = await vite.ssrLoadModule("/src/features/conversations/recommendations.ts");
-const { dispatchApprovedReply, loadReplySuggestion } = await vite.ssrLoadModule(
+const { dispatchApprovedReply, getPreparedReply, loadReplyResources, loadReplySuggestion, requirePreparedSource } = await vite.ssrLoadModule(
   "/src/features/conversations/replySuggestions.ts",
 );
 const { sendSavedMedia, sendText } = await vite.ssrLoadModule("/src/features/conversations/api.ts");
@@ -31,6 +31,38 @@ const message = { id: messageId, direction: "inbound", type: "text", text: "Send
 const reply = { suggested_reply: "Voici les dimensions.", supporting_resource_ids: [groupId], human_assistance_required: false };
 const media = { id: itemId, resource_id: groupId, kind: "photo", filename: "van.jpg", mime_type: "image/jpeg", size_bytes: 1 };
 const draft = { text: "Edited reply.", sourceIds: [] };
+
+test("reads prepared drafts and current resources with GET requests only", async (t) => {
+  const { signal } = new globalThis.AbortController();
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    assert.equal(options.method, "GET");
+    requests.push(path);
+    if (path === `${root}/prepared-reply`) return globalThis.Response.json({
+      status: "ready", generation: "3", read_version: 4, message_id: messageId, suggestion: reply,
+    });
+    assert.match(path, /^\/api\/v1\/resources\/picker\?/);
+    return globalThis.Response.json([pickerEntry()]);
+  });
+
+  const prepared = await getPreparedReply(conversationId, signal);
+  assert.deepEqual(prepared.source, { ...source, generation: "3" });
+  const result = await loadReplyResources(conversationId, prepared.suggestion, signal);
+  assert.equal(result.text, reply.suggested_reply);
+  assert.deepEqual(result.groups, [[pickerEntry()]]);
+  await requirePreparedSource(conversationId, prepared.source, signal);
+  assert.equal(requests.length, 3);
+});
+
+test("rejects a superseded preparation even if the inbound message version is unchanged", async (t) => {
+  const { signal } = new globalThis.AbortController();
+  t.mock.method(globalThis, "fetch", async () => globalThis.Response.json({
+    status: "ready", generation: "4", read_version: 4, message_id: messageId, suggestion: reply,
+  }));
+
+  await assert.rejects(requirePreparedSource(conversationId, { ...source, generation: "3" }, signal),
+    NewCustomerMessage);
+});
 
 function conversation(version) {
   return {

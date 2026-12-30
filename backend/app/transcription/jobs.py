@@ -12,6 +12,7 @@ from app.transcription.queries import (
     lock_due_transcription,
     lock_transcription_claim,
     notify_terminal_transcription,
+    schedule_completed_transcript,
 )
 from app.transcription.schemas import TranscriptionResult
 from app.transcription.service import transcribe_attachment
@@ -96,6 +97,7 @@ def _finish_claim(
             job.processing_duration = outcome.processing_duration_seconds
             job.available_at = None
             job.claim_token = None
+            schedule_completed_transcript(db, job)
             notify_terminal_transcription(db, job.id)
         else:
             _fail_attempt(

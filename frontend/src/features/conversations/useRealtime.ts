@@ -7,12 +7,14 @@ const eventTypes = new Set([
   "message.received", "message.sent", "message.status_updated",
   "conversation.created", "conversation.updated", "conversation.read",
   "transcription.completed", "transcription.failed",
+  "reply_preparation.updated",
 ]);
 
 export function useRealtime(
   onSync: (changes: {
     conversations: ReadonlySet<string>;
     transcriptions: ReadonlySet<string>;
+    preparations: ReadonlySet<string>;
   } | null) => void,
   onExpired: () => void,
   onDelivery: (update: DeliveryUpdate) => void,
@@ -35,7 +37,10 @@ export function useRealtime(
     let failures = 0;
     let openedAt: number | undefined;
     let probed = false;
-    let changed = { conversations: new Set<string>(), transcriptions: new Set<string>() };
+    const emptyChanges = () => ({
+      conversations: new Set<string>(), transcriptions: new Set<string>(), preparations: new Set<string>(),
+    });
+    let changed = emptyChanges();
 
     function connect() {
       if (controller.signal.aborted) return;
@@ -47,8 +52,7 @@ export function useRealtime(
         setConnected(true);
         window.clearTimeout(syncTimer);
         syncTimer = undefined;
-        changed.conversations.clear();
-        changed.transcriptions.clear();
+        changed = emptyChanges();
         sync(null);
       };
       socket.onmessage = ({ data }: MessageEvent<unknown>) => {
@@ -78,7 +82,8 @@ export function useRealtime(
         }
         const conversationId = frame.data.conversation_id;
         if (frame.type === "message.received") inbound(conversationId);
-        (isTranscription ? changed.transcriptions : changed.conversations).add(conversationId);
+        if (frame.type === "reply_preparation.updated") changed.preparations.add(conversationId);
+        else (isTranscription ? changed.transcriptions : changed.conversations).add(conversationId);
         if (frame.type === "message.sent" || frame.type === "message.status_updated") {
           const { message_id, idempotency_key, status } = frame.data;
           const validStatus = deliveryStatuses.find((value) => value === status);
@@ -93,7 +98,7 @@ export function useRealtime(
           syncTimer = window.setTimeout(() => {
             syncTimer = undefined;
             const batch = changed;
-            changed = { conversations: new Set(), transcriptions: new Set() };
+            changed = emptyChanges();
             sync(batch);
           }, 125);
         }

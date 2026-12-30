@@ -11,6 +11,7 @@ import { Button } from "../../components/ui/Button";
 import { Spinner } from "../../components/ui/Spinner";
 import { ApiError } from "../../lib/api";
 import { isResourceMedia, type Item, type ResourceMedia } from "../resources/api";
+import { useLibraryQuery } from "../resources/useLibraryQuery";
 import { attachmentUrl, getConversation, listMessages, markRead, type Conversation, type DeliveryUpdate, type Message } from "./api";
 import {
   accountName, contactName, continuesMessage, errorText, formatDay, formatTime, fullTime, groupTimelinePhotos,
@@ -20,6 +21,7 @@ import { useCursorPages } from "./useCursorPages";
 import { useScrollSentinel } from "./useScrollSentinel";
 import { ContactAvatar } from "./ContactAvatar";
 import { latestRecommendationMessage, recordRecommendationFeedback, type RecommendationSource } from "./recommendations";
+import { getPreparedReply } from "./replySuggestions";
 import { AttachmentView } from "./media/AttachmentView";
 import { ImageViewer } from "./media/ImageViewer";
 import { MediaComposer } from "./media/MediaComposer";
@@ -148,7 +150,8 @@ function PhotoAlbum({ photos, continued }: { photos: PhotoMessage[]; continued: 
 }
 
 type Props = {
-  id: string; revision: number; inboundRevision: number; preview?: Conversation; confirmed?: Message[];
+  id: string; revision: number; inboundRevision: number; preparationRevision: number;
+  preview?: Conversation; confirmed?: Message[];
   deliveryUpdates: DeliveryUpdate[];
   reconcile: (id: string, messages: Message[]) => void;
   sending?: boolean; unconfirmed?: boolean; sendError?: string;
@@ -165,9 +168,13 @@ type Props = {
 };
 
 export function ChatPanel(props: Props) {
-  const { id, preview, revision, inboundRevision, confirmed = emptyMessages, deliveryUpdates, reconcile, sending, unconfirmed, sendError,
+  const { id, preview, revision, inboundRevision, preparationRevision, confirmed = emptyMessages, deliveryUpdates, reconcile, sending, unconfirmed, sendError,
     onError, onRead, send, sendAttachment, sendResources, sendReply, batch, resumeResources, discardResources,
     checkSend, uploadProgress } = props;
+  const loadPrepared = useCallback((signal: AbortSignal) => getPreparedReply(id, signal), [id]);
+  const preparedExpired = useCallback(() => onError(new ApiError(401)), [onError]);
+  const prepared = useLibraryQuery(loadPrepared, preparedExpired, true,
+    `${revision}:${inboundRevision}:${preparationRevision}`);
   const latestInboundRevision = useRef(inboundRevision);
   useLayoutEffect(() => { latestInboundRevision.current = inboundRevision; }, [inboundRevision]);
   const load = useCallback(async (cursor: string | null, signal: AbortSignal) => {
@@ -439,18 +446,21 @@ export function ChatPanel(props: Props) {
         </Button>}
       </div>
       <form className="inbox-composer" onSubmit={submit}>
-        {recommendationMessage && details && recommendationKey && <div className="inbox-assistance-tools">
+        <div className="inbox-assistance-tools">
           {!recording && <Suspense fallback={null}>
-            <ReplySuggestions key={recommendationKey} conversationId={id}
-              source={{ messageId: recommendationMessage.id, readVersion: details.readVersion }}
-              blocked={!messagingAvailable || sendBlocked || Boolean(batch)} onError={onError} refresh={refresh}
-              send={(reply, items) => {
-                if (!sendReply(id, { messageId: recommendationMessage.id, readVersion: details.readVersion }, reply, items)) return false;
+            <ReplySuggestions key={recommendationKey ?? inboundRevision} conversationId={id}
+              source={recommendationMessage && details
+                ? { messageId: recommendationMessage.id, readVersion: details.readVersion } : undefined}
+              prepared={prepared.data}
+              blocked={!messagingAvailable || sendBlocked || Boolean(batch)} onError={onError}
+              refresh={() => { refresh(); prepared.reload(); }}
+              send={(source, reply, items) => {
+                if (!sendReply(id, source, reply, items)) return false;
                 jumpToLatest();
                 return true;
               }} />
           </Suspense>}
-          <Suspense fallback={null}>
+          {recommendationMessage && details && recommendationKey && <Suspense fallback={null}>
           <ResourceRecommendations
             key={recommendationKey}
             conversationId={id} source={{ messageId: recommendationMessage.id, readVersion: details.readVersion }}
@@ -463,8 +473,8 @@ export function ChatPanel(props: Props) {
               setReview(undefined);
             }}
           />
-          </Suspense>
-        </div>}
+          </Suspense>}
+        </div>
         {readError && <p role="alert">{readError}</p>}
         {sendError && <p role="alert">{sendError}</p>}
         {batch?.running ? <p role="status">{batch.reply && batch.next === batch.items.length

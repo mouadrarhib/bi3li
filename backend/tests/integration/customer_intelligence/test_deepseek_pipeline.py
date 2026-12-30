@@ -98,8 +98,10 @@ async def api(analysis):
             200, json={"choices": [{"finish_reason": "stop", "message": {"content": reply}}]}
         )
 
+    real_client = httpx.Client
+
     def client(**kwargs):
-        return httpx.Client(transport=httpx.MockTransport(respond), **kwargs)
+        return real_client(transport=httpx.MockTransport(respond), **kwargs)
 
     with (
         patch.dict(
@@ -110,7 +112,7 @@ async def api(analysis):
             },
         ),
         patch("app.customer_intelligence.router.DeepSeekSettings", return_value=settings),
-        patch("app.customer_intelligence.router.Client", side_effect=client),
+        patch("app.customer_intelligence.provider.httpx.Client", side_effect=client),
     ):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"

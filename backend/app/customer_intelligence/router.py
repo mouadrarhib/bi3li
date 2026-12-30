@@ -3,7 +3,6 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from httpx import Client
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
@@ -13,7 +12,7 @@ from app.auth.schemas import UserProfile
 from app.core.config import DeepSeekSettings
 from app.customer_intelligence.persistence import PersistentConversationAnalysis
 from app.customer_intelligence.pipeline import AnalysisResult, analyze_message
-from app.customer_intelligence.provider import DeepSeekExtractor, ExtractionError
+from app.customer_intelligence.provider import DeepSeekExtractor, ExtractionError, deepseek_client
 from app.db.session import get_session_factory
 
 router = APIRouter(prefix="/api/v1/conversations", tags=["customer intelligence"])
@@ -27,11 +26,8 @@ def get_deepseek() -> Iterator[DeepSeekExtractor]:
         raise HTTPException(503, "Extraction unavailable", headers=NO_STORE) from None
     if not settings.enabled:
         raise HTTPException(503, "Extraction unavailable", headers=NO_STORE)
-    with Client(
-        headers={"Authorization": f"Bearer {settings.api_key.get_secret_value()}"},
-        trust_env=False,
-    ) as client:
-        yield DeepSeekExtractor(client, model=settings.model, thinking="enabled")
+    with deepseek_client(settings) as provider:
+        yield provider
 
 
 @router.post("/{conversation_id}/messages/{message_id}/analyze", response_model_exclude_none=True)

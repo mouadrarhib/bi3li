@@ -14,10 +14,12 @@ export function libraryError(error: unknown) {
 
 type QueryState<T> = { data?: T; error?: string; loading: boolean };
 
-export function useLibraryQuery<T>(load: (signal: AbortSignal) => Promise<T>, onExpired: () => void, enabled = true) {
+export function useLibraryQuery<T>(
+  load: (signal: AbortSignal) => Promise<T>, onExpired: () => void, enabled = true, refreshKey?: string,
+) {
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<{
-    load: typeof load; revision: number; state: QueryState<T>;
+    load: typeof load; revision: number; refreshKey?: string; state: QueryState<T>;
   }>();
 
   useEffect(() => {
@@ -25,16 +27,16 @@ export function useLibraryQuery<T>(load: (signal: AbortSignal) => Promise<T>, on
     const controller = new AbortController();
     const { signal } = controller;
     void load(signal).then((data) => {
-      if (!signal.aborted) setResult({ load, revision, state: { data, loading: false } });
+      if (!signal.aborted) setResult({ load, revision, refreshKey, state: { data, loading: false } });
     }).catch((error: unknown) => {
       if (signal.aborted) return;
       if (error instanceof ApiError && error.status === 401) onExpired();
-      setResult({ load, revision, state: { loading: false, error: libraryError(error) } });
+      setResult({ load, revision, refreshKey, state: { loading: false, error: libraryError(error) } });
     });
     return () => controller.abort();
-  }, [load, revision, onExpired, enabled]);
+  }, [load, revision, onExpired, enabled, refreshKey]);
 
-  const current: QueryState<T> = result?.load === load
+  const current: QueryState<T> = result?.load === load && result.refreshKey === refreshKey
     && (result.revision === revision || result.state.data !== undefined)
     ? result.state : { loading: true };
   return { ...current, reload: () => setRevision((value) => value + 1) };

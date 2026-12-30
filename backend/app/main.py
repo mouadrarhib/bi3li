@@ -15,6 +15,8 @@ from app.customer_intelligence.router import router as customer_intelligence_rou
 from app.db.session import get_db
 from app.realtime.router import router as realtime_router
 from app.reply_suggestions.router import router as reply_suggestions_router
+from app.reply_suggestions.router import settings_router as reply_settings_router
+from app.reply_suggestions.worker import reply_preparation_lifespan
 from app.resource_library.router import router as resource_library_router
 from app.resource_recommendations.router import router as resource_recommendations_router
 from app.transcription.notifications import transcription_notifications_lifespan
@@ -34,7 +36,8 @@ async def lifespan(app: FastAPI):
         auto_transcribe = False
     async with (
         media_worker_lifespan(app, auto_transcribe=auto_transcribe),
-        transcription_notifications_lifespan(auto_transcribe),
+        reply_preparation_lifespan(auto_transcribe=auto_transcribe) as preparations,
+        transcription_notifications_lifespan(auto_transcribe, preparations=preparations),
     ):
         yield
 
@@ -45,6 +48,7 @@ app.include_router(conversations_router)
 app.include_router(customer_intelligence_router)
 app.include_router(realtime_router)
 app.include_router(reply_suggestions_router)
+app.include_router(reply_settings_router)
 app.include_router(resource_library_router)
 app.include_router(resource_recommendations_router)
 app.include_router(transcription_router)

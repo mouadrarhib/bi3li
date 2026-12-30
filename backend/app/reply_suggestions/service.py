@@ -85,13 +85,24 @@ def suggest_reply(
     user_id: UUID,
     conversation_id: UUID,
     message_id: UUID,
+    burst_message_ids: tuple[UUID, ...] = (),
 ) -> SuggestedReply:
     intelligence = PersistentConversationAnalysis(
         sessions, user_id=user_id, conversation_id=conversation_id
     )
     with sessions.begin() as db:
         turn = inbox.customer_turn(db, user_id, conversation_id, message_id)
-        context = inbox.conversation_context(db, user_id, conversation_id, turn)
+        earlier_messages = tuple(
+            inbox.customer_turn(db, user_id, conversation_id, earlier_id)
+            for earlier_id in burst_message_ids
+        )
+        context = inbox.conversation_context(
+            db,
+            user_id,
+            conversation_id,
+            turn,
+            customer_burst=earlier_messages,
+        )
         state = intelligence.state_through(db, turn.timestamp, message_id)
         resources = {
             resource.id: resource

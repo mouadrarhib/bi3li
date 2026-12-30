@@ -13,7 +13,13 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.config import DatabaseSettings
 from app.db.session import get_session_factory
 from app.realtime.manager import connection_manager
-from app.realtime.schemas import TranscriptionEvent, TranscriptionEventData
+from app.realtime.schemas import (
+    ConversationEventData,
+    PreparationEvent,
+    TranscriptionEvent,
+    TranscriptionEventData,
+)
+from app.reply_suggestions.queries import NOTIFICATION_CHANNEL as PREPARATION_CHANNEL
 from app.transcription.queries import NOTIFICATION_CHANNEL, get_terminal_transcription
 
 logger = getLogger(__name__)
@@ -43,7 +49,24 @@ def relay_transcription_notification(payload: str) -> None:
     connection_manager.publish(user_id, event)
 
 
-def _listen(stop: Event) -> None:
+def relay_preparation_notification(payload: str) -> None:
+    try:
+        user, conversation = payload.split(":")
+        user_id, conversation_id = UUID(user), UUID(conversation)
+    except ValueError:
+        return
+    connection_manager.publish(
+        user_id,
+        PreparationEvent(data=ConversationEventData(conversation_id=conversation_id)),
+    )
+
+
+def _listen(stop: Event, *, transcriptions: bool = True, preparations: bool = False) -> None:
+    channels = {}
+    if transcriptions:
+        channels[NOTIFICATION_CHANNEL] = relay_transcription_notification
+    if preparations:
+        channels[PREPARATION_CHANNEL] = relay_preparation_notification
     reconnecting = False
     while not stop.is_set():
         try:
@@ -51,9 +74,8 @@ def _listen(stop: Event) -> None:
                 username="user", database="dbname"
             )
             with psycopg.connect(**connect_args, autocommit=True, connect_timeout=3) as connection:
-                connection.execute(
-                    sql.SQL("LISTEN {}").format(sql.Identifier(NOTIFICATION_CHANNEL))
-                )
+                for channel in channels:
+                    connection.execute(sql.SQL("LISTEN {}").format(sql.Identifier(channel)))
                 if reconnecting and not stop.is_set():
                     connection_manager.require_resync()
                 reconnecting = False
@@ -61,20 +83,33 @@ def _listen(stop: Event) -> None:
                     for notification in connection.notifies(timeout=1):
                         if stop.is_set():
                             break
-                        relay_transcription_notification(notification.payload)
+                        relay = channels.get(notification.channel)
+                        if relay is not None:
+                            relay(notification.payload)
         except (psycopg.Error, SQLAlchemyError, ValidationError):
             reconnecting = True
-            logger.warning("Transcription notifications unavailable. Reconnecting.")
+            logger.warning("Database notifications unavailable. Reconnecting.")
             stop.wait(2)
 
 
 @asynccontextmanager
-async def transcription_notifications_lifespan(enabled: bool) -> AsyncIterator[None]:
-    if not enabled:
+async def transcription_notifications_lifespan(
+    enabled: bool,
+    *,
+    preparations: bool = False,
+) -> AsyncIterator[None]:
+    if not enabled and not preparations:
         yield
         return
     stop = Event()
-    task = asyncio.create_task(asyncio.to_thread(_listen, stop))
+    task = asyncio.create_task(
+        asyncio.to_thread(
+            _listen,
+            stop,
+            transcriptions=enabled,
+            preparations=preparations,
+        )
+    )
     try:
         yield
     finally:
