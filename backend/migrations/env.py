@@ -9,6 +9,7 @@ from app.core.config import DatabaseSettings
 from app.customer_intelligence import models as intelligence_models  # noqa: F401
 from app.db.base import Base
 from app.resource_library import models as resource_models  # noqa: F401
+from app.resource_recommendations import models as recommendation_models  # noqa: F401
 from app.transcription import models as transcription_models  # noqa: F401
 from app.whatsapp import models as whatsapp_models  # noqa: F401
 

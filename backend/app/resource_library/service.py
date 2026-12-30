@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.resource_library import queries
 from app.resource_library.models import Resource, ResourceItem, VehicleModel
 from app.resource_library.schemas import (
+    CatalogResource,
     ItemFilters,
     ItemKind,
     ItemMetadata,
@@ -57,6 +58,17 @@ def _remove_media(storage: MediaStorage, item_id: UUID) -> None:
         logger.warning("Could not remove a deleted resource library media file")
 
 
+def _require_media_file(storage: MediaStorage, item_id: UUID, size: int | None) -> int:
+    try:
+        storage.require_private_root()
+        info = storage.path(item_id).lstat()
+    except FileNotFoundError:
+        raise LibraryNotFound("Resource media unavailable") from None
+    if not S_ISREG(info.st_mode) or not 0 < info.st_size == size:
+        raise LibraryNotFound("Resource media unavailable")
+    return info.st_size
+
+
 def lock_shareable_file(
     db: Session, user_id: UUID, item_id: UUID, storage: MediaStorage
 ) -> MediaFile:
@@ -65,20 +77,14 @@ def lock_shareable_file(
     if not items or items[0].mime_type is None:
         raise LibraryNotFound("Customer-facing media item not found")
     item = items[0]
+    size = _require_media_file(storage, item.id, item.size_bytes)
     path = storage.path(item.id)
-    try:
-        storage.require_private_root()
-        info = path.lstat()
-    except FileNotFoundError:
-        raise LibraryNotFound("Resource media unavailable") from None
-    if not S_ISREG(info.st_mode) or not 0 < info.st_size == item.size_bytes:
-        raise LibraryNotFound("Resource media unavailable")
     with path.open("rb") as file:
         digest = file_digest(file, "sha256").hexdigest()
     return MediaFile(
         path,
         item.mime_type,
-        info.st_size,
+        size,
         digest,
         safe_filename(item.filename, item.mime_type),
         voice=item.mime_type == "audio/ogg",
@@ -185,6 +191,35 @@ class ResourceLibrary:
     def list_resources(self, filters: ResourceFilters) -> list[ResourceView]:
         resources = queries.list_resources(self.db, self.user_id, filters)
         return [ResourceView.model_validate(resource) for resource in resources]
+
+    def recommendation_catalog(
+        self,
+        storage: MediaStorage,
+        *,
+        limit: int,
+        ids: list[UUID] | None = None,
+    ) -> list[CatalogResource]:
+        entries: dict[UUID, CatalogResource] = {}
+        for resource, item_id, kind, mime, size, make, model in queries.recommendation_items(
+            self.db, self.user_id, limit=limit, ids=ids
+        ):
+            if resource.id in entries:
+                continue
+            if kind != ItemKind.TEXT:
+                if mime is None:
+                    continue
+                try:
+                    _require_media_file(storage, item_id, size)
+                except (LibraryNotFound, OSError):
+                    continue
+            entries[resource.id] = CatalogResource(
+                id=resource.id,
+                title=resource.title,
+                description=resource.description or resource.category,
+                vehicle_id=resource.vehicle_model_id,
+                vehicle=f"{make} {model}" if make is not None and model is not None else None,
+            )
+        return list(entries.values())
 
     def _contact_id(self, conversation_id: UUID) -> UUID:
         contact_id = queries.owned_contact_id(self.db, self.user_id, conversation_id)

@@ -32,6 +32,7 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
   const [accountRevision, setAccountRevision] = useState(0);
   const [deliveryUpdates, setDeliveryUpdates] = useState<DeliveryUpdate[]>([]);
   const [revision, setRevision] = useState(0);
+  const [inboundRevision, setInboundRevision] = useState(0);
   const workspace = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -89,7 +90,10 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
     previousSends.current = sendRevisions;
   }, [sendRevisions, refreshList]);
   const connected = useRealtime((changed) => {
-    if (!changed) retryAccounts();
+    if (!changed) {
+      retryAccounts();
+      setInboundRevision((current) => current + 1);
+    }
     if (!changed || changed.conversations.size > 0) list.refresh();
     if (activeId && (!changed || changed.conversations.has(activeId) || changed.transcriptions.has(activeId))) {
       setRevision((current) => current + 1);
@@ -101,6 +105,8 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
       if (previous && latestStatus(previous.status, update.status) === previous.status) return current;
       return [...current.filter((item) => item.messageId !== update.messageId).slice(-255), update];
     });
+  }, (id) => {
+    if (id === activeId) setInboundRevision((current) => current + 1);
   });
   const selected = list.snapshot?.items.find((item) => item.id === activeId);
   const outgoing = activeId ? outbox.entries[activeId] : undefined;
@@ -124,6 +130,7 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
         {activeId ? (
           <ChatPanel
             key={activeId} id={activeId} preview={selected} revision={revision + (sendRevisions[activeId] ?? 0)}
+            inboundRevision={inboundRevision}
             confirmed={outgoing?.messages} sending={outgoing?.sending}
             uploadProgress={outgoing?.uploadProgress} sendAttachment={outbox.sendAttachment}
             sendResources={outbox.sendResources}

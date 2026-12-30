@@ -16,11 +16,13 @@ export function useRealtime(
   } | null) => void,
   onExpired: () => void,
   onDelivery: (update: DeliveryUpdate) => void,
+  onInbound: (conversationId: string) => void,
 ) {
   const [connected, setConnected] = useState(false);
   const sync = useEffectEvent(onSync);
   const expired = useEffectEvent(onExpired);
   const delivery = useEffectEvent(onDelivery);
+  const inbound = useEffectEvent(onInbound);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -75,6 +77,7 @@ export function useRealtime(
           if (oldest !== undefined) seen.delete(oldest);
         }
         const conversationId = frame.data.conversation_id;
+        if (frame.type === "message.received") inbound(conversationId);
         (isTranscription ? changed.transcriptions : changed.conversations).add(conversationId);
         if (frame.type === "message.sent" || frame.type === "message.status_updated") {
           const { message_id, idempotency_key, status } = frame.data;

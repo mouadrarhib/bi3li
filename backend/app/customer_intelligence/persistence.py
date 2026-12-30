@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Sequence
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy.orm import Session, sessionmaker
@@ -105,6 +106,10 @@ class PersistentConversationAnalysis:
         with self._sessions.begin() as db:
             _, history = _restore(self._conversation_id, self._entries(db))
             return history
+
+    def state_through(self, db: Session, timestamp: datetime, message_id: UUID) -> CustomerState:
+        analysis, _ = _restore(self._conversation_id, self._entries(db))
+        return analysis.state_through(timestamp, message_id)
 
     def _transcript(
         self, db: Session, entries: Sequence[IntelligenceEntry], message_id: UUID

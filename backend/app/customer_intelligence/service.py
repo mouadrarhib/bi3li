@@ -39,6 +39,13 @@ class ConversationAnalysis:
         # V2 has list-valued fields; callers must not be able to mutate the evidence ledger.
         return deepcopy(project(self._records))
 
+    def state_through(self, timestamp: datetime, message_id: UUID) -> CustomerState:
+        """Read the verified inbox projection through a particular message."""
+        boundary = (timestamp, message_id.int)
+        return deepcopy(
+            project([record for record in self._records if self._time(record)[:2] <= boundary])
+        )
+
     def set_manual_city(self, city: str | None) -> None:
         self._records.append(ManualCity(city))
 

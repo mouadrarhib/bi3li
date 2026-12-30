@@ -1,9 +1,10 @@
+from collections.abc import Iterator
 from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, Select, SQLColumnExpression, and_, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.conversations.models import Conversation, Message
 from app.resource_library.models import (
@@ -191,6 +192,54 @@ def list_picker_groups(
         )
     stmt = stmt.order_by(Resource.created_at.desc(), Resource.id.desc())
     return list(db.execute(stmt.limit(filters.limit).offset(filters.offset)).tuples())
+
+
+def selectable_resource_ids(db: Session, user_id: UUID, ids: set[UUID]) -> set[UUID]:
+    stmt = (
+        _picker_matches(user_id, PickerFilters())
+        .with_only_columns(Resource.id)
+        .where(Resource.id.in_(ids))
+        .distinct()
+    )
+    return set(db.scalars(stmt))
+
+
+def recommendation_items(
+    db: Session, user_id: UUID, *, limit: int, ids: list[UUID] | None
+) -> Iterator[tuple[Resource, UUID, str, str | None, int | None, str | None, str | None]]:
+    matches = _picker_matches(user_id, PickerFilters())
+    if ids is not None:
+        matches = matches.where(Resource.id.in_(ids))
+    candidates = (
+        matches.with_only_columns(Resource.id)
+        .group_by(Resource.id)
+        .order_by(Resource.created_at.desc(), Resource.id.desc())
+        .limit(limit)
+    )
+    vehicle = aliased(VehicleModel)
+    stmt = (
+        matches.where(Resource.id.in_(candidates))
+        .outerjoin(
+            vehicle,
+            and_(
+                vehicle.user_id == Resource.user_id,
+                vehicle.id == Resource.vehicle_model_id,
+            ),
+        )
+        .with_only_columns(
+            Resource,
+            ResourceItem.id,
+            ResourceItem.kind,
+            ResourceItem.mime_type,
+            ResourceItem.size_bytes,
+            vehicle.make,
+            vehicle.model,
+        )
+        .order_by(
+            Resource.created_at.desc(), Resource.id.desc(), ResourceItem.kind != ItemKind.TEXT
+        )
+    )
+    yield from db.execute(stmt.execution_options(yield_per=100)).tuples()
 
 
 def _sent_usage(user_id: UUID) -> Select:

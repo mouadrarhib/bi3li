@@ -1360,3 +1360,67 @@ reopen the picker after switching conversations. Send from the test
 conversation, then verify **Recently used** and the customer’s prior-send
 timestamp. Archive the source and confirm its sent copy still opens. Repeat
 on mobile with the keyboard visible and try the library as a second user.
+
+## AI-assisted resource recommendations (Milestone 6.1)
+
+Apply the resource description migration with `alembic upgrade head`.
+`POST /api/v1/conversations/{conversation_id}/messages/{message_id}/resource-recommendations`
+uses the authenticated session, trusted origin, and existing DeepSeek configuration. It
+takes no body. The target must be an inbound message with text or a completed voice
+transcript. The recommendation is read-only and is not sent to the customer.
+
+```json
+{
+  "intent": "resource_request",
+  "vehicle_id": null,
+  "recommended_resource_ids": [],
+  "human_assistance_required": false
+}
+```
+
+`intent` is `resource_request`, `vehicle_comparison`, `ambiguous`, `human_assistance`,
+or `other`. `vehicle_id` is one library vehicle UUID or `null` if unresolved, not
+in the offered catalog, or comparing vehicles. The resource list contains up to five
+ranked resource-group UUIDs. An empty list means no eligible match was selected.
+An ambiguous request or a request that needs staff sets the assistance flag; the flag
+does not trigger an action. Invalid upstream completions return `502`.
+
+The model receives the customer turn, nearby conversation context, compact verified
+V2 signals through that turn, and metadata for up to 60 recent eligible resources.
+The library API accepts an optional `description` on resource create and update;
+existing resources fall back to their category. Eligibility is checked again before
+returning recommendations, including ownership, archives, customer-facing items, and
+local file presence for media. Library item bodies and files are not sent to DeepSeek.
+
+Offline, from `backend/`:
+
+```bash
+python -m pytest -q
+python -m evaluation.recommendations
+python -m evaluation.recommendations --replay /path/to/completions.json
+```
+
+Replay takes a JSON object keyed by the case names in
+[`evaluation/recommendations.py`](backend/evaluation/recommendations.py), with raw
+completion JSON strings as values. Both evaluation modes use mocked transport and
+storage; the built-in fixtures verify backend behavior rather than live model accuracy.
+
+### Recommendations in Conversations (Milestone 6.2)
+
+Choose **Suggest resources** above the composer after receiving a customer message.
+Preview an item or use its **Send** button to share it through the existing Inbox
+outbox. The panel marks requests that need human assistance. **Browse resources**
+opens the manual picker, and dismissing the panel leaves the draft intact.
+A new customer message clears the previous suggestions.
+
+Run the mocked frontend tests from `frontend/` with `npm test`.
+
+### Recommendation feedback
+
+Apply the feedback migration with `alembic upgrade head`. **Account → Resource
+recommendation feedback** shows acceptance and common replacements for suggestions
+made in the last 30 days. The rate divides accepted sets by reviewed sets; suggestions
+with no matching resources or no salesperson decision are excluded. Selecting a
+resource to send counts as feedback independently of WhatsApp delivery. Choosing any
+alternative resource marks the set as replaced. Feedback stores resource and inbox IDs,
+without copying messages or transcripts.

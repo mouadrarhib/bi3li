@@ -156,21 +156,32 @@ class DeepSeekExtractor:
         }
         if source.state.history:
             context["reference_catalog"] = reference_catalog(source.state)
+        return self.complete_json(PROMPT, context, max_tokens=8192)
+
+    def complete_json(
+        self,
+        prompt: str,
+        context: dict[str, object],
+        *,
+        max_tokens: int,
+        thinking: Literal["enabled", "disabled"] | None = None,
+    ) -> Completion:
         user_input = json.dumps(context, ensure_ascii=False, separators=(",", ":"))
         if len(user_input.encode()) > 4 * MAX_COMPLETION_BYTES:
             raise ExtractionError("Extraction context too large.")
         payload = {
             "model": self.model,
             "messages": [
-                {"role": "system", "content": PROMPT},
+                {"role": "system", "content": prompt},
                 {"role": "user", "content": user_input},
             ],
             "response_format": {"type": "json_object"},
-            "max_tokens": 8192,
+            "max_tokens": max_tokens,
             "temperature": 0,
         }
-        if self.thinking is not None:
-            payload["thinking"] = {"type": self.thinking}
+        mode = thinking if thinking is not None else self.thinking
+        if mode is not None:
+            payload["thinking"] = {"type": mode}
         try:
             with self.client.stream(
                 "POST",

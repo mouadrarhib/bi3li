@@ -10,7 +10,7 @@ import { Link } from "react-router";
 import { Button } from "../../components/ui/Button";
 import { Spinner } from "../../components/ui/Spinner";
 import { ApiError } from "../../lib/api";
-import type { Item, ResourceMedia } from "../resources/api";
+import { isResourceMedia, type Item, type ResourceMedia } from "../resources/api";
 import { attachmentUrl, getConversation, listMessages, markRead, type Conversation, type DeliveryUpdate, type Message } from "./api";
 import {
   accountName, contactName, continuesMessage, errorText, formatDay, formatTime, fullTime, groupTimelinePhotos,
@@ -19,6 +19,7 @@ import {
 import { useCursorPages } from "./useCursorPages";
 import { useScrollSentinel } from "./useScrollSentinel";
 import { ContactAvatar } from "./ContactAvatar";
+import { latestRecommendationMessage, recordRecommendationFeedback } from "./recommendations";
 import { AttachmentView } from "./media/AttachmentView";
 import { ImageViewer } from "./media/ImageViewer";
 import { MediaComposer } from "./media/MediaComposer";
@@ -27,6 +28,8 @@ import type { MediaSendResult, ResourceBatch, TextDraft } from "./useOutbox";
 import "./media/media.css";
 
 const ResourcePicker = lazy(() => import("./ResourcePicker"));
+const ResourceRecommendations = lazy(() => import("./ResourceRecommendations")
+  .then((module) => ({ default: module.ResourceRecommendations })));
 const emptyMessages: Message[] = [];
 const nearBottom = (element: HTMLElement) => element.scrollHeight - element.clientHeight - element.scrollTop < 80;
 
@@ -144,7 +147,7 @@ function PhotoAlbum({ photos, continued }: { photos: PhotoMessage[]; continued: 
 }
 
 type Props = {
-  id: string; revision: number; preview?: Conversation; confirmed?: Message[];
+  id: string; revision: number; inboundRevision: number; preview?: Conversation; confirmed?: Message[];
   deliveryUpdates: DeliveryUpdate[];
   reconcile: (id: string, messages: Message[]) => void;
   sending?: boolean; unconfirmed?: boolean; sendError?: string;
@@ -160,16 +163,19 @@ type Props = {
 };
 
 export function ChatPanel(props: Props) {
-  const { id, preview, revision, confirmed = emptyMessages, deliveryUpdates, reconcile, sending, unconfirmed, sendError,
+  const { id, preview, revision, inboundRevision, confirmed = emptyMessages, deliveryUpdates, reconcile, sending, unconfirmed, sendError,
     onError, onRead, send, sendAttachment, sendResources, batch, resumeResources, discardResources,
     checkSend, uploadProgress } = props;
+  const latestInboundRevision = useRef(inboundRevision);
+  useLayoutEffect(() => { latestInboundRevision.current = inboundRevision; }, [inboundRevision]);
   const load = useCallback(async (cursor: string | null, signal: AbortSignal) => {
     // The read version is captured before fetching the messages it describes.
-    const context = cursor ? undefined : await getConversation(id, signal);
+    const inbound = latestInboundRevision.current;
+    const context = cursor ? undefined : { details: await getConversation(id, signal), inbound };
     return { ...await listMessages(id, cursor, signal), context };
   }, [id]);
   const reconcileHistory = useCallback((items: Message[]) => reconcile(id, items), [id, reconcile]);
-  const history = useCursorPages<Message, Conversation>(id, load, onError, reconcileHistory);
+  const history = useCursorPages<Message, { details: Conversation; inbound: number }>(id, load, onError, reconcileHistory);
   const { refresh } = history;
   const lastRevision = useRef(revision);
   useEffect(() => {
@@ -178,7 +184,7 @@ export function ChatPanel(props: Props) {
     refresh();
   }, [revision, refresh]);
 
-  const details = history.snapshot?.context;
+  const details = history.snapshot?.context?.details;
   const contact = details ?? preview;
   const messages = useMemo(
     () => mergedMessages(history.snapshot?.items ?? emptyMessages, confirmed, deliveryUpdates),
@@ -299,17 +305,31 @@ export function ChatPanel(props: Props) {
   }, [active, atBottom, details]);
 
   const [draft, setDraft] = useState<TextDraft>({ text: "", sourceIds: [] });
+  const draftResources = useRef(new Map<string, { reviewId: string; resourceId: string }>());
   const draftInput = useRef<HTMLTextAreaElement>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const restore = (failed: TextDraft) => setDraft((value) => value.text ? value : failed);
   const messagingAvailable = Boolean(details?.account.active);
   const sendBlocked = Boolean(sending || unconfirmed || batch?.running);
+  const recommendationMessage = details && history.snapshot?.context?.inbound === inboundRevision
+    && details.readVersion >= (preview?.readVersion ?? 0) && !history.error
+    ? latestRecommendationMessage(messages) : undefined;
+  const recommendationKey = recommendationMessage && details
+    ? JSON.stringify([inboundRevision, details.readVersion, recommendationMessage]) : undefined;
+  const [review, setReview] = useState<{ key: string; id: string }>();
+  const activeReview = review && review.key === recommendationKey ? review.id : undefined;
   const canSend = messagingAvailable && Boolean(draft.text.trim()) && !sendBlocked && !recording
     && Array.from(draft.text).length <= 4096 && !draft.text.includes("\0");
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!canSend || !send(id, draft, restore)) return;
+    const selected = draft.sourceIds.flatMap((itemId) => {
+      const item = draftResources.current.get(itemId);
+      return item && item.reviewId === activeReview ? [item.resourceId] : [];
+    });
+    if (selected.length) reportFeedback(activeReview, selected);
+    draftResources.current.clear();
     setDraft({ text: "", sourceIds: [] });
     jumpToLatest();
   }
@@ -319,9 +339,33 @@ export function ChatPanel(props: Props) {
     return sendAttachment(id, media, caption);
   }
 
+  function sendSelectedResources(items: readonly ResourceMedia[]) {
+    if (!sendResources(id, items)) return false;
+    jumpToLatest();
+    return true;
+  }
+
+  function reportFeedback(reviewId: string | undefined, resourceIds: readonly string[]) {
+    if (reviewId) void recordRecommendationFeedback(reviewId, resourceIds).catch(onError);
+  }
+
+  function sendRecommendation(item: Item) {
+    if (isResourceMedia(item)) {
+      if (!sendSelectedResources([item])) return false;
+    } else {
+      if (!item.text?.trim() || Array.from(item.text).length > 4096 || item.text.includes("\0")) return false;
+      if (!send(id, { text: item.text, sourceIds: [item.id] }, restore)) return false;
+      jumpToLatest();
+    }
+    reportFeedback(activeReview, [item.resource_id]);
+    return true;
+  }
+
   function insertResourceText(item: Item) {
     if (!item.text || (!draft.sourceIds.includes(item.id) && draft.sourceIds.length >= 10)) return false;
     const text = item.text;
+    if (activeReview) draftResources.current.set(item.id, { reviewId: activeReview, resourceId: item.resource_id });
+    else draftResources.current.delete(item.id);
     setDraft((current) => ({
       text: current.text ? `${current.text}\n\n${text}` : text,
       sourceIds: [...new Set([...current.sourceIds, item.id])],
@@ -393,6 +437,20 @@ export function ChatPanel(props: Props) {
         </Button>}
       </div>
       <form className="inbox-composer" onSubmit={submit}>
+        {recommendationMessage && details && recommendationKey && <Suspense fallback={null}>
+          <ResourceRecommendations
+            key={recommendationKey}
+            conversationId={id} source={{ messageId: recommendationMessage.id, readVersion: details.readVersion }}
+            blocked={!messagingAvailable || recording || sendBlocked || Boolean(batch)}
+            hidden={recording} browse={() => setPickerOpen(true)} send={sendRecommendation}
+            focusComposer={() => draftInput.current?.focus()} onError={onError} refresh={refresh}
+            onReview={(reviewId) => setReview(reviewId ? { key: recommendationKey, id: reviewId } : undefined)}
+            onDismiss={(reviewId) => {
+              reportFeedback(reviewId, []);
+              setReview(undefined);
+            }}
+          />
+        </Suspense>}
         {readError && <p role="alert">{readError}</p>}
         {sendError && <p role="alert">{sendError}</p>}
         {batch?.running ? <p role="status">Sending attachment {batch.next + 1} of {batch.items.length}…</p>
@@ -420,6 +478,7 @@ export function ChatPanel(props: Props) {
               disabled={!details?.account.active} placeholder={details?.account.active ? "Write a message…" : "Messaging unavailable"}
               onChange={(event) => {
                 const text = event.target.value;
+                if (!text.trim()) draftResources.current.clear();
                 setDraft((current) => ({ text, sourceIds: text.trim() ? current.sourceIds : [] }));
               }}
               onKeyDown={(event) => {
@@ -443,8 +502,8 @@ export function ChatPanel(props: Props) {
           recipient={contact ? contactName(contact) : "this conversation"}
           close={() => setPickerOpen(false)} insertText={insertResourceText}
           send={(items) => {
-            if (!sendResources(id, items)) return false;
-            jumpToLatest();
+            if (!sendSelectedResources(items)) return false;
+            reportFeedback(activeReview, items.map((item) => item.resource_id));
             return true;
           }}
           sendBlocked={!messagingAvailable || sendBlocked || Boolean(batch)}

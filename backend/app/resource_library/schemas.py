@@ -51,6 +51,9 @@ Title = Annotated[
     str, StringConstraints(strip_whitespace=True, max_length=200), AfterValidator(validate_content)
 ]
 ItemText = Annotated[str, StringConstraints(max_length=10_000), AfterValidator(validate_content)]
+Description = Annotated[
+    str, StringConstraints(strip_whitespace=True, max_length=500), AfterValidator(validate_content)
+]
 Position = Annotated[int, Field(ge=0, le=2_147_483_647)]
 
 
@@ -95,12 +98,14 @@ class VehicleView(VehicleCreate):
 class ResourceCreate(LibraryRequest):
     title: Title
     category: ShortName
+    description: Description | None = None
     vehicle_model_id: UUID | None = None
 
 
 class ResourceUpdate(LibraryRequest):
     title: Title | None = None
     category: ShortName | None = None
+    description: Description | None = None
     vehicle_model_id: UUID | None = None
     archived: bool | None = None
     favorite: bool | None = None
@@ -119,6 +124,14 @@ class ResourceView(ResourceCreate):
     created_at: datetime
     archived: bool
     favorite: bool
+
+
+class CatalogResource(BaseModel):
+    id: UUID
+    title: str
+    description: str
+    vehicle_id: UUID | None
+    vehicle: str | None
 
 
 class ItemFilters(Page):

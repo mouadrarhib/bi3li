@@ -1,0 +1,99 @@
+import json
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+
+from app.customer_intelligence.evidence import InboxSource
+from app.customer_intelligence.provider import ExtractionError
+from app.customer_intelligence.schemas import Message
+from app.customer_intelligence.service import ConversationAnalysis
+from app.resource_recommendations.service import _intelligence_context
+from evaluation.recommendations import CASES, CLIO, CLIO_PDF, NOT_OFFERED, output, run_case
+from tests.unit.customer_intelligence.wire import CAR, car, encode, fact, plan
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)
+def test_recommendations(case):
+    assert run_case(case).model_dump(mode="json") == case.expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "not json",
+        "[]",
+        "{}",
+        (
+            '{"intent":"other","intent":"resource_request","vehicle_id":null,'
+            '"recommended_resource_ids":[],"human_assistance_required":false}'
+        ),
+        json.dumps(output("other") | {"reply": "Bonjour"}),
+        json.dumps(output("other") | {"human_assistance_required": "false"}),
+        json.dumps(output("other") | {"vehicle_id": "Clio"}),
+        json.dumps(output("other") | {"recommended_resource_ids": [str(CLIO)] * 6}),
+        json.dumps(output("other") | {"recommended_resource_ids": str(CLIO)}),
+        json.dumps(output("other") | {"recommended_resource_ids": [True]}),
+        json.dumps(output("other") | {"intent": "send_whatsapp"}),
+    ],
+)
+def test_rejects_invalid_json_contract(raw):
+    with pytest.raises(ExtractionError, match="Invalid recommendation completion"):
+        run_case(CASES[0], raw=raw)
+
+
+def test_ids_are_verified_against_offered_resources_and_deduplicated():
+    case = replace(
+        CASES[0],
+        proposal=output("resource_request", CLIO, NOT_OFFERED, CLIO_PDF.id, CLIO_PDF.id),
+    )
+    assert run_case(case).model_dump(mode="json") == output("resource_request", CLIO, CLIO_PDF.id)
+
+
+def test_guessed_vehicle_cannot_authorize_vehicle_specific_resources():
+    case = replace(CASES[0], proposal=output("resource_request", NOT_OFFERED, CLIO_PDF.id))
+    assert run_case(case).model_dump(mode="json") == output("resource_request")
+
+
+def test_archived_vehicle_after_provider_cannot_be_returned():
+    case = replace(
+        CASES[0],
+        proposal=output("resource_request", CLIO, CLIO_PDF.id),
+        archived_vehicles=(CLIO,),
+    )
+    assert run_case(case).model_dump(mode="json") == output("resource_request")
+
+
+def test_verified_intelligence_only_includes_relevant_facts_through_the_target():
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    first_id, later_id = uuid4(), uuid4()
+    first = Message(
+        source_message_id=str(first_id),
+        source_part="text",
+        revision=1,
+        speaker="customer",
+        text="Je suis Samira, je cherche une Clio.",
+    )
+    later = first.model_copy(
+        update={"source_message_id": str(later_id), "text": "Une Sandero aussi."}
+    )
+    analysis = ConversationAnalysis(
+        inbox={
+            str(first_id): InboxSource(now, first_id),
+            str(later_id): InboxSource(now + timedelta(seconds=1), later_id),
+        }
+    )
+    for message, model in ((first, "Clio"), (later, "Sandero")):
+        receipt = analysis.submit(
+            message, encode(message, plan(), car(), fact("model", model, CAR))
+        )
+        assert not receipt.issues
+
+    state = analysis.state_through(now, first_id)
+
+    assert _intelligence_context(state) == {
+        "vehicles_of_interest": [{"model": "Clio"}],
+        "recent_signal_types": [],
+    }
+    assert len(analysis.state.vehicles) == 2

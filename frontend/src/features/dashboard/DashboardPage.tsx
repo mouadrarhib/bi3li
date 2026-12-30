@@ -7,6 +7,7 @@ import { WorkspaceSidebar } from "../../components/workspace/WorkspaceSidebar";
 import { initials } from "../../lib/initials";
 import { useAuth } from "../auth/hooks/authContext";
 import { useAuthAction } from "../auth/hooks/useAuthAction";
+import { RecommendationFeedback } from "./RecommendationFeedback";
 import "./dashboard.css";
 
 const securityActions = {
@@ -125,6 +126,7 @@ export function DashboardPage() {
                 </div>
               </Card>
             </section>
+            <RecommendationFeedback key={user.id} />
           </div>
           <span className="ui-visually-hidden" role="status">{busy ? "Working" : ""}</span>
           {notice && <Toast message={notice} onDismiss={() => setNotice(undefined)} />}

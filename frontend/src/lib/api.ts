@@ -57,12 +57,12 @@ async function apiRequest(path: `/api/v1/${string}`, options: ApiOptions): Promi
 
 export async function requestJson<T>(
   path: `/api/v1/${string}`,
-  decode: (value: unknown) => T,
+  decode: (value: unknown, headers: Headers) => T,
   options: ApiOptions = {},
 ): Promise<T> {
   const response = await apiRequest(path, options);
   const value: unknown = await response.json().catch(() => { throw new ApiContractError(); });
-  return decode(value);
+  return decode(value, response.headers);
 }
 
 export async function requestNoContent(
