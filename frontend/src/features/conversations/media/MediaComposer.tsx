@@ -1,17 +1,18 @@
-import { FileIcon, MicrophoneIcon, PaperclipIcon, StopIcon, XIcon } from "@phosphor-icons/react";
+import { BooksIcon, FileIcon, PaperclipIcon, XIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../../../components/ui/Button";
 import type { MediaSendResult } from "../useOutbox";
 import { AudioPlayer } from "./AudioPlayer";
-import { acceptedFiles, clock, fileSize, prepareFile, type MediaDraft } from "./formats";
+import { acceptedFiles, fileSize, prepareFile, type MediaDraft } from "./formats";
+import { VoiceCaptureControls } from "./VoiceCaptureControls";
 import { useVoiceRecorder } from "./useVoiceRecorder";
 
 type Preview = { media: MediaDraft; url: string };
 
 function MediaPreview({
-  media, url, progress, sending, sendError, send, close,
+  media, url, progress, sending, sendBlocked, batchSending, sendError, send, close,
 }: Preview & {
-  progress?: number; sending?: boolean; sendError?: string;
+  progress?: number; sending?: boolean; sendBlocked: boolean; batchSending?: boolean; sendError?: string;
   send: (media: MediaDraft, caption: string) => Promise<MediaSendResult>;
   close: () => void;
 }) {
@@ -25,7 +26,7 @@ function MediaPreview({
   }, []);
 
   async function submit() {
-    if (submission.current || sending) return;
+    if (submission.current || sendBlocked) return;
     submission.current = true;
     setFailed(false);
     try {
@@ -72,11 +73,12 @@ function MediaPreview({
             <progress aria-label="Upload progress" max={1} value={progress} />
           </div>
         )}
+        {batchSending && <p role="status">You can send this attachment when the current batch finishes.</p>}
         {failed && <p className="inbox-media-feedback" role="alert">{sendError || "Couldn’t send the attachment."}</p>}
       </div>
       <footer className="inbox-media-dialog-actions">
         <Button variant="secondary" disabled={sending} onClick={() => dialog.current?.close()}>Cancel</Button>
-        <Button disabled={sending} onClick={() => void submit()}>
+        <Button disabled={sendBlocked} onClick={() => void submit()}>
           {failed ? "Retry send" : media.voice ? "Send voice note" : "Send attachment"}
         </Button>
       </footer>
@@ -85,11 +87,13 @@ function MediaPreview({
 }
 
 export function MediaComposer({
-  disabled, progress, sending, sendError, send, onRecording,
+  disabled, resourcesDisabled, progress, sending, batchSending, sendError, send, onRecording, openResources,
 }: {
-  disabled: boolean; progress?: number; sending?: boolean; sendError?: string;
+  disabled: boolean; resourcesDisabled: boolean; progress?: number; sending?: boolean;
+  batchSending?: boolean; sendError?: string;
   send: (media: MediaDraft, caption: string) => Promise<MediaSendResult>;
   onRecording: (active: boolean) => void;
+  openResources: () => void;
 }) {
   const picker = useRef<HTMLInputElement>(null);
   const objectUrl = useRef<string | null>(null);
@@ -130,22 +134,7 @@ export function MediaComposer({
   return (
     <>
       <div className="inbox-media-tools" data-recording={recording}>
-        {recording ? (
-          <>
-            <span className="inbox-record-status">
-              <span aria-hidden="true" />
-              {recorder.phase === "permission" ? "Waiting for microphone"
-                : recorder.phase === "finishing" ? "Preparing voice note" : "Recording"}
-              {recorder.phase === "recording" && <time dir="ltr">{clock(recorder.seconds)}</time>}
-            </span>
-            <button type="button" className="ui-icon-button inbox-media-control" aria-label="Cancel recording"
-              onClick={recorder.cancel}><XIcon size={21} /></button>
-            {recorder.phase === "recording" && (
-              <button type="button" className="ui-icon-button inbox-media-control" aria-label="Stop and preview recording"
-                onClick={recorder.stop}><StopIcon size={21} weight="fill" /></button>
-            )}
-          </>
-        ) : (
+        {!recording && (
           <>
             <input ref={picker} type="file" accept={acceptedFiles} hidden onChange={(event) => {
               const file = event.currentTarget.files?.[0];
@@ -156,16 +145,18 @@ export function MediaComposer({
               aria-label="Attach file" disabled={disabled} onClick={() => picker.current?.click()}>
               <PaperclipIcon size={21} />
             </button>
-            <button type="button" className="ui-icon-button inbox-media-control" title="Record voice note"
-              aria-label="Record voice note" disabled={disabled}
-              onClick={() => { setError(undefined); void recorder.start(); }}>
-              <MicrophoneIcon size={21} />
-            </button>
           </>
         )}
+        <VoiceCaptureControls recorder={recorder} disabled={disabled}
+          onStart={() => { setError(undefined); void recorder.start(); }} />
+        {!recording && <button type="button" className="ui-icon-button inbox-media-control"
+          title="Resources" aria-label="Resources" aria-haspopup="dialog" disabled={resourcesDisabled} onClick={openResources}>
+          <BooksIcon size={21} />
+        </button>}
       </div>
       {error && <p className="inbox-media-feedback" role="alert">{error}</p>}
       {preview && <MediaPreview {...preview} progress={progress} sending={sending}
+        sendBlocked={disabled || Boolean(batchSending)} batchSending={batchSending}
         sendError={sendError} send={send} close={closePreview} />}
     </>
   );

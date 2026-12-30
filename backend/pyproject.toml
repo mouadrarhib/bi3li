@@ -33,6 +33,7 @@ include = ["app", "app.*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit"]
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 100

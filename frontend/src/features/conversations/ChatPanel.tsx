@@ -1,29 +1,32 @@
 import {
-  ArrowDownIcon, ArrowLeftIcon, CheckIcon, ChecksIcon, ClockIcon, PaperPlaneTiltIcon,
+  ArrowDownIcon, ArrowLeftIcon, CheckIcon, ChecksIcon, ClockIcon, ImageSquareIcon, PaperPlaneTiltIcon,
   WarningCircleIcon, WhatsappLogoIcon,
 } from "@phosphor-icons/react";
 import {
-  memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState,
+  lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState,
   type FormEvent,
 } from "react";
 import { Link } from "react-router";
 import { Button } from "../../components/ui/Button";
 import { Spinner } from "../../components/ui/Spinner";
 import { ApiError } from "../../lib/api";
-import { getConversation, listMessages, markRead, type Conversation, type DeliveryUpdate, type Message } from "./api";
+import type { Item, ResourceMedia } from "../resources/api";
+import { attachmentUrl, getConversation, listMessages, markRead, type Conversation, type DeliveryUpdate, type Message } from "./api";
 import {
-  accountName, contactName, errorText, formatDay, formatTime, fullTime, mergedMessages, messageKey,
-  sameMessage,
+  accountName, contactName, continuesMessage, errorText, formatDay, formatTime, fullTime, groupTimelinePhotos,
+  mergedMessages, messageKey, sameMessage, type PhotoMessage,
 } from "./presentation";
 import { useCursorPages } from "./useCursorPages";
 import { useScrollSentinel } from "./useScrollSentinel";
 import { ContactAvatar } from "./ContactAvatar";
 import { AttachmentView } from "./media/AttachmentView";
+import { ImageViewer } from "./media/ImageViewer";
 import { MediaComposer } from "./media/MediaComposer";
 import type { MediaDraft } from "./media/formats";
-import type { MediaSendResult } from "./useOutbox";
+import type { MediaSendResult, ResourceBatch, TextDraft } from "./useOutbox";
 import "./media/media.css";
 
+const ResourcePicker = lazy(() => import("./ResourcePicker"));
 const emptyMessages: Message[] = [];
 const nearBottom = (element: HTMLElement) => element.scrollHeight - element.clientHeight - element.scrollTop < 80;
 
@@ -47,7 +50,7 @@ function useForeground() {
   return active;
 }
 
-function Delivery({ status }: { status: string }) {
+function Delivery({ status, compact }: { status: string; compact?: boolean }) {
   const statuses = {
     pending: { icon: ClockIcon, label: "Pending" }, sent: { icon: CheckIcon, label: "Sent" },
     delivered: { icon: ChecksIcon, label: "Delivered" }, read: { icon: ChecksIcon, label: "Read" },
@@ -57,7 +60,8 @@ function Delivery({ status }: { status: string }) {
   if (!state) return <span>{status}</span>;
   return (
     <span className="inbox-delivery" data-status={status} title={state.label}>
-      <state.icon size={16} aria-hidden="true" /> {state.label}
+      <state.icon size={16} aria-hidden="true" />
+      <span className={compact ? "ui-visually-hidden" : undefined}>{state.label}</span>
     </span>
   );
 }
@@ -86,6 +90,59 @@ const Bubble = memo(function Bubble({ message, continued }: { message: Message; 
   );
 }, (previous, next) => previous.continued === next.continued && sameMessage(previous.message, next.message));
 
+function PhotoTile({ message, index, hiddenCount, open }: {
+  message: PhotoMessage; index: number; hiddenCount: number; open: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  const [photo] = message.attachments;
+  const unavailable = failed || photo.availability !== "available";
+  const placeholder = photo.availability === "pending" ? "Preparing…" : "Image unavailable";
+  const time = formatTime(message.timestamp);
+  return <button type="button" className="inbox-album-tile" onClick={open}
+    aria-label={hiddenCount ? `View ${hiddenCount} more photos`
+      : `View photo ${index + 1}, ${time}${unavailable ? `, ${placeholder}` : ""}${message.direction === "outbound" ? `, ${message.status}` : ""}`}>
+    {unavailable ? <span className="inbox-album-placeholder" aria-hidden="true">
+      <ImageSquareIcon size={24} /> {placeholder}
+    </span> : <img src={attachmentUrl(photo.id)} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />}
+    {hiddenCount ? <span className="inbox-album-more" aria-hidden="true">+{hiddenCount}</span>
+      : <span className="inbox-album-stamp" aria-hidden="true">
+        <time dateTime={message.timestamp} title={fullTime(message.timestamp)}>{time}</time>
+        {message.direction === "outbound" && <Delivery status={message.status} compact />}
+      </span>}
+  </button>;
+}
+
+function PhotoAlbum({ photos, continued }: { photos: PhotoMessage[]; continued: boolean }) {
+  const [opened, setOpened] = useState<string>();
+  const index = photos.findIndex((photo) => messageKey(photo) === opened);
+  const current = photos[index];
+  const first = photos[0];
+  const failedCount = photos.filter((photo) => photo.status === "failed").length;
+  return <div className={`inbox-message inbox-message--${first.direction}`}
+    data-message={messageKey(first)} data-continued={continued}>
+    <div className="inbox-album" role="group" aria-label={`Photo album, ${photos.length} photos`}>
+      <div className="inbox-album-grid">
+        {photos.slice(0, 4).map((message, tile) => (
+          <PhotoTile key={message.attachments[0].id} message={message} index={tile}
+            hiddenCount={tile === 3 && photos.length > 4 ? photos.length - 3 : 0}
+            open={() => setOpened(messageKey(message))} />
+        ))}
+      </div>
+      {failedCount > 0 && <p className="inbox-album-error">{failedCount} {failedCount === 1 ? "photo" : "photos"} failed to send</p>}
+      {current && <ImageViewer attachment={current.attachments[0]} close={() => setOpened(undefined)}
+        navigation={{ index, total: photos.length, move: (offset) => {
+          const next = photos[index + offset];
+          if (next) setOpened(messageKey(next));
+        } }}
+        details={<>
+          <time dateTime={current.timestamp} title={fullTime(current.timestamp)}>{formatTime(current.timestamp)}</time>
+          {current.direction === "outbound" && <Delivery status={current.status} />}
+        </>}
+      />}
+    </div>
+  </div>;
+}
+
 type Props = {
   id: string; revision: number; preview?: Conversation; confirmed?: Message[];
   deliveryUpdates: DeliveryUpdate[];
@@ -93,14 +150,19 @@ type Props = {
   sending?: boolean; unconfirmed?: boolean; sendError?: string;
   uploadProgress?: number;
   onError: (error: unknown) => void; onRead: () => void;
-  send: (id: string, text: string, rejected: (text: string) => void) => boolean;
+  send: (id: string, draft: TextDraft, rejected: (draft: TextDraft) => void) => boolean;
   sendAttachment: (id: string, media: MediaDraft, caption: string) => Promise<MediaSendResult>;
-  checkSend: (id: string, rejected: (text: string) => void) => void;
+  sendResources: (id: string, items: readonly ResourceMedia[]) => boolean;
+  batch?: ResourceBatch;
+  resumeResources: (id: string) => void;
+  discardResources: (id: string) => void;
+  checkSend: (id: string, rejected: (draft: TextDraft) => void) => void;
 };
 
 export function ChatPanel(props: Props) {
   const { id, preview, revision, confirmed = emptyMessages, deliveryUpdates, reconcile, sending, unconfirmed, sendError,
-    onError, onRead, send, sendAttachment, checkSend, uploadProgress } = props;
+    onError, onRead, send, sendAttachment, sendResources, batch, resumeResources, discardResources,
+    checkSend, uploadProgress } = props;
   const load = useCallback(async (cursor: string | null, signal: AbortSignal) => {
     // The read version is captured before fetching the messages it describes.
     const context = cursor ? undefined : await getConversation(id, signal);
@@ -122,10 +184,14 @@ export function ChatPanel(props: Props) {
     () => mergedMessages(history.snapshot?.items ?? emptyMessages, confirmed, deliveryUpdates),
     [confirmed, history.snapshot?.items, deliveryUpdates],
   );
+  const { rows, albumStarts } = useMemo(() => groupTimelinePhotos(messages), [messages]);
   const scroll = useRef<HTMLDivElement>(null);
+  const timelineItems = useRef<HTMLDivElement>(null);
+  const openedAtLatest = useRef(false);
   const [atBottom, setAtBottom] = useState(true);
   const stick = useRef(true);
   const anchor = useRef<{ id: string; top: number } | null>(null);
+  const historyReady = Boolean(history.snapshot);
 
   const remember = useCallback(() => {
     const element = scroll.current;
@@ -138,31 +204,52 @@ export function ChatPanel(props: Props) {
     } : null;
   }, []);
 
-  useLayoutEffect(() => {
+  const positionTimeline = useCallback(() => {
     const element = scroll.current;
     if (!element) return;
     if (stick.current) {
       element.scrollTop = element.scrollHeight;
     } else if (anchor.current) {
-      const row = element.querySelector(`[data-message="${CSS.escape(anchor.current.id)}"]`);
+      const rowKey = albumStarts.get(anchor.current.id) ?? anchor.current.id;
+      const row = element.querySelector(`[data-message="${CSS.escape(rowKey)}"]`);
       if (row) {
         element.scrollTop += row.getBoundingClientRect().top - element.getBoundingClientRect().top - anchor.current.top;
       }
     }
     remember();
-  }, [messages, history.loadingMore, history.snapshot?.next, history.error, remember]);
+  }, [albumStarts, remember]);
+
+  useLayoutEffect(() => {
+    if (historyReady && !openedAtLatest.current) {
+      openedAtLatest.current = true;
+      stick.current = true;
+    }
+    positionTimeline();
+  }, [historyReady, messages, history.loadingMore, history.snapshot?.next, history.error, positionTimeline]);
+
+  const repositionOnResize = useEffectEvent(positionTimeline);
+  useEffect(() => {
+    const viewport = scroll.current;
+    const items = timelineItems.current;
+    if (!viewport || !items || typeof ResizeObserver !== "function") return;
+    // Media, fonts, and the mobile keyboard can change the timeline after React renders it.
+    const observer = new ResizeObserver(() => repositionOnResize());
+    observer.observe(viewport);
+    observer.observe(items);
+    return () => observer.disconnect();
+  }, []);
 
   function updateScroll() {
-    if (!scroll.current) return;
+    if (!scroll.current || !openedAtLatest.current) return;
     stick.current = nearBottom(scroll.current);
     setAtBottom(stick.current);
     remember();
   }
 
   function jumpToLatest() {
-    if (!scroll.current) return;
-    scroll.current.scrollTop = scroll.current.scrollHeight;
-    updateScroll();
+    stick.current = true;
+    setAtBottom(true);
+    positionTimeline();
   }
 
   const hasOlder = Boolean(history.snapshot?.next);
@@ -211,21 +298,36 @@ export function ChatPanel(props: Props) {
     }
   }, [active, atBottom, details]);
 
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState<TextDraft>({ text: "", sourceIds: [] });
+  const draftInput = useRef<HTMLTextAreaElement>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [recording, setRecording] = useState(false);
-  const restore = (text: string) => setDraft((value) => value || text);
-  const canSend = Boolean(details && details.account.active && draft.trim() && !sending && !unconfirmed && !recording
-    && Array.from(draft).length <= 4096 && !draft.includes("\0"));
+  const restore = (failed: TextDraft) => setDraft((value) => value.text ? value : failed);
+  const messagingAvailable = Boolean(details?.account.active);
+  const sendBlocked = Boolean(sending || unconfirmed || batch?.running);
+  const canSend = messagingAvailable && Boolean(draft.text.trim()) && !sendBlocked && !recording
+    && Array.from(draft.text).length <= 4096 && !draft.text.includes("\0");
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!canSend || !send(id, draft, restore)) return;
-    setDraft("");
+    setDraft({ text: "", sourceIds: [] });
     jumpToLatest();
   }
 
   function sendMedia(media: MediaDraft, caption: string) {
     jumpToLatest();
     return sendAttachment(id, media, caption);
+  }
+
+  function insertResourceText(item: Item) {
+    if (!item.text || (!draft.sourceIds.includes(item.id) && draft.sourceIds.length >= 10)) return false;
+    const text = item.text;
+    setDraft((current) => ({
+      text: current.text ? `${current.text}\n\n${text}` : text,
+      sourceIds: [...new Set([...current.sourceIds, item.id])],
+    }));
+    requestAnimationFrame(() => draftInput.current?.focus());
+    return true;
   }
 
   return (
@@ -269,17 +371,18 @@ export function ChatPanel(props: Props) {
             </div>
           ) : null}
           {history.snapshot && !messages.length && <div className="inbox-feedback"><p>No messages yet.</p></div>}
-          <div className="inbox-timeline-items">
-            {messages.map((message, index) => {
-              const previous = messages[index - 1];
+          <div className="inbox-timeline-items" ref={timelineItems}>
+            {rows.map(({ message, photos }, index) => {
+              const previousRow = rows[index - 1];
+              const previous = previousRow?.photos?.at(-1) ?? previousRow?.message;
               const day = formatDay(message.timestamp);
               const sameDay = previous && formatDay(previous.timestamp) === day;
-              const continued = Boolean(sameDay && previous.direction === message.direction
-                && Date.parse(message.timestamp) - Date.parse(previous.timestamp) < 300_000);
+              const continued = Boolean(previous && continuesMessage(previous, message));
               return (
                 <div key={messageKey(message)}>
                   {!sameDay && <div className="inbox-date"><span>{day}</span></div>}
-                  <Bubble message={message} continued={continued} />
+                  {photos ? <PhotoAlbum photos={photos} continued={continued} />
+                    : <Bubble message={message} continued={continued} />}
                 </div>
               );
             })}
@@ -292,20 +395,33 @@ export function ChatPanel(props: Props) {
       <form className="inbox-composer" onSubmit={submit}>
         {readError && <p role="alert">{readError}</p>}
         {sendError && <p role="alert">{sendError}</p>}
-        {sending && <p role="status">{uploadProgress !== undefined && uploadProgress < 1
+        {batch?.running ? <p role="status">Sending attachment {batch.next + 1} of {batch.items.length}…</p>
+          : sending && <p role="status">{uploadProgress !== undefined && uploadProgress < 1
           ? `Uploading attachment · ${Math.floor(uploadProgress * 100)}%` : "Sending message…"}</p>}
-        {unconfirmed && <Button variant="secondary" onClick={() => checkSend(id, restore)}>Check send</Button>}
+        {unconfirmed && <Button variant="secondary" disabled={sending}
+          onClick={() => checkSend(id, restore)}>Check send</Button>}
+        {batch && !batch.running && <div className="inbox-batch-controls">
+          <p role="status">Batch paused · {batch.items.length - batch.next} remaining</p>
+          <Button variant="secondary" disabled={!messagingAvailable || sendBlocked}
+            onClick={() => resumeResources(id)}>Resume batch</Button>
+          <Button variant="quiet" onClick={() => discardResources(id)}>Discard remaining</Button>
+        </div>}
         <div className="inbox-compose-row" data-recording={recording}>
           <MediaComposer
-            disabled={!details?.account.active || Boolean(sending || unconfirmed)}
-            progress={uploadProgress} sending={sending} sendError={sendError}
-            send={sendMedia} onRecording={setRecording}
+            disabled={!messagingAvailable || Boolean(!batch?.running && (sending || unconfirmed))}
+            resourcesDisabled={!messagingAvailable}
+            batchSending={Boolean(batch?.running)}
+            progress={uploadProgress} sending={sending && !batch?.running} sendError={sendError}
+            send={sendMedia} onRecording={setRecording} openResources={() => setPickerOpen(true)}
           />
           {!recording && <div className="inbox-compose-box">
             <label className="ui-visually-hidden" htmlFor="inbox-draft">Message</label>
-            <textarea id="inbox-draft" rows={1} maxLength={8192} value={draft} dir="auto"
+            <textarea ref={draftInput} id="inbox-draft" rows={1} maxLength={8192} value={draft.text} dir="auto"
               disabled={!details?.account.active} placeholder={details?.account.active ? "Write a message…" : "Messaging unavailable"}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => {
+                const text = event.target.value;
+                setDraft((current) => ({ text, sourceIds: text.trim() ? current.sourceIds : [] }));
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing
                   && window.matchMedia("(pointer: fine)").matches) {
@@ -319,8 +435,24 @@ export function ChatPanel(props: Props) {
             </Button>
           </div>}
         </div>
-        {Array.from(draft).length > 4096 && <p role="alert">Messages can contain up to 4,096 characters.</p>}
+        {Array.from(draft.text).length > 4096 && <p role="alert">Messages can contain up to 4,096 characters.</p>}
       </form>
+      {pickerOpen && <Suspense fallback={<span className="ui-visually-hidden" role="status">Loading resources…</span>}>
+        <ResourcePicker
+          conversationId={id}
+          recipient={contact ? contactName(contact) : "this conversation"}
+          close={() => setPickerOpen(false)} insertText={insertResourceText}
+          send={(items) => {
+            if (!sendResources(id, items)) return false;
+            jumpToLatest();
+            return true;
+          }}
+          sendBlocked={!messagingAvailable || sendBlocked || Boolean(batch)}
+          sendNotice={batch?.running ? "An attachment batch is sending in this conversation."
+            : batch ? "Resume or discard the paused batch in the conversation before starting another."
+              : unconfirmed ? "Check the unconfirmed send in the conversation before starting another." : undefined}
+        />
+      </Suspense>}
     </section>
   );
 }

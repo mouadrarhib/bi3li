@@ -22,8 +22,8 @@ function waveform(buffer: AudioBuffer) {
 }
 
 export const AudioPlayer = memo(function AudioPlayer({
-  url, name, onError,
-}: { url: string; name: string; onError: () => void }) {
+  url, name, onError, showWaveform = true,
+}: { url: string; name: string; onError: () => void; showWaveform?: boolean }) {
   const audio = useRef<HTMLAudioElement>(null);
   const waveRequest = useRef<AbortController | null>(null);
   const [peaks, setPeaks] = useState<number[]>([]);
@@ -76,7 +76,7 @@ export const AudioPlayer = memo(function AudioPlayer({
     }
     setWaiting(true);
     void player.play().then(() => {
-      if (player.isConnected) return loadWaveform();
+      if (player.isConnected && showWaveform) return loadWaveform();
     }).catch((error: unknown) => {
       if (!player.isConnected) return;
       setWaiting(false);

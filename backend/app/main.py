@@ -11,8 +11,10 @@ from sqlalchemy.orm import Session
 from app.auth.router import router as auth_router
 from app.conversations.router import router as conversations_router
 from app.core.config import ASRAutomationSettings, Settings
+from app.customer_intelligence.router import router as customer_intelligence_router
 from app.db.session import get_db
 from app.realtime.router import router as realtime_router
+from app.resource_library.router import router as resource_library_router
 from app.transcription.notifications import transcription_notifications_lifespan
 from app.transcription.router import router as transcription_router
 from app.whatsapp.media_worker import media_worker_lifespan
@@ -38,7 +40,9 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title=Settings().app_name, lifespan=lifespan)
 app.include_router(auth_router)
 app.include_router(conversations_router)
+app.include_router(customer_intelligence_router)
 app.include_router(realtime_router)
+app.include_router(resource_library_router)
 app.include_router(transcription_router)
 app.include_router(whatsapp_router)
 

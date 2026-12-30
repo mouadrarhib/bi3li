@@ -1,0 +1,268 @@
+"""Transactional V2 processing. The ledger is authoritative; projections are disposable."""
+
+import json
+from collections.abc import Sequence
+from uuid import UUID
+
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.conversations.models import Message as InboxMessage
+from app.customer_intelligence import queries
+from app.customer_intelligence.evidence import InboxSource, Review, bind_receipt, receipt_catalog
+from app.customer_intelligence.models import IntelligenceEntry, IntelligenceOperation
+from app.customer_intelligence.provider import ExtractionInput
+from app.customer_intelligence.schemas import CustomerIntelligenceV2, Message
+from app.customer_intelligence.service import ConversationAnalysis
+from app.customer_intelligence.state import CustomerState, ManualCity
+
+_SENT = {"sent", "delivered", "read"}
+
+
+def _restore(
+    conversation_id: UUID,
+    entries: Sequence[IntelligenceEntry],
+    *,
+    incoming: tuple[str, InboxSource] | None = None,
+) -> tuple[ConversationAnalysis, list[Review | ManualCity]]:
+    """Verify receipts in commit order, then project eligible evidence in inbox order."""
+    sources = {
+        entry.source_message_id: InboxSource(entry.inbox.message_timestamp, entry.inbox.id)
+        for entry in entries
+        if entry.source_message_id is not None and entry.inbox is not None
+    }
+    if incoming is not None:
+        handle, source = incoming
+        sources[handle] = source
+    analysis = ConversationAnalysis(str(conversation_id), inbox=sources)
+    history: list[Review | ManualCity] = []
+    receipts: list[Review] = []
+    failed: set[UUID] = set()
+    for position, entry in enumerate(entries, 1):
+        if entry.position != position or [op.ordinal for op in entry.operations] != list(
+            range(entry.operation_count)
+        ):
+            raise ValueError("Incomplete intelligence ledger.")
+        if entry.manual_request_id is not None:
+            history.append(ManualCity(entry.manual_city, entry.created_at))
+            continue
+        if entry.inbox is None:
+            raise ValueError("Missing inbox source for stored receipt.")
+        if (entry.inbox.direction == "outbound") != (entry.speaker == "salesperson"):
+            raise ValueError("Stored evidence conflicts with the inbox direction.")
+        message = Message(
+            source_message_id=entry.source_message_id,
+            source_part=entry.source_part,
+            revision=entry.revision,
+            speaker=entry.speaker,
+            text=entry.source_text,
+            reply_to=entry.reply_to,
+        )
+        accepted = CustomerIntelligenceV2.model_validate_json(
+            json.dumps(
+                {"schema_version": "2", "operations": [op.payload for op in entry.operations]}
+            )
+        )
+        review = bind_receipt(
+            message,
+            accepted,
+            tuple(entry.issues),
+            sources[message.source_message_id],
+            receipt_catalog(str(conversation_id), message, receipts),
+        )
+        if [op.key for op in review.operations] != [op.operation_key for op in entry.operations]:
+            raise ValueError("Stored intelligence operations failed verification.")
+        if entry.inbox.direction == "outbound" and entry.inbox.status not in _SENT:
+            failed.add(entry.inbox.id)
+        receipts.append(review)
+        history.append(review)
+    analysis.restore(history, frozenset(failed))
+    return analysis, history
+
+
+class PersistentConversationAnalysis:
+    """One user-owned conversation; each public operation uses a fresh transaction."""
+
+    def __init__(
+        self, sessions: sessionmaker[Session], *, user_id: UUID, conversation_id: UUID
+    ) -> None:
+        self._sessions = sessions
+        self._user_id = user_id
+        self._conversation_id = conversation_id
+
+    def _entries(self, db: Session, *, write: bool = False) -> Sequence[IntelligenceEntry]:
+        return queries.load_entries(
+            db, user_id=self._user_id, conversation_id=self._conversation_id, for_update=write
+        )
+
+    @property
+    def state(self) -> CustomerState:
+        with self._sessions.begin() as db:
+            analysis, _ = _restore(self._conversation_id, self._entries(db))
+            return analysis.state
+
+    def history(self) -> list[Review | ManualCity]:
+        """Original evidence and manual changes, including superseded and retracted claims."""
+        with self._sessions.begin() as db:
+            _, history = _restore(self._conversation_id, self._entries(db))
+            return history
+
+    def _transcript(
+        self, db: Session, entries: Sequence[IntelligenceEntry], message_id: UUID
+    ) -> tuple[str, int]:
+        # Version the locked, completed text against the last committed snapshot.
+        text = queries.lock_transcript(db, user_id=self._user_id, message_id=message_id)
+        previous = next(
+            (
+                entry
+                for entry in reversed(entries)
+                if entry.message_id == message_id and entry.source_part == "voice_transcript"
+            ),
+            None,
+        )
+        revision = 1
+        if previous is not None:
+            revision = previous.revision
+            if previous.source_text != text:
+                revision += 1
+        return text, revision
+
+    def prepare_extraction(self, message_id: UUID) -> Review | ExtractionInput:
+        """Read owned inbox evidence and release all locks before contacting the provider."""
+        with self._sessions.begin() as db:
+            entries = self._entries(db)
+            inbox = queries.lock_message(
+                db,
+                user_id=self._user_id,
+                conversation_id=self._conversation_id,
+                message_id=message_id,
+            )
+            if inbox.direction == "outbound" and inbox.status not in _SENT:
+                raise ValueError("Evidence requires a successful outbound send.")
+            prior = {e.message_id: e for e in entries if e.message_id is not None}
+            previous = prior.get(message_id)
+            reply_to = None
+            if inbox.reply_to_id:
+                parent = prior.get(inbox.reply_to_id)
+                reply_to = parent.source_message_id if parent else str(inbox.reply_to_id)
+            voice = inbox.message_type == "audio"
+            text, revision = (
+                self._transcript(db, entries, message_id) if voice else (inbox.content, 1)
+            )
+            message = Message(
+                source_message_id=previous.source_message_id if previous else str(message_id),
+                source_part="voice_transcript" if voice else "text",
+                revision=revision,
+                speaker="customer" if inbox.direction == "inbound" else "salesperson",
+                text=text,
+                reply_to=previous.reply_to if previous else reply_to,
+            )
+            source = InboxSource(inbox.message_timestamp, inbox.id)
+            analysis, _ = _restore(
+                self._conversation_id, entries, incoming=(message.source_message_id, source)
+            )
+            return analysis.prepare_extraction(message)
+
+    def _check_source(
+        self, db: Session, entries: Sequence[IntelligenceEntry], message_id: UUID, message: Message
+    ) -> InboxMessage:
+        inbox = queries.lock_message(
+            db, user_id=self._user_id, conversation_id=self._conversation_id, message_id=message_id
+        )
+        aliases = {e.source_message_id: e.message_id for e in entries if e.message_id is not None}
+        if aliases.get(message.source_message_id, message_id) != message_id or any(
+            handle != message.source_message_id and key == message_id
+            for handle, key in aliases.items()
+        ):
+            raise ValueError("Conflicting source handle.")
+        speaker = "customer" if inbox.direction == "inbound" else "salesperson"
+        reply = aliases.get(message.reply_to)
+        if message.reply_to is not None and reply is None:
+            # A reply can precede processing of its parent; only its actual UUID is known.
+            reply = UUID(message.reply_to)
+        if message.speaker != speaker or reply != inbox.reply_to_id:
+            raise ValueError("Conflicting message metadata.")
+        text = inbox.content
+        if message.source_part == "voice_transcript":
+            text, revision = self._transcript(db, entries, message_id)
+            if message.revision != revision:
+                raise ValueError("Stale or unverified transcript revision.")
+        if message.text != text:
+            raise ValueError("Stale or conflicting source.")
+        return inbox
+
+    def submit(self, message: Message, raw: str, *, message_id: UUID) -> Review:
+        """Bind a caller's opaque source handle to the actual owned inbox message."""
+        result, _ = self.submit_once(message, raw, message_id=message_id)
+        return result
+
+    def submit_once(self, message: Message, raw: str, *, message_id: UUID) -> tuple[Review, bool]:
+        """Report whether this completion won the existing transactional idempotency check."""
+        with self._sessions.begin() as db:
+            entries = self._entries(db, write=True)
+            inbox = self._check_source(db, entries, message_id, message)
+            duplicate = any(
+                e.message_id == message_id
+                and e.source_part == message.source_part
+                and e.revision == message.revision
+                for e in entries
+            )
+            if not duplicate and inbox.direction == "outbound" and inbox.status not in _SENT:
+                # A pending send can still succeed. Do not consume its idempotency key.
+                raise ValueError("Evidence requires a successful outbound send.")
+            source = InboxSource(inbox.message_timestamp, inbox.id)
+            analysis, _ = _restore(
+                self._conversation_id, entries, incoming=(message.source_message_id, source)
+            )
+            result = analysis.submit(message, raw)
+            # submit enforces conflicting/stale delivery rules before the idempotent return.
+            if duplicate:
+                return result, False
+            db.add(
+                IntelligenceEntry(
+                    user_id=self._user_id,
+                    conversation_id=self._conversation_id,
+                    position=len(entries) + 1,
+                    message_id=message_id,
+                    source_message_id=message.source_message_id,
+                    source_part=message.source_part,
+                    revision=message.revision,
+                    speaker=message.speaker,
+                    source_text=message.text,
+                    reply_to=message.reply_to,
+                    issues=list(result.issues),
+                    failed_delivery_ids=sorted(analysis.failed_delivery_ids),
+                    operation_count=len(result.operations),
+                    operations=[
+                        IntelligenceOperation(
+                            ordinal=ordinal,
+                            operation_key=item.key,
+                            payload=item.operation.model_dump(mode="json", exclude_none=True),
+                        )
+                        for ordinal, item in enumerate(result.operations)
+                    ],
+                )
+            )
+            return result, True
+
+    def set_manual_city(self, city: str | None, *, request_id: UUID) -> None:
+        """A manual clear is a locked null, distinct from a missing field."""
+        with self._sessions.begin() as db:
+            entries = self._entries(db, write=True)
+            for entry in entries:
+                if entry.manual_request_id == request_id:
+                    if entry.manual_city != city:
+                        raise ValueError("Conflicting manual request.")
+                    return
+            analysis, _ = _restore(self._conversation_id, entries)
+            analysis.set_manual_city(city)
+            db.add(
+                IntelligenceEntry(
+                    user_id=self._user_id,
+                    conversation_id=self._conversation_id,
+                    position=len(entries) + 1,
+                    manual_request_id=request_id,
+                    manual_city=city,
+                    operation_count=0,
+                    issues=[],
+                )
+            )

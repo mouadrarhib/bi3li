@@ -14,6 +14,7 @@ class SendTextRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     content: str = Field(min_length=1, max_length=4096, repr=False)
+    resource_item_ids: tuple[UUID, ...] = Field(default=(), max_length=10)
 
     @field_validator("content")
     @classmethod
@@ -25,6 +26,12 @@ class SendTextRequest(BaseModel):
         except UnicodeEncodeError:
             raise ValueError("Text must be valid UTF-8.") from None
         return value
+
+
+class SendResourceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: UUID
 
 
 class OutgoingMessage(BaseModel):

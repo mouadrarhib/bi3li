@@ -1156,3 +1156,207 @@ expand controls, and the unavailable state. Check the layout at 360, 390,
 430, 768, and 1440 px, including with reduced motion enabled.
 
 From `frontend/`, run `npm run lint`, `npm run typecheck`, and `npm run build`.
+
+## Customer intelligence: offline verification
+
+From `backend/` with the virtual environment active:
+
+```bash
+python -m pytest -q tests/unit/customer_intelligence
+python -m evaluation.run
+python -m evaluation.run --replay /path/to/recording.jsonl
+```
+
+The offline gate uses the Milestone 4.17 development conversations, reviewed
+atomic outputs and deliberately faulty variants. It needs no database, credentials
+or network. A failed backend check stops replay. Model label matches and replay
+state checks are reported separately. Live evaluation requires separate approval.
+See [the evaluation guide](backend/evaluation/README.md) for the contract,
+recording formats and interpretation.
+
+### V2 PostgreSQL persistence
+
+From `backend/`, run `alembic upgrade head` to apply revision `71ac3b8f0de2`.
+`app.customer_intelligence.persistence.PersistentConversationAnalysis` takes
+`get_session_factory()`, `user_id` and `conversation_id`. Submit a V2 completion
+with `submit(message, raw, message_id=inbox_message_id)`. The UUID identifies
+the owned inbox row; the V2 source handle must stay consistent across revisions.
+The projection uses inbox time, including for delayed messages. References must
+point to earlier evidence; consent refusals take precedence on timestamp ties.
+Start voice transcripts at revision 1 and
+increment by one only when the completed transcript text changes.
+Use the same `request_id` UUID when retrying `set_manual_city`.
+
+Each delivery commits a receipt and its accepted operations together. `state`
+rebuilds the current projection from committed evidence; `history()` includes
+superseded revisions and manual changes in commit order. Outbound evidence
+requires a `sent`, `delivered` or `read` message. A subsequent failure removes
+that message's effects and rechecks dependent operations without rewriting the
+receipts. The offline evaluator stays in memory.
+
+To rerun the shared acceptance cases and persistence tests, put `initdb` and
+`pg_ctl` on `PATH` and run as a non-root user with the virtual environment active:
+
+```bash
+python -m pytest -q tests/integration/customer_intelligence
+```
+
+The tests create a temporary PostgreSQL cluster on a private Unix socket and
+run Alembic there. They do not use the database configured in `.env`. For the
+user-owned PostgreSQL installation described above, set these first:
+
+```bash
+pg="${XDG_DATA_HOME:-$HOME/.local/share}/bi3li/postgresql"
+export PATH="$pg/usr/bin:$PATH"
+export LD_LIBRARY_PATH="$pg/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
+
+### On-demand DeepSeek V2 analysis
+
+`POST /api/v1/conversations/{conversation_id}/messages/{message_id}/analyze`
+uses the authenticated owner's inbox text or completed audio transcript. It
+requires the normal session cookie and trusted `Origin`. The backend supplies
+source metadata and chronological context and commits the response through V2.
+Add `?evaluate=true` for the [request, completion, validation and reloaded state](backend/evaluation/README.md#inspecting-an-application-extraction).
+
+Extraction is disabled by default. The server settings are `DEEPSEEK_ENABLED`,
+`DEEPSEEK_MODEL` and `DEEPSEEK_API_KEY` in `backend/.env`. Only an explicit
+request with extraction enabled can contact DeepSeek. To check the application
+path offline, use the PostgreSQL setup above and run from `backend/`:
+
+```bash
+python -m pytest -q tests/integration/customer_intelligence/test_deepseek_pipeline.py
+```
+
+For separate thinking-mode comparisons, see the [isolated evaluation commands](backend/evaluation/README.md#thinking-mode-comparison).
+
+## Vehicle resource library (Milestone 5.1)
+
+Apply `alembic upgrade head` from `backend/`. The migration adds three tables
+for the library and does not modify customer intelligence or message history.
+Library requests require the normal `bi3li_session` cookie; writes also need a
+trusted `Origin`. All models, resources, items and previews are private to
+their owning user. `customer_facing` marks content suitable for customers;
+it does not publish or send anything.
+
+| Endpoint (under `/api/v1`) | Operations |
+| --- | --- |
+| `/vehicle-models` | `GET` list, `POST` create with `make` and `model` |
+| `/vehicle-models/{vehicle_id}` | `GET`, `PATCH`, `DELETE` |
+| `/resources` | `GET` search/list, `POST` create with `title`, `category` and optional `vehicle_model_id` |
+| `/resources/{resource_id}` | `GET`, `PATCH`, `DELETE` |
+| `/resources/{resource_id}/items` | `GET` ordered items, `POST` create a text item |
+| `/resources/{resource_id}/items/upload` | `POST` one multipart `file` and optional item metadata |
+| `/resources/{resource_id}/items/{item_id}` | `GET`, `PATCH`, `DELETE` |
+| `/resources/{resource_id}/items/{item_id}/preview` | `GET` content; add `?download=true` to download |
+
+Omit `vehicle_model_id` on create for a general resource, or PATCH it to
+`null` to detach an existing resource. Deleting a vehicle model referenced by
+a resource returns `409`; first reassign or detach those resources.
+Deleting a resource removes its items and their private media.
+
+Create a text item with `text` and optional `title`, `language`,
+`visibility`, and `position`. The same metadata fields are accepted on
+uploads. Language values are `darija` (Arabic script), `arabizi` (Latin
+script), and `fr` (French); content is stored as entered. Visibility
+defaults to `internal`. Items sort by ascending `position` (default `0`),
+then creation time and ID; PATCH `position` to reorder. To replace a media
+file, upload a new item and delete the old one.
+
+List endpoints accept `limit` (default 50, maximum 100) and `offset`.
+Search with `q` on vehicle models (make/model) or resources (title, category,
+linked vehicle make/model, and item title/text). Resource filters include
+`scope=general|vehicle`, `vehicle_model_id`, and `category` (case-insensitive
+exact match). Both resource and item lists accept `kind`, `language`, and
+`visibility`. On the resource list, combined item filters must match a
+single item. Item kinds are `text`, `photo`, `audio`, `video`, and `document`.
+
+Uploads reuse `MEDIA_DIRECTORY` and the existing content checks and size
+limits: JPEG/PNG up to 5 MB, MP3 or supported voice recordings up to 16 MB,
+H.264 MP4 (optional AAC audio) up to 16 MB, and PDF up to 100 MB. Ogg, WebM,
+and M4A/MP4 voice recordings use the existing five-minute voice validator
+and are stored as Ogg/Opus. Previews return plain UTF-8 text or private media
+with HTTP range support. PDFs use attachment disposition. As with other
+local media, back up the private media directory alongside PostgreSQL.
+
+In the resource editor, **Upload** accepts multiple files per selection.
+They are saved as separate content items in the order shown. If an upload
+fails, files already confirmed as saved are removed from the upload list.
+
+### Resource Library UI (Milestone 5.2)
+
+Apply the latest migration with `alembic upgrade head`, start Bi3Li as above,
+and sign in. **Resources** sits between **Inbox** and **Account**. Vehicle
+models now expose `archived` and `cover_id`; `PATCH /api/v1/vehicle-models/{id}`
+archives or restores a model. `POST`, `GET`, and `DELETE` on
+`/api/v1/vehicle-models/{id}/cover` save, preview, and remove a private JPEG or
+PNG cover (up to 5 MB). Archiving retains the cover and linked resources.
+
+Manual checks:
+
+1. Open **Resources → Vehicles**. Create a model with a cover, replace or
+   remove it, then archive and restore the model. Confirm that archived models
+   do not appear in the new-resource model picker and their resources still open.
+2. Create a general resource and one linked to a vehicle. Give them custom
+   categories and titles. Search by title or item text and try the vehicle,
+   category, content type, language, and visibility filters.
+3. Add Arabic Darija, Arabizi, and French text. Verify RTL in the Darija
+   editor and preview. Record audio after allowing microphone access, then
+   upload an audio file, a photo, a video, and a PDF. Play or preview the
+   media and download the PDF. Edit item positions and visibility, then reload
+   to verify persistence.
+4. Try a bad upload and retry after a connection failure. Use keyboard-only
+   navigation and check the layouts at 360, 390, 430, 768, and 1440 px,
+   including dialog scrolling with the mobile keyboard open.
+
+### Quick resource selection and sending (Milestone 5.3)
+
+Open **Resources** beside the attachment and microphone buttons in an Inbox
+conversation. Expand a resource to browse its customer-facing items. **Insert text**
+appends the saved text to your current draft so you can edit it before
+sending. To share a photo set, choose **Select all photos** on its resource
+card in the picker, then **Send**. This selects customer-facing photos
+from that resource across all pages. WhatsApp receives separate photo
+messages in one batch. The picker closes and the batch continues as you
+use the workspace. New sends in the same conversation wait until the
+batch finishes or pauses. A rejected or unconfirmed request pauses the
+remaining attachments; use **Check send** for unconfirmed delivery, then
+**Resume batch**. **Check send** reuses the original request key. The
+existing WhatsApp test-recipient and 24-hour messaging restrictions apply.
+
+Manual checks:
+
+1. In the library, create customer-facing text and media plus an internal
+   item. In an Inbox conversation, type a draft and open **Resources**. Try
+   search and the model, category, type, and language filters. Confirm the
+   internal item is absent, thumbnails and audio previews work, and closing
+   the picker leaves the draft intact.
+2. Insert saved text, edit it, and send it to the configured WhatsApp test
+   recipient. Select several media items and send them; check the message
+   order, live delivery statuses, and previews in the timeline. Delete one
+   source item in the library and confirm its sent copy still opens.
+3. With a test send interrupted, use **Check send** before continuing and
+   confirm there is no second message for the same attempt. Check the mobile
+   sheet and desktop side panel with keyboard navigation and Escape.
+
+### Favorites, recent items and send history
+
+Apply the latest migration with `alembic upgrade head`. Star a resource from
+its details page to find it under **Favorites** in the library and the
+conversation picker. Select a vehicle in the picker to remember it for that
+conversation. **Recently used** shows items from successful sends; the
+picker marks individual items previously sent to the same customer, even
+across their conversations. Existing saved-media sends are included.
+Text sent before source tracking was added cannot be linked back to the
+library.
+
+Archiving a resource or its vehicle hides the affected items from the picker
+and blocks new sends from them. The conversation retains its sent messages
+and attachments. If a saved text item in a draft becomes unavailable, clear
+the draft and insert an active replacement before sending.
+
+For a final manual check, star an item’s resource, select a vehicle, and
+reopen the picker after switching conversations. Send from the test
+conversation, then verify **Recently used** and the customer’s prior-send
+timestamp. Archive the source and confirm its sent copy still opens. Repeat
+on mobile with the keyboard visible and try the library as a second user.

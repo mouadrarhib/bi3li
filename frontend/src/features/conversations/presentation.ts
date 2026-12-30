@@ -38,6 +38,50 @@ export function messageKey(message: Message) {
   return message.idempotencyKey ? `send:${message.idempotencyKey}` : message.id;
 }
 
+export function continuesMessage(previous: Message, message: Message) {
+  return previous.direction === message.direction
+    && Date.parse(message.timestamp) - Date.parse(previous.timestamp) < 300_000
+    && formatDay(previous.timestamp) === formatDay(message.timestamp);
+}
+
+export type PhotoMessage = Message & { attachments: [Attachment] };
+type TimelineRow = { message: Message; photos?: PhotoMessage[] };
+
+function isStandalonePhoto(message: Message): message is PhotoMessage {
+  return !message.text && !message.replyId
+    && message.attachments.length === 1 && message.attachments[0].type === "image";
+}
+
+export function groupTimelinePhotos(messages: readonly Message[]) {
+  const rows: TimelineRow[] = [];
+  const albumStarts = new Map<string, string>();
+  let photos: PhotoMessage[] = [];
+
+  function flushPhotos() {
+    if (photos.length >= 4) {
+      const message = photos[0];
+      rows.push({ message, photos });
+      for (const photo of photos) albumStarts.set(messageKey(photo), messageKey(message));
+    } else {
+      for (const message of photos) rows.push({ message });
+    }
+    photos = [];
+  }
+
+  for (const message of messages) {
+    const previous = photos.at(-1);
+    if (isStandalonePhoto(message)) {
+      if (previous && !continuesMessage(previous, message)) flushPhotos();
+      photos.push(message);
+    } else {
+      if (previous) flushPhotos();
+      rows.push({ message });
+    }
+  }
+  flushPhotos();
+  return { rows, albumStarts };
+}
+
 function sameAttachment(a: Attachment, b: Attachment) {
   return a === b || (a.id === b.id && a.type === b.type && a.name === b.name
     && a.bytes === b.bytes && a.mime === b.mime && a.availability === b.availability

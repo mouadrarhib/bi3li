@@ -15,7 +15,7 @@ export class ApiContractError extends Error {
 }
 
 type ApiOptions = {
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "PATCH" | "DELETE";
   body?: object;
   signal?: AbortSignal;
   idempotencyKey?: string;
@@ -28,7 +28,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 async function apiRequest(path: `/api/v1/${string}`, options: ApiOptions): Promise<Response> {
   const { method = "GET", body, signal, idempotencyKey, acceptedStatus } = options;
-  // FastAPI validates the browser-generated Origin on POST. Never forge it or send cookies off-origin.
+  // FastAPI validates the browser-generated Origin on writes.
   const response = await fetch(path, {
     method,
     mode: "same-origin",
@@ -66,14 +66,14 @@ export async function requestJson<T>(
 }
 
 export async function requestNoContent(
-  path: `/api/v1/${string}`, body?: object, signal?: AbortSignal,
+  path: `/api/v1/${string}`, body?: object, signal?: AbortSignal, method: "POST" | "DELETE" = "POST",
 ): Promise<void> {
-  const response = await apiRequest(path, { method: "POST", body, signal });
+  const response = await apiRequest(path, { method, body, signal });
   if (response.status !== 204) throw new ApiContractError();
 }
 
 export function uploadMultipart<T>(
-  path: `/api/v1/${string}`, body: FormData, key: string, signal: AbortSignal,
+  path: `/api/v1/${string}`, body: FormData, key: string | undefined, signal: AbortSignal,
   onProgress: (progress: number) => void, decode: (value: unknown) => T,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -88,7 +88,7 @@ export function uploadMultipart<T>(
     request.responseType = "json";
     request.timeout = 180_000;
     request.setRequestHeader("Accept", "application/json");
-    request.setRequestHeader("Idempotency-Key", key);
+    if (key !== undefined) request.setRequestHeader("Idempotency-Key", key);
     // The browser supplies the same-origin session cookie, Origin, and multipart boundary.
     request.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(Math.min(1, event.loaded / event.total));
@@ -98,7 +98,7 @@ export function uploadMultipart<T>(
       const value: unknown = request.response;
       if (request.responseURL !== new URL(path, window.location.href).href) {
         reject(new ApiContractError());
-      } else if ((request.status >= 200 && request.status < 300) || (request.status === 502
+      } else if ((request.status >= 200 && request.status < 300) || (key !== undefined && request.status === 502
         && isRecord(value) && value.status === "failed")) {
         try { resolve(decode(value)); } catch (error) { reject(error); }
       } else {

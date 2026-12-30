@@ -1,29 +1,45 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../lib/api";
-import { mediaPlaceholder, sendMedia, sendText, type DeliveryUpdate, type Message } from "./api";
+import type { ResourceMedia } from "../resources/api";
+import {
+  mediaPlaceholder, resourcePlaceholder, sendMedia, sendSavedMedia, sendText, type DeliveryUpdate, type Message,
+} from "./api";
 import type { MediaDraft } from "./media/formats";
 import { latestStatus, messageKey } from "./presentation";
 
-type Submission = { key: string; text: string; media?: MediaDraft };
+export type TextDraft = { text: string; sourceIds: string[] };
+type Submission = { key: string; text: string; sourceIds?: string[]; media?: MediaDraft; resource?: ResourceMedia };
 export type MediaSendResult = "accepted" | "failed" | "uncertain";
+export type ResourceBatch = { items: readonly ResourceMedia[]; next: number; running: boolean };
 type Outbox = {
   messages: Message[];
   sending?: boolean;
   uploadProgress?: number;
   unconfirmed?: Submission;
   error?: string;
+  batch?: ResourceBatch;
 };
 
-export function useOutbox(onError: (error: unknown) => void, changed: (id: string) => void) {
+export const OutboxContext = createContext<ReturnType<typeof useOutbox> | null>(null);
+
+export function useOutbox(onError: (error: unknown) => void) {
   const [entries, setEntries] = useState<Record<string, Outbox>>({});
+  const [sendRevisions, setSendRevisions] = useState<Record<string, number>>({});
   const active = useRef(new Map<string, AbortController>());
+  const activeBatches = useRef(new Set<string>());
   useEffect(() => {
     const requests = active.current;
+    const batches = activeBatches.current;
     return () => {
+      batches.clear();
       requests.forEach((controller) => controller.abort());
       requests.clear();
     };
   }, []);
+
+  function changed(id: string) {
+    setSendRevisions((current) => ({ ...current, [id]: (current[id] ?? 0) + 1 }));
+  }
 
   const update = useCallback((id: string, apply: (entry: Outbox) => Outbox) => {
     setEntries((current) => {
@@ -74,17 +90,19 @@ export function useOutbox(onError: (error: unknown) => void, changed: (id: strin
   }
 
   async function submit(
-    id: string, request: Submission, rejected?: (text: string) => void,
+    id: string, request: Submission, rejected?: (draft: TextDraft) => void,
   ): Promise<MediaSendResult> {
     if (active.current.has(id)) return "failed";
     const controller = new AbortController();
     active.current.set(id, controller);
-    const { media } = request;
+    const { media, resource } = request;
+    const attachment = media ? mediaPlaceholder(request.key, media)
+      : resource ? resourcePlaceholder(request.key, resource) : undefined;
     const optimistic: Message = {
       id: request.key, idempotencyKey: request.key, optimistic: true,
-      direction: "outbound", type: media?.kind ?? "text", text: request.text, timestamp: new Date().toISOString(),
+      direction: "outbound", type: attachment?.type ?? "text", text: request.text, timestamp: new Date().toISOString(),
       status: "pending", reply: null, replyId: null,
-      attachments: media ? [mediaPlaceholder(request.key, media)] : [],
+      attachments: attachment ? [attachment] : [],
     };
     update(id, (entry) => ({
       ...entry, sending: true, uploadProgress: media ? 0 : undefined, unconfirmed: undefined, error: undefined,
@@ -96,7 +114,8 @@ export function useOutbox(onError: (error: unknown) => void, changed: (id: strin
         id, request.key, media, request.text, controller.signal, (uploadProgress) => {
           if (!controller.signal.aborted) update(id, (entry) => ({ ...entry, uploadProgress }));
         },
-      ) : await sendText(id, request.key, request.text, controller.signal);
+      ) : resource ? await sendSavedMedia(id, request.key, resource, controller.signal)
+        : await sendText(id, request.key, request.text, request.sourceIds ?? [], controller.signal);
       if (controller.signal.aborted) return "uncertain";
       update(id, (entry) => {
         const local = entry.messages.find((item) => item.idempotencyKey === request.key);
@@ -104,6 +123,8 @@ export function useOutbox(onError: (error: unknown) => void, changed: (id: strin
         const attachments = local?.attachments.some((attachment) => attachment.id !== request.key)
           ? local.attachments : message.attachments;
         return {
+          ...entry,
+          sending: false, uploadProgress: undefined,
           messages: [
             ...entry.messages.filter((item) => item.idempotencyKey !== request.key),
             { ...message, attachments, status },
@@ -119,18 +140,20 @@ export function useOutbox(onError: (error: unknown) => void, changed: (id: strin
       if (error instanceof ApiError && (error.status < 500 || (
         media?.voice && error.status === 503 && error.detail === "Voice processing is unavailable on the backend."
       ))) {
-        if (!media) rejected?.(request.text);
+        if (!attachment) rejected?.({ text: request.text, sourceIds: request.sourceIds ?? [] });
         update(id, (entry) => ({
+          ...entry,
+          sending: false, uploadProgress: undefined,
           messages: entry.messages.filter((message) => message.idempotencyKey !== request.key || !message.optimistic),
-          error: error.detail ?? (media ? "The attachment was rejected." : "The message was rejected."),
+          error: error.detail ?? (attachment ? "The attachment was rejected." : "The message was rejected."),
         }));
         return "failed";
       } else {
-        update(id, (entry) => entry.messages.some(
-          (message) => message.idempotencyKey === request.key && !message.optimistic,
-        ) ? { messages: entry.messages } : {
-          messages: entry.messages, unconfirmed: request,
-          error: "Delivery is unconfirmed. Check this send before trying again.",
+        update(id, (entry) => {
+          const finished = { ...entry, sending: false, uploadProgress: undefined };
+          return entry.messages.some((message) => message.idempotencyKey === request.key && !message.optimistic)
+            ? finished : { ...finished, unconfirmed: request,
+              error: "Delivery is unconfirmed. Check this send before trying again." };
         });
         changed(id);
         return "uncertain";
@@ -140,21 +163,64 @@ export function useOutbox(onError: (error: unknown) => void, changed: (id: strin
     }
   }
 
-  function send(id: string, text: string, rejected: (text: string) => void) {
-    if (entries[id]?.unconfirmed || active.current.has(id)) return false;
-    void submit(id, { key: crypto.randomUUID(), text }, rejected);
+  function send(id: string, draft: TextDraft, rejected: (draft: TextDraft) => void) {
+    if (entries[id]?.unconfirmed || active.current.has(id) || activeBatches.current.has(id)) return false;
+    void submit(id, { key: crypto.randomUUID(), ...draft }, rejected);
     return true;
   }
 
-  function checkSend(id: string, rejected: (text: string) => void) {
+  function checkSend(id: string, rejected: (draft: TextDraft) => void) {
     const request = entries[id]?.unconfirmed;
-    if (request) void submit(id, request, rejected);
+    if (request && !activeBatches.current.has(id)) void submit(id, request, rejected);
   }
 
   function sendAttachment(id: string, media: MediaDraft, caption: string) {
     if (entries[id]?.unconfirmed) return Promise.resolve<MediaSendResult>("uncertain");
+    if (activeBatches.current.has(id)) return Promise.resolve<MediaSendResult>("failed");
     return submit(id, { key: crypto.randomUUID(), text: caption, media });
   }
 
-  return { entries, send, sendAttachment, checkSend, reconcile, receive };
+  async function runResourceBatch(id: string, batch: ResourceBatch) {
+    let next = batch.next;
+    try {
+      while (next < batch.items.length) {
+        const progress = { ...batch, next, running: true };
+        update(id, (entry) => ({ ...entry, batch: progress }));
+        const result = await submit(id, { key: crypto.randomUUID(), text: "", resource: batch.items[progress.next] });
+        if (!activeBatches.current.has(id)) return;
+        if (result !== "failed") next += 1;
+        if (result !== "accepted") break;
+      }
+    } finally {
+      if (activeBatches.current.delete(id)) {
+        update(id, (entry) => ({
+          ...entry, batch: next < batch.items.length ? { ...batch, next, running: false } : undefined,
+        }));
+      }
+    }
+  }
+
+  function sendResources(id: string, items: readonly ResourceMedia[]) {
+    if (!items.length || entries[id]?.batch || entries[id]?.unconfirmed
+      || active.current.has(id) || activeBatches.current.has(id)) return false;
+    activeBatches.current.add(id);
+    void runResourceBatch(id, { items, next: 0, running: true });
+    return true;
+  }
+
+  function resumeResources(id: string) {
+    const entry = entries[id];
+    if (!entry?.batch || entry.unconfirmed || active.current.has(id) || activeBatches.current.has(id)) return;
+    activeBatches.current.add(id);
+    void runResourceBatch(id, entry.batch);
+  }
+
+  function discardResources(id: string) {
+    if (!activeBatches.current.has(id)) update(id, (entry) => ({ ...entry, batch: undefined }));
+  }
+
+  return {
+    entries, sendRevisions, send, sendAttachment, sendResources, resumeResources, discardResources,
+    checkSend, reconcile, receive,
+  };
 }

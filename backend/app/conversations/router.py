@@ -39,6 +39,7 @@ from app.conversations.schemas import (
     HistoryPagination,
     MarkReadRequest,
     OutgoingMessage,
+    SendResourceRequest,
     SendTextRequest,
 )
 from app.conversations.service import (
@@ -47,10 +48,12 @@ from app.conversations.service import (
     MessagingWindowClosed,
     OutgoingMessageForbidden,
     send_attachment,
+    send_resource_attachment,
     send_text,
 )
 from app.core.config import WhatsAppSettings
 from app.db.session import get_db
+from app.resource_library.service import LibraryNotFound
 from app.whatsapp.client import WhatsAppCloudClient
 from app.whatsapp.media import (
     MAX_MULTIPART_BYTES,
@@ -94,7 +97,7 @@ class MessageRoute(APIRoute):
             except RequestValidationError:
                 detail = (
                     "Invalid message request"
-                    if self.name == "send_message"
+                    if self.name in {"send_message", "send_saved_resource"}
                     else "Invalid conversation request"
                 )
                 raise HTTPException(422, detail, headers=NO_STORE) from None
@@ -102,6 +105,8 @@ class MessageRoute(APIRoute):
                 raise HTTPException(422, "Invalid pagination cursor", headers=NO_STORE) from None
             except ConversationNotFound:
                 raise HTTPException(404, "Conversation not found", headers=NO_STORE) from None
+            except LibraryNotFound as error:
+                raise HTTPException(404, str(error), headers=NO_STORE) from None
             except StaleReadVersion:
                 raise HTTPException(
                     409,
@@ -209,6 +214,11 @@ def send_message(
             conversation_id=conversation_id,
             key=key,
             content=payload.content,
+            **(
+                {"resource_item_ids": payload.resource_item_ids}
+                if payload.resource_item_ids
+                else {}
+            ),
         )
     return _send_response(response, message, created)
 
@@ -268,6 +278,38 @@ def send_media_message(
         raise HTTPException(415, str(error), headers=NO_STORE) from None
     except OSError:
         raise HTTPException(503, "Media storage unavailable", headers=NO_STORE) from None
+    return _send_response(response, message, created)
+
+
+@router.post(
+    "/{conversation_id}/messages/resource",
+    status_code=201,
+    responses={status: {"model": OutgoingMessage} for status in (200, 202, 502)},
+)
+def send_saved_resource(
+    conversation_id: UUID,
+    payload: SendResourceRequest,
+    response: Response,
+    user: Annotated[UserProfile, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    settings: Annotated[WhatsAppSettings, Depends(get_send_settings)],
+    storage: Annotated[MediaStorage, Depends(get_media_storage)],
+    key: Annotated[UUID, Header(alias="Idempotency-Key")],
+) -> OutgoingMessage:
+    try:
+        with WhatsAppCloudClient(settings) as client:
+            message, created = send_resource_attachment(
+                db,
+                client,
+                settings,
+                storage,
+                user_id=user.id,
+                conversation_id=conversation_id,
+                key=key,
+                item_id=payload.item_id,
+            )
+    except (InvalidMedia, OSError):
+        raise HTTPException(503, "Resource media unavailable", headers=NO_STORE) from None
     return _send_response(response, message, created)
 
 

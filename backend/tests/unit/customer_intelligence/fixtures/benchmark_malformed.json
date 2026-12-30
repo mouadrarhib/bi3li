@@ -1,0 +1,60 @@
+[
+  {
+    "sales_opportunities": [{
+      "opportunity_ref": 1,
+      "purchase_intent": "general_inquiry",
+      "vehicle_interests": [
+        {"vehicle_ref": 1, "brand": "Peugeot", "model": "Partner", "interest_level": "medium"},
+        {"brand": "Opel", "model": "Corsa", "interest_level": "medium"}
+      ]
+    }],
+    "conversation_summary": {
+      "summary": "Le client demande un appel au sujet de l'Opel Corsa.",
+      "source_message_ids": [1],
+      "confidence_score": 0.9,
+      "items": [{"kind": "buying_signal", "text": "Rappel demandé.", "source_message_id": 1}]
+    }
+  },
+  {
+    "sales_opportunities": [{
+      "opportunity_ref": 1,
+      "sales_stage": "new",
+      "vehicle_interests": [{
+        "vehicle_ref": 1,
+        "model": {"value": "Corsa", "basis": "confirmed", "confidence_score": 0.99, "source_message_id": 1},
+        "interest_level": "medium"
+      }]
+    }],
+    "conversation_summary": {
+      "summary": "Le client retire sa demande d'appel.",
+      "source_message_ids": [1, 2],
+      "confidence_score": 0.95
+    },
+    "contact_directives": [
+      {"action": "call", "allowed": false, "basis": "confirmed", "confidence_score": 0.99, "source_message_id": 2}
+    ]
+  },
+  {
+    "qualification_signals": [
+      {"kind": "general_inquiry", "basis": "Le client demande des informations sur l'Opel Corsa.", "confidence_score": 0.95, "source_message_id": 1, "source_part": "text"}
+    ],
+    "insights": [
+      {"category": "need", "content": "Intérêt pour la Corsa.", "basis": "Demande directe d'informations sur l'Opel Corsa.", "confidence_score": 0.95, "source_message_id": 1}
+    ],
+    "conversation_summary": {
+      "summary": "L'accusé de réception ne confirme pas un rappel.",
+      "source_message_ids": [1, 2, 3],
+      "confidence_score": 0.9
+    }
+  },
+  {
+    "qualification_signals": [
+      {"kind": "engaged", "basis": "Le client répond « Entendu ».", "confidence_score": 0.6, "source_message_id": 3, "source_part": "text"}
+    ],
+    "conversation_summary": {
+      "summary": "Le client redemande un appel.",
+      "confidence_score": 0.85,
+      "source_message_ids": [1, 2, 3, 4]
+    }
+  }
+]

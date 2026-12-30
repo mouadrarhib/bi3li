@@ -8,7 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.contacts.models import Contact
-from app.conversations.models import Message
+from app.conversations.models import Message, MessageAttachment
 from app.conversations.service import (
     ConversationNotFound,
     IdempotencyConflict,
@@ -16,9 +16,12 @@ from app.conversations.service import (
     OutgoingMessageForbidden,
     apply_delivery_status,
     send_attachment,
+    send_resource_attachment,
     send_text,
 )
 from app.core.config import WhatsAppSettings
+from app.resource_library.models import MessageResourceItem, Resource, ResourceItem
+from app.resource_library.service import LibraryNotFound
 from app.whatsapp.client import WhatsAppAPIError, WhatsAppCloudClient
 from app.whatsapp.media import MediaFile, MediaStorage
 from app.whatsapp.models import WhatsAppAccount
@@ -409,5 +412,155 @@ def test_failed_media_reservation_does_not_strand_a_promoted_file(outgoing, tmp_
         assert path.is_file()
 
     assert not list(storage.root.iterdir())
+    outgoing.client.upload_media.assert_not_called()
+    outgoing.client.send_media.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("kind", "mime", "filename", "message_type"),
+    [
+        ("audio", "audio/ogg", "voice.ogg", "audio"),
+        ("photo", "image/png", "photo.png", "image"),
+        ("video", "video/mp4", "video.mp4", "video"),
+        ("document", "application/pdf", "specs.pdf", "document"),
+    ],
+)
+def test_saved_media_uses_outbox_and_replays_even_after_library_removal(
+    outgoing,
+    tmp_path,
+    kind,
+    mime,
+    filename,
+    message_type,
+):
+    storage = MediaStorage(tmp_path / "media")
+    item_id = uuid4()
+    content = b"already validated on upload"
+    item = ResourceItem(
+        id=item_id,
+        resource_id=uuid4(),
+        user_id=outgoing.message.user_id,
+        kind=kind,
+        mime_type=mime,
+        filename=filename,
+        size_bytes=len(content),
+        visibility="customer_facing",
+    )
+    outgoing.db.scalars.side_effect = [[Resource(id=item.resource_id)], [item]]
+    args = {key: value for key, value in outgoing.args.items() if key != "content"}
+    with storage.temporary() as path:
+        path.write_bytes(content)
+        path.replace(storage.path(item_id))
+
+    def reserve(*_args, **kwargs):
+        outgoing.message.content = kwargs["content"]
+        outgoing.message.message_type = kwargs["message_type"]
+        outgoing.message.provider_metadata = kwargs["provider_metadata"]
+        return outgoing.message
+
+    def upload(media):
+        outgoing.db.begin.return_value.__exit__.assert_called_once_with(None, None, None)
+        assert media.path != storage.path(item_id)
+        assert media.path.read_bytes() == storage.path(item_id).read_bytes() == content
+        assert media.type == message_type
+        assert media.voice == (mime == "audio/ogg")
+        return "123"
+
+    outgoing.insert.side_effect = reserve
+    outgoing.client.upload_media.side_effect = upload
+    outgoing.client.send_media.return_value = "wamid.saved"
+    with patch("app.conversations.service.owned_attachment", return_value=MagicMock()):
+        result, created = send_resource_attachment(
+            outgoing.db,
+            outgoing.client,
+            outgoing.settings,
+            storage,
+            **args,
+            item_id=item_id,
+        )
+
+    assert created and result.status == "sent"
+    assert outgoing.message.provider_metadata == {"upload": {"resource_item_id": str(item_id)}}
+    stored = next(
+        call.args[0]
+        for call in outgoing.db.add.call_args_list
+        if isinstance(call.args[0], MessageAttachment)
+    )
+    assert stored.message_id == result.id and stored.user_id == item.user_id
+    assert stored.mime_type == mime and stored.filename == filename
+    usage = next(
+        call.args[0]
+        for call in outgoing.db.add.call_args_list
+        if isinstance(call.args[0], MessageResourceItem)
+    )
+    assert usage.message_id == result.id and usage.resource_item_id == item_id
+    storage.path(item_id).unlink()
+    assert storage.path(stored.id).read_bytes() == content
+
+    outgoing.lookup.return_value = outgoing.message
+    replay, replay_created = send_resource_attachment(
+        outgoing.db,
+        outgoing.client,
+        outgoing.settings,
+        storage,
+        **args,
+        item_id=item_id,
+    )
+    assert not replay_created and replay == result
+    with pytest.raises(IdempotencyConflict):
+        send_resource_attachment(
+            outgoing.db,
+            outgoing.client,
+            outgoing.settings,
+            storage,
+            **args,
+            item_id=uuid4(),
+        )
+    assert outgoing.db.scalars.call_count == 2
+    stmt = outgoing.db.scalars.call_args.args[0]
+    params = stmt.compile().params
+    assert params["user_id_1"] == item.user_id and params["id_1"] == [item_id]
+    assert params["visibility_1"] == "customer_facing" and params["kind_1"] == "text"
+    outgoing.client.upload_media.assert_called_once()
+    outgoing.client.send_media.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "condition", ["item_unavailable", "wrong_conversation", "closed_window", "missing_file"]
+)
+def test_saved_media_never_reserves_or_sends_when_access_or_storage_fails(
+    outgoing, tmp_path, condition
+):
+    storage = MediaStorage(tmp_path / "media")
+    item_id = uuid4()
+    args = {key: value for key, value in outgoing.args.items() if key != "content"}
+    outgoing.db.scalars.return_value = []
+    expected = LibraryNotFound
+    if condition == "wrong_conversation":
+        outgoing.target.return_value = None
+        expected = ConversationNotFound
+    elif condition == "closed_window":
+        outgoing.inbound.return_value = None
+        expected = MessagingWindowClosed
+    elif condition == "missing_file":
+        resource_id = uuid4()
+        outgoing.db.scalars.side_effect = [
+            [Resource(id=resource_id)],
+            [ResourceItem(id=item_id, resource_id=resource_id, mime_type="image/png")],
+        ]
+
+    with pytest.raises(expected):
+        send_resource_attachment(
+            outgoing.db,
+            outgoing.client,
+            outgoing.settings,
+            storage,
+            **args,
+            item_id=item_id,
+        )
+
+    if condition in {"wrong_conversation", "closed_window"}:
+        outgoing.db.scalars.assert_not_called()
+    outgoing.insert.assert_not_called()
     outgoing.client.upload_media.assert_not_called()
     outgoing.client.send_media.assert_not_called()

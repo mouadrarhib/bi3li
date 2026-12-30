@@ -1,12 +1,14 @@
 from alembic import context
-from sqlalchemy import create_engine
+from sqlalchemy import Connection, create_engine
 from sqlalchemy.pool import NullPool
 
 from app.auth import models as auth_models  # noqa: F401
 from app.contacts import models as contact_models  # noqa: F401
 from app.conversations import models as conversation_models  # noqa: F401
 from app.core.config import DatabaseSettings
+from app.customer_intelligence import models as intelligence_models  # noqa: F401
 from app.db.base import Base
+from app.resource_library import models as resource_models  # noqa: F401
 from app.transcription import models as transcription_models  # noqa: F401
 from app.whatsapp import models as whatsapp_models  # noqa: F401
 
@@ -25,13 +27,20 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def migrate_connection(connection: Connection) -> None:
+    context.configure(connection=connection, target_metadata=target_metadata)
+    with context.begin_transaction():
+        context.run_migrations()
+
+
 def run_migrations_online() -> None:
+    supplied = context.config.attributes.get("connection")
+    if supplied is not None:
+        migrate_connection(supplied)
+        return
     engine = create_engine(DatabaseSettings().url, poolclass=NullPool)
     with engine.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
-
-        with context.begin_transaction():
-            context.run_migrations()
+        migrate_connection(connection)
 
 
 if context.is_offline_mode():

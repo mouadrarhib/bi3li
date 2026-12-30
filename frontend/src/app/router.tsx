@@ -1,4 +1,5 @@
 import { createBrowserRouter, Navigate } from "react-router";
+import { Spinner } from "../components/ui/Spinner";
 import { AuthGate } from "../features/auth/components/AuthGate";
 import { AuthLayout } from "../features/auth/components/AuthLayout";
 import { LoginPage } from "../features/auth/pages/LoginPage";
@@ -8,14 +9,28 @@ import { SetupPage } from "../features/auth/pages/SetupPage";
 import { VerifyPage } from "../features/auth/pages/VerifyPage";
 import { DashboardPage } from "../features/dashboard/DashboardPage";
 import { ConversationsPage } from "../features/conversations/ConversationsPage";
+import { WorkspaceOutbox } from "../features/conversations/WorkspaceOutbox";
 
 export const router = createBrowserRouter([
   { path: "/", element: <Navigate replace to="/conversations" /> },
   {
-    path: "/conversations/:conversationId?",
-    element: <AuthGate screen="conversations"><ConversationsPage /></AuthGate>,
+    element: <WorkspaceOutbox />,
+    children: [
+      {
+        path: "/conversations/:conversationId?",
+        element: <AuthGate screen="conversations"><ConversationsPage /></AuthGate>,
+      },
+      { path: "/dashboard", element: <AuthGate screen="dashboard"><DashboardPage /></AuthGate> },
+      {
+        path: "/resources/:resourceId?",
+        hydrateFallbackElement: <Spinner label="Loading resources" />,
+        lazy: async () => {
+          const { ResourcesPage } = await import("../features/resources/ResourcesPage");
+          return { element: <AuthGate screen="resources"><ResourcesPage /></AuthGate> };
+        },
+      },
+    ],
   },
-  { path: "/dashboard", element: <AuthGate screen="dashboard"><DashboardPage /></AuthGate> },
   {
     element: <AuthLayout />,
     children: [

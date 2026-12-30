@@ -9,12 +9,13 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import get_auth_settings
 from app.auth.schemas import UserProfile
 from app.auth.service import InvalidSessionError
-from app.conversations.router import get_send_settings
+from app.conversations.router import get_media_storage, get_send_settings
 from app.conversations.schemas import OutgoingMessage
 from app.conversations.service import ConversationNotFound
 from app.core.config import AuthSettings, WhatsAppSettings
 from app.db.session import get_db
 from app.main import app
+from app.whatsapp.media import MediaStorage
 
 pytestmark = [pytest.mark.anyio, pytest.mark.parametrize("anyio_backend", ["asyncio"])]
 
@@ -35,6 +36,7 @@ async def endpoint():
             _env_file=None, csrf_trusted_origins=["http://test"]
         ),
         get_send_settings: lambda: Mock(spec=WhatsAppSettings),
+        get_media_storage: lambda: Mock(spec=MediaStorage),
     }
     with (
         patch.dict(app.dependency_overrides, overrides),
@@ -133,3 +135,52 @@ async def test_non_owned_conversation_is_not_disclosed(endpoint):
         json={"content": "test text"},
     )
     assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("cookie", "origin", "key_ok", "expected"),
+    [
+        ("", "http://test", True, 401),
+        ("test-session", "http://other", True, 403),
+        ("test-session", "http://test", False, 422),
+        ("test-session", "http://test", True, 202),
+    ],
+)
+async def test_saved_media_route_uses_session_and_idempotency(
+    endpoint, cookie, origin, key_ok, expected
+):
+    client, user, _ = endpoint
+    conversation_id, key, item_id = uuid4(), uuid4(), uuid4()
+    with patch("app.conversations.router.send_resource_attachment") as send:
+        send.return_value = (
+            OutgoingMessage(
+                id=uuid4(),
+                conversation_id=conversation_id,
+                whatsapp_message_id=None,
+                idempotency_key=key,
+                status="pending",
+                message_timestamp=datetime(2026, 12, 28, tzinfo=UTC),
+            ),
+            True,
+        )
+        response = await client.post(
+            f"/api/v1/conversations/{conversation_id}/messages/resource",
+            headers={
+                "Origin": origin,
+                "Cookie": f"bi3li_session={cookie}",
+                **({"Idempotency-Key": str(key)} if key_ok else {}),
+            },
+            json={"item_id": str(item_id)},
+        )
+
+    assert response.status_code == expected
+    if expected == 202:
+        assert response.json()["status"] == "pending"
+        assert send.call_args.kwargs == {
+            "user_id": user.id,
+            "conversation_id": conversation_id,
+            "key": key,
+            "item_id": item_id,
+        }
+    else:
+        send.assert_not_called()

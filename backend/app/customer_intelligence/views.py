@@ -1,0 +1,97 @@
+"""Read-only V2 handles for extraction and a JSON view of the reloaded projection."""
+
+from app.customer_intelligence.decisions import customer_summary, lead_score
+from app.customer_intelligence.evidence import Bound
+from app.customer_intelligence.state import CustomerState, ManualCity
+
+
+def _reference(item: Bound) -> dict:
+    # A previous completion's local aliases are meaningless in the next one.
+    data = item.operation.model_dump(
+        mode="json",
+        exclude_none=True,
+        exclude={"operation_id", "context_sources", "confidence_score", "evidence_start"},
+    )
+    payload = data.get("fact") or data.get("event") or data
+    if item.field or item.kind:
+        del data["evidence"]
+    for name in ("opportunity_id", "vehicle_id", "quotation_id"):
+        if name in payload:
+            payload[name] = getattr(item, name)
+    if item.compared:
+        payload["vehicle_ids"] = list(item.compared)
+    return data
+
+
+def reference_catalog(state: CustomerState) -> dict:
+    """Provide current facts, events and revision handles from the chronological prefix."""
+    current = set(state.events)
+    for fields in (state.profile, *state.opportunities.values(), *state.vehicles.values()):
+        current.update(item.key for item in fields.values() if isinstance(item, Bound))
+    for quote in state.quotations.values():
+        current.add((quote.resolution or quote.request).key)
+    return {
+        "opportunity_ids": sorted(state.opportunities),
+        "vehicle_owners": state.vehicle_owners,
+        "quotation_owners": {
+            key: {
+                "opportunity_id": quote.request.opportunity_id,
+                "vehicle_id": quote.request.vehicle_id,
+                "status": quote.status,
+            }
+            for key, quote in state.quotations.items()
+        },
+        "prior_operations": {
+            key: _reference(item)
+            for key, item in state.history.items()
+            if key in current or not (item.field or item.kind)
+        },
+    }
+
+
+def _fact(item: Bound | ManualCity) -> dict:
+    if isinstance(item, ManualCity):
+        return {"manual": True, "value": item.value}
+    return {"operation_key": item.key, "value": item.value}
+
+
+def persisted_state(state: CustomerState) -> dict:
+    """Keep accepted evidence distinct from current values, conflicts and derived decisions."""
+    return {
+        "profile": {name: _fact(item) for name, item in state.profile.items()},
+        "opportunities": {
+            key: {name: _fact(item) for name, item in fields.items()}
+            for key, fields in state.opportunities.items()
+        },
+        "vehicles": {
+            key: {name: _fact(item) for name, item in fields.items()}
+            for key, fields in state.vehicles.items()
+        },
+        "vehicle_owners": state.vehicle_owners,
+        "quotations": {
+            key: {
+                "status": quote.status,
+                "request": quote.request.key,
+                "resolution": quote.resolution.key if quote.resolution else None,
+            }
+            for key, quote in state.quotations.items()
+        },
+        "events": list(state.events),
+        "directives": {name: item.key for name, item in state.directives.items()},
+        "conflicts": [item.key for item in state.conflicts],
+        "history": {
+            key: {
+                "operation": item.operation.model_dump(mode="json", exclude_none=True),
+                "opportunity_id": item.opportunity_id,
+                "vehicle_id": item.vehicle_id,
+                "quotation_id": item.quotation_id,
+                "compared": list(item.compared),
+            }
+            for key, item in state.history.items()
+        },
+        "calls_allowed": state.calls_allowed,
+        "active_signals": [item.key for item in state.active_signals],
+        "drafts": sorted(state.drafts),
+        "lead_score": lead_score(state),
+        "summary": customer_summary(state),
+    }

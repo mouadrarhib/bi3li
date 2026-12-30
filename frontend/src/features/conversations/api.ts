@@ -1,4 +1,5 @@
 import { ApiContractError, isRecord, requestJson, requestNoContent, uploadMultipart } from "../../lib/api";
+import type { ResourceMedia } from "../resources/api";
 import type { MediaDraft } from "./media/formats";
 
 const root = "/api/v1/conversations" as const;
@@ -173,9 +174,9 @@ export function markRead(id: string, version: number, signal: AbortSignal) {
   return requestNoContent(`${root}/${id}/read`, { read_version: version }, signal);
 }
 
-export function sendText(id: string, key: string, text: string, signal: AbortSignal): Promise<Message> {
+export function sendText(id: string, key: string, text: string, resourceItemIds: string[], signal: AbortSignal): Promise<Message> {
   return requestJson(`${root}/${id}/messages`, outgoingResponse(id, key, "text", text, []),
-    { method: "POST", body: { content: text }, idempotencyKey: key, acceptedStatus: 502, signal });
+    { method: "POST", body: { content: text, resource_item_ids: resourceItemIds }, idempotencyKey: key, acceptedStatus: 502, signal });
 }
 
 export function attachmentUrl(id: string, download = false): string {
@@ -187,6 +188,20 @@ export function mediaPlaceholder(key: string, { file, kind }: MediaDraft): Attac
     id: key, type: kind, name: file.name, bytes: file.size, mime: file.type,
     availability: "pending", transcription: null,
   };
+}
+
+export function resourcePlaceholder(key: string, item: ResourceMedia): Attachment {
+  return {
+    id: key, type: item.kind === "photo" ? "image" : item.kind,
+    name: item.filename, bytes: item.size_bytes, mime: item.mime_type,
+    availability: "pending", transcription: null,
+  };
+}
+
+export function sendSavedMedia(id: string, key: string, item: ResourceMedia, signal: AbortSignal): Promise<Message> {
+  const attachment = resourcePlaceholder(key, item);
+  return requestJson(`${root}/${id}/messages/resource`, outgoingResponse(id, key, attachment.type, "", [attachment]),
+    { method: "POST", body: { item_id: item.id }, idempotencyKey: key, acceptedStatus: 502, signal });
 }
 
 export function sendMedia(

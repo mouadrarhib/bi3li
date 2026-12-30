@@ -25,6 +25,8 @@ from app.realtime.schemas import (
     MessageEventData,
 )
 from app.realtime.service import EventBatch, event_transaction
+from app.resource_library.models import MessageResourceItem
+from app.resource_library.service import lock_shareable_file, verify_shareable_text
 from app.whatsapp.client import WhatsAppAPIError, WhatsAppCloudClient
 from app.whatsapp.media import MediaFile, MediaStorage
 from app.whatsapp.media_queries import owned_attachment
@@ -53,12 +55,12 @@ class IdempotencyConflict(Exception):
 def _replay(
     message: Message,
     content: str | None,
-    message_type: str,
+    message_type: str | None,
     signature: dict[str, object] | None,
 ) -> OutgoingMessage:
     if (
         message.content != content
-        or message.message_type != message_type
+        or (message_type is not None and message.message_type != message_type)
         or (message.provider_metadata or {}).get("upload") != signature
     ):
         raise IdempotencyConflict
@@ -74,6 +76,7 @@ def send_text(
     conversation_id: UUID,
     key: UUID,
     content: str,
+    resource_item_ids: tuple[UUID, ...] = (),
 ) -> tuple[OutgoingMessage, bool]:
     return _send_outgoing(
         db,
@@ -83,6 +86,7 @@ def send_text(
         conversation_id=conversation_id,
         key=key,
         content=content,
+        resource_text_ids=tuple(sorted(set(resource_item_ids))),
     )
 
 
@@ -111,6 +115,30 @@ def send_attachment(
     )
 
 
+def send_resource_attachment(
+    db: Session,
+    client: WhatsAppCloudClient,
+    settings: WhatsAppSettings,
+    storage: MediaStorage,
+    *,
+    user_id: UUID,
+    conversation_id: UUID,
+    key: UUID,
+    item_id: UUID,
+) -> tuple[OutgoingMessage, bool]:
+    return _send_outgoing(
+        db,
+        client,
+        settings,
+        user_id=user_id,
+        conversation_id=conversation_id,
+        key=key,
+        content=None,
+        storage=storage,
+        resource_item_id=item_id,
+    )
+
+
 def _send_outgoing(
     db: Session,
     client: WhatsAppCloudClient,
@@ -122,10 +150,16 @@ def _send_outgoing(
     content: str | None,
     media: MediaFile | None = None,
     storage: MediaStorage | None = None,
+    resource_item_id: UUID | None = None,
+    resource_text_ids: tuple[UUID, ...] = (),
 ) -> tuple[OutgoingMessage, bool]:
     message_type = media.type if media else "text"
     signature = None
-    if media:
+    if resource_item_id is not None:
+        signature = {"resource_item_id": str(resource_item_id)}
+    elif resource_text_ids:
+        signature = {"resource_text_ids": [str(item_id) for item_id in resource_text_ids]}
+    elif media:
         signature = {
             "sha256": media.source_sha256 or media.sha256,
             "mime": media.mime,
@@ -140,7 +174,8 @@ def _send_outgoing(
             raise ConversationNotFound
         existing = get_outgoing_by_key(db, **scope, key=key)
         if existing is not None:
-            return _replay(existing, content, message_type, signature), False
+            replay_type = None if resource_item_id is not None else message_type
+            return _replay(existing, content, replay_type, signature), False
 
         account, contact = target
         if (
@@ -154,6 +189,13 @@ def _send_outgoing(
         inbound_at = latest_inbound_at(db, **scope)
         if inbound_at is None or not now - timedelta(hours=24) < inbound_at <= now:
             raise MessagingWindowClosed
+
+        if resource_item_id is not None:
+            assert storage is not None
+            media = lock_shareable_file(db, user_id, resource_item_id, storage)
+            message_type = media.type
+        elif resource_text_ids:
+            verify_shareable_text(db, user_id, resource_text_ids)
 
         message = insert_pending_message(
             db,
@@ -171,6 +213,15 @@ def _send_outgoing(
                 raise IdempotencyConflict
             return _replay(existing, content, message_type, signature), False
         message_id = message.id
+        source_ids = (resource_item_id,) if resource_item_id is not None else resource_text_ids
+        for source_id in source_ids:
+            db.add(
+                MessageResourceItem(
+                    **scope,
+                    message_id=message_id,
+                    resource_item_id=source_id,
+                )
+            )
         if media is not None and storage is not None:
             attachment_id = uuid4()
             db.add(
@@ -217,7 +268,13 @@ def _send_outgoing(
             # Validate all pending writes before promoting the temporary file.
             # Keep it in place if the subsequent commit outcome is unknown.
             db.flush()
-            media.path.replace(storage.path(attachment_id))
+            destination = storage.path(attachment_id)
+            if resource_item_id is None:
+                media.path.replace(destination)
+            else:
+                # The library file is immutable. Give the sent message its own
+                # link so editing or deleting the library item cannot remove it.
+                destination.hardlink_to(media.path)
 
     # The durable reservation is committed before the request leaves the process.
     uploading = media is not None
@@ -231,7 +288,9 @@ def _send_outgoing(
                     raise OSError("Stored attachment is no longer available.")
                 attachment.media_id = media_id
             uploading = False
-            provider_id = client.send_media(media, media_id, caption=content, message_id=message_id)
+            provider_id = client.send_media(
+                stored, media_id, caption=content, message_id=message_id
+            )
         else:
             provider_id = client.send_text(content or "", message_id=message_id)
     except (WhatsAppAPIError, OSError) as error:

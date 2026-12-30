@@ -114,6 +114,23 @@ class ASRAutomationSettings(BaseSettings):
     auto_transcribe: bool = False
 
 
+class DeepSeekSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="DEEPSEEK_", env_file=ENV_FILE, extra="ignore", hide_input_in_errors=True
+    )
+
+    enabled: bool = False
+    model: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9._-]+$")
+    api_key: SecretStr
+
+    @field_validator("api_key")
+    @classmethod
+    def validate_api_key(cls, value: SecretStr) -> SecretStr:
+        if not re.fullmatch(r"[\x21-\x7e]+", value.get_secret_value()):
+            raise ValueError("Use a nonblank ASCII bearer token.")
+        return value
+
+
 def normalize_international_number(value: str) -> str:
     number = re.sub(r"[ ().-]", "", value).removeprefix("+")
     if not re.fullmatch(r"[1-9][0-9]{1,14}", number):

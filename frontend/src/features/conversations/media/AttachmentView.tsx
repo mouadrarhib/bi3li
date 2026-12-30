@@ -1,31 +1,11 @@
-import { ArrowSquareOutIcon, DownloadSimpleIcon, FileIcon, XIcon } from "@phosphor-icons/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowSquareOutIcon, DownloadSimpleIcon, FileIcon } from "@phosphor-icons/react";
+import { useCallback, useState } from "react";
 import { Button } from "../../../components/ui/Button";
 import { attachmentUrl, type Attachment } from "../api";
 import { AudioPlayer } from "./AudioPlayer";
+import { ImageViewer } from "./ImageViewer";
 import { Transcript } from "./Transcript";
 import { fileSize } from "./formats";
-
-function ImageViewer({ url, name, close }: { url: string; name: string; close: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    if (dialog.current && !dialog.current.open) dialog.current.showModal();
-  }, []);
-
-  return (
-    <dialog ref={dialog} className="inbox-image-viewer" aria-label="Image preview" onClose={close}>
-      <header>
-        <span dir="auto">{name}</span>
-        <button type="button" className="ui-icon-button inbox-media-control" aria-label="Close image preview"
-          onClick={() => dialog.current?.close()}>
-          <XIcon size={23} />
-        </button>
-      </header>
-      {error ? <p role="alert">Couldn’t open the image.</p> : <img src={url} alt={name} onError={() => setError(true)} />}
-    </dialog>
-  );
-}
 
 export function AttachmentView({ attachment }: { attachment: Attachment }) {
   const { id, type, availability, bytes } = attachment;
@@ -72,7 +52,7 @@ export function AttachmentView({ attachment }: { attachment: Attachment }) {
         <AudioPlayer url={url} name={name} onError={fail} />
       ) : <a href={attachmentUrl(id, true)} download>Download {name}</a>}
       {type === "audio" && attachment.transcription && <Transcript transcription={attachment.transcription} />}
-      {expanded && <ImageViewer url={url} name={name} close={() => setExpanded(false)} />}
+      {expanded && <ImageViewer attachment={attachment} close={() => setExpanded(false)} />}
     </div>
   );
 }

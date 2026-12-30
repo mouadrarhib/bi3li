@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ChatCircleDotsIcon } from "@phosphor-icons/react";
 import { Link, useParams } from "react-router";
 import { ApiError } from "../../lib/api";
@@ -11,7 +11,7 @@ import {
 } from "./api";
 import { accountName, latestStatus } from "./presentation";
 import { useCursorPages } from "./useCursorPages";
-import { useOutbox } from "./useOutbox";
+import { OutboxContext } from "./useOutbox";
 import { useRealtime } from "./useRealtime";
 import "./conversations.css";
 
@@ -79,10 +79,15 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
     [filters],
   );
   const list = useCursorPages(JSON.stringify(filters), load, onError);
-  const outbox = useOutbox(onError, (id) => {
-    list.refresh();
-    if (activeId === id) setRevision((current) => current + 1);
-  });
+  const outbox = useContext(OutboxContext);
+  if (!outbox) throw new Error("SessionOutbox is required.");
+  const { sendRevisions } = outbox;
+  const previousSends = useRef(sendRevisions);
+  const refreshList = list.refresh;
+  useEffect(() => {
+    if (previousSends.current !== sendRevisions) refreshList();
+    previousSends.current = sendRevisions;
+  }, [sendRevisions, refreshList]);
   const connected = useRealtime((changed) => {
     if (!changed) retryAccounts();
     if (!changed || changed.conversations.size > 0) list.refresh();
@@ -118,9 +123,11 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
       <main className="inbox-main">
         {activeId ? (
           <ChatPanel
-            key={activeId} id={activeId} preview={selected} revision={revision}
+            key={activeId} id={activeId} preview={selected} revision={revision + (sendRevisions[activeId] ?? 0)}
             confirmed={outgoing?.messages} sending={outgoing?.sending}
             uploadProgress={outgoing?.uploadProgress} sendAttachment={outbox.sendAttachment}
+            sendResources={outbox.sendResources}
+            batch={outgoing?.batch} resumeResources={outbox.resumeResources} discardResources={outbox.discardResources}
             deliveryUpdates={activeDeliveryUpdates}
             reconcile={outbox.reconcile}
             unconfirmed={Boolean(outgoing?.unconfirmed)} sendError={outgoing?.error}
