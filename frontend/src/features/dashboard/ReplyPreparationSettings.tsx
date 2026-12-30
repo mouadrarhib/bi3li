@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Checkbox } from "../../components/ui/Checkbox";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Feedback";
 import { ApiContractError, ApiError, isRecord, requestJson } from "../../lib/api";
@@ -47,15 +46,28 @@ export function ReplyPreparationSettings() {
     }
   }
 
-  return <section aria-labelledby="dashboard-reply-preparation">
+  return <section className="dashboard-section" aria-labelledby="dashboard-reply-preparation">
+    <header className="dashboard-section-heading">
+      <h2 id="dashboard-reply-preparation">Reply assistance</h2>
+      <p>Choose how reply drafts are prepared.</p>
+    </header>
     <Card className="dashboard-card">
-      <header className="dashboard-card-heading">
-        <h2 id="dashboard-reply-preparation">Reply assistance</h2>
-        <p>Prepare drafts and resources for new customer messages. You review and approve every reply.</p>
-      </header>
       <div className="dashboard-feedback-body">
-        {data ? <Checkbox label="Automatically prepare replies" checked={saved ?? data.enabled}
-          disabled={saving} onChange={(event) => void save(event.target.checked)} />
+        {data ? <label className="dashboard-switch">
+          <span>
+            <strong id="dashboard-automatic-replies">Automatically prepare replies</strong>
+            <span id="dashboard-automatic-replies-description">
+              Prepare drafts and resources for new messages. You still choose what to send.
+            </span>
+          </span>
+          <span className="dashboard-switch-control">
+            <input className="ui-visually-hidden" type="checkbox" role="switch"
+              aria-labelledby="dashboard-automatic-replies" aria-describedby="dashboard-automatic-replies-description"
+              checked={saved ?? data.enabled} disabled={saving}
+              onChange={(event) => void save(event.target.checked)} />
+            <span className="dashboard-switch-track" aria-hidden="true" />
+          </span>
+        </label>
           : error ? <div className="dashboard-feedback-error">
             <p role="alert">{error}</p>
             <Button variant="secondary" onClick={reload}>Retry</Button>

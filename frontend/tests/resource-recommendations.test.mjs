@@ -9,12 +9,13 @@ const vite = await createServer({
 after(() => vite.close());
 
 const {
-  latestRecommendationMessage, loadRecommendations, NewCustomerMessage, recordRecommendationFeedback,
+  latestRecommendationMessage, loadRecommendedPhotos, loadRecommendations, NewCustomerMessage, recordRecommendationFeedback,
 } = await vite.ssrLoadModule("/src/features/conversations/recommendations.ts");
 const { dispatchApprovedReply, getPreparedReply, loadReplyResources, loadReplySuggestion, requirePreparedSource } = await vite.ssrLoadModule(
   "/src/features/conversations/replySuggestions.ts",
 );
 const { sendSavedMedia, sendText } = await vite.ssrLoadModule("/src/features/conversations/api.ts");
+const { pageSize } = await vite.ssrLoadModule("/src/features/resources/api.ts");
 
 const conversationId = "00000000-0000-0000-0000-000000000001";
 const messageId = "00000000-0000-0000-0000-000000000002";
@@ -126,6 +127,41 @@ test("keeps assistance and resolves recommended groups through the scoped picker
   assert.equal(response.needsHelp, true);
   assert.deepEqual(response.groups, [[pickerEntry()]]);
   assert.equal(response.reviewId, itemId);
+});
+
+test("a bulk photo reply includes later picker pages and sends the text after the full gallery", async (t) => {
+  const { signal } = new globalThis.AbortController();
+  const offsets = [];
+  const entries = Array.from({ length: pageSize + 3 }, (_, position) => ({
+    ...pickerEntry(),
+    item: {
+      ...pickerEntry().item, ...media, position, text: null, language: null,
+      id: `00000000-0000-0000-0000-${String(position + 100).padStart(12, "0")}`,
+    },
+  }));
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    const url = new globalThis.URL(path, "http://test");
+    assert.equal(url.pathname, "/api/v1/resources/picker");
+    assert.equal(url.searchParams.get("conversation_id"), conversationId);
+    assert.equal(url.searchParams.get("resource_id"), groupId);
+    assert.equal(url.searchParams.get("kind"), "photo");
+    assert.equal(options.signal, signal);
+    const offset = Number(url.searchParams.get("offset"));
+    offsets.push(offset);
+    return globalThis.Response.json(entries.slice(offset, offset + pageSize + 1));
+  });
+
+  const photos = await loadRecommendedPhotos(conversationId, groupId, signal);
+  assert.deepEqual(photos, entries.map(({ item }) => item));
+  assert.deepEqual(offsets, [0, pageSize]);
+
+  const steps = [];
+  const result = await dispatchApprovedReply(draft, photos, async () => {}, async (step) => {
+    steps.push(step);
+    return "accepted";
+  });
+  assert.equal(result, "accepted");
+  assert.deepEqual(steps, [...photos.map((resource) => ({ resource })), { draft }]);
 });
 
 test("sends only a decision and distinct selected resource IDs", async (t) => {

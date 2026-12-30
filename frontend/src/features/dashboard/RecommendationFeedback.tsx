@@ -37,12 +37,12 @@ function loadSummary(signal: AbortSignal) {
 export function RecommendationFeedback() {
   const { expireSession } = useAuth();
   const { data, error, loading, reload } = useLibraryQuery(loadSummary, expireSession);
-  return <section className="dashboard-recommendations" aria-labelledby="dashboard-recommendation-feedback">
+  return <section className="dashboard-section" aria-labelledby="dashboard-recommendation-feedback">
+    <header className="dashboard-section-heading">
+      <h2 id="dashboard-recommendation-feedback">Recommendation feedback</h2>
+      <p>Resource suggestions from the last 30 days. The acceptance rate uses reviewed suggestions.</p>
+    </header>
     <Card className="dashboard-card">
-      <header className="dashboard-card-heading">
-        <h2 id="dashboard-recommendation-feedback">Resource recommendation feedback</h2>
-        <p>Suggestions made in the last 30 days. Acceptance is based on reviewed suggestions.</p>
-      </header>
       <div className="dashboard-feedback-body">
         {loading && <p role="status"><Spinner /> Loading feedback…</p>}
         {error && <div className="dashboard-feedback-error">
@@ -52,7 +52,7 @@ export function RecommendationFeedback() {
         {data && <>
           {data.rate === null ? <p>No suggestions reviewed yet.</p> : <>
             <dl className="dashboard-feedback-metrics">
-              <div><dt>Acceptance rate</dt><dd>{percent.format(data.rate)}</dd></div>
+            <div className="dashboard-feedback-rate"><dt>Acceptance rate</dt><dd>{percent.format(data.rate)}</dd></div>
               <div><dt>Accepted</dt><dd>{data.accepted}</dd></div>
               <div><dt>Dismissed</dt><dd>{data.dismissed}</dd></div>
               <div><dt>Replaced</dt><dd>{data.replaced}</dd></div>

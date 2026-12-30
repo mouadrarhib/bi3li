@@ -121,6 +121,25 @@ async function inbox(t, { width = 1440, mobile = false, attachmentStatus = "sent
   };
 }
 
+test("an edited text-only reply sends directly with no confirmation checkbox", async (t) => {
+  const { page, editor, draft, sends } = await inbox(t);
+  await editor.getByRole("checkbox", { name: "Include Photo", exact: true }).uncheck();
+  await editor.getByRole("checkbox", { name: "Include PDF", exact: true }).uncheck();
+  assert.equal(await editor.getByRole("checkbox", { name: /^I checked/ }).count(), 0);
+  const send = editor.getByRole("button", { name: "Send reply only", exact: true });
+  await draft.fill(" ");
+  assert.equal(await send.isDisabled(), true);
+  await draft.fill(editedReply);
+  assert.deepEqual(sends, []);
+  const response = page.waitForResponse((result) =>
+    result.url().endsWith(`${root}/messages`) && result.request().method() === "POST");
+  await send.click();
+  assert.equal((await response).status(), 201);
+  assert.deepEqual(sends, [
+    { path: `${root}/messages`, body: { content: editedReply, resource_item_ids: [], expected_read_version: 4 } },
+  ]);
+});
+
 for (const [width, mobile, previews] of [
   [1440, false, items], [390, true, items],
   [360, true, items.slice(0, 1)], [430, true, items.slice(0, 1)], [768, false, items.slice(0, 1)],
@@ -150,7 +169,7 @@ for (const [width, mobile, previews] of [
         assert.equal(await draft.inputValue(), editedReply);
         assert.equal(await editor.getByRole("checkbox", { name: "Include Photo", exact: true }).isChecked(), true);
         assert.equal(await editor.getByRole("checkbox", { name: "Include PDF", exact: true }).isChecked(), true);
-        assert.equal(await editor.getByRole("button", { name: "Send reply + 2", exact: true }).isDisabled(), true);
+        assert.equal(await editor.getByRole("button", { name: "Send reply + 2", exact: true }).isEnabled(), true);
       }
       assert.deepEqual(sends, []);
       await open(editor.getByRole("button", { name: "Close dialog", exact: true }));
@@ -165,7 +184,6 @@ test("approval after preview sends the selected items once, then the edited repl
   const dialog = page.getByRole("dialog", { name: "PDF", exact: true });
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await dialog.waitFor({ state: "detached" });
-  await editor.getByRole("checkbox", { name: "I checked that the reply matches the selected attachments." }).check();
   const textResponse = page.waitForResponse((response) =>
     response.url().endsWith(`${root}/messages`) && response.request().method() === "POST");
   await editor.getByRole("button", { name: "Send reply + 2", exact: true }).evaluate((button) => {
@@ -198,7 +216,6 @@ for (const attachmentStatus of ["failed", "pending"]) {
     const dialog = page.getByRole("dialog", { name: "Audio", exact: true });
     await dialog.getByRole("button", { name: "Close dialog" }).click();
     await dialog.waitFor({ state: "detached" });
-    await editor.getByRole("checkbox", { name: "I checked that the reply matches the selected attachments." }).check();
     await editor.getByRole("button", { name: "Send reply + 2", exact: true }).click();
     await page.getByText("An attachment couldn’t be confirmed. The reply and any remaining attachments were not sent.")
       .waitFor();

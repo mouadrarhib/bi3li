@@ -65,7 +65,15 @@
 }
 
 .inbox-recommendation-panel ul { margin: 0; padding: 0; list-style: none; }
-.inbox-recommendation-group h4 { padding: var(--space-2) var(--space-3) 0; font-size: var(--text-xs); }
+.inbox-recommendation-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2) var(--space-3) 0;
+}
+.inbox-recommendation-group-head h4 { min-inline-size: 0; font-size: var(--text-xs); }
 .inbox-recommendation-group + .inbox-recommendation-group { border-block-start: 1px solid var(--line); }
 
 .inbox-recommendation-item {

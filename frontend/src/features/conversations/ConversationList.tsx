@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef } from "react";
-import { CaretDownIcon, ChatsCircleIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { CaretDownIcon, ChatsCircleIcon, CheckIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { Link } from "react-router";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
@@ -21,6 +21,57 @@ type ListProps = {
 const unreadOptions: { label: string; value: Filters["unread"] }[] = [
   { label: "All", value: "" }, { label: "Unread", value: "true" }, { label: "Read", value: "false" },
 ];
+
+function AccountFilter({ accounts, value, onChange }: {
+  accounts: Account[]; value: string; onChange: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const picker = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const optionsId = useId();
+  const options = [{ id: "", label: "All accounts" },
+    ...accounts.map((account) => ({ id: account.id, label: accountName(account) }))];
+  const current = options.find((option) => option.id === value)?.label ?? "WhatsApp account";
+
+  useEffect(() => {
+    if (!open) return;
+    function dismissOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !picker.current?.contains(event.target)) setOpen(false);
+    }
+    document.addEventListener("pointerdown", dismissOutside);
+    return () => document.removeEventListener("pointerdown", dismissOutside);
+  }, [open]);
+
+  function close() {
+    trigger.current?.focus();
+    setOpen(false);
+  }
+
+  return <div className="inbox-account" ref={picker}
+    onBlur={(event) => {
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    }}
+    onKeyDown={(event) => {
+      if (open && event.key === "Escape") {
+        event.preventDefault();
+        close();
+      }
+    }}>
+    <button type="button" ref={trigger} className="inbox-account-trigger"
+      aria-label={`WhatsApp account: ${current}`} aria-expanded={open} aria-controls={optionsId}
+      onClick={() => setOpen((value) => !value)}>
+      <span dir="auto">{current}</span>
+      <CaretDownIcon size={14} aria-hidden="true" />
+    </button>
+    <div className="inbox-account-options" id={optionsId} hidden={!open} role="group" aria-label="Filter by WhatsApp account">
+      {options.map(({ id, label }) => <button type="button" key={id} aria-pressed={value === id}
+        onClick={() => { onChange(id); close(); }}>
+        <span dir="auto">{label}</span>
+        {value === id && <CheckIcon size={16} aria-hidden="true" />}
+      </button>)}
+    </div>
+  </div>;
+}
 
 export function ConversationList(props: ListProps) {
   const {
@@ -68,14 +119,7 @@ export function ConversationList(props: ListProps) {
               </button>
             ))}
           </div>
-          <label className="inbox-account">
-            <span className="ui-visually-hidden">WhatsApp account</span>
-            <select value={filters.account} onChange={(event) => onFilters({ account: event.target.value })}>
-              <option value="">All accounts</option>
-              {accounts.map((account) => <option key={account.id} value={account.id}>{accountName(account)}</option>)}
-            </select>
-            <CaretDownIcon className="inbox-account-caret" size={14} aria-hidden="true" />
-          </label>
+          <AccountFilter accounts={accounts} value={filters.account} onChange={(account) => onFilters({ account })} />
         </div>
         {accountsError && (
           <div className="inbox-feedback">

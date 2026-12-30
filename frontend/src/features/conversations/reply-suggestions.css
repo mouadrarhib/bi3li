@@ -65,6 +65,40 @@
 
 .inbox-reply-dialog .inbox-reply-groups { margin-block-start: var(--space-2); }
 .inbox-reply-group { padding-block: var(--space-2); border-block-start: 1px solid var(--line); }
+.inbox-reply-resources-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.inbox-reply-dialog .inbox-reply-photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(7rem, 100%), 1fr));
+  gap: var(--space-2);
+  margin-block: var(--space-2);
+}
+.inbox-reply-photo {
+  min-inline-size: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.inbox-reply-photo[data-selected="true"] { border-color: var(--focus); background: var(--primary-soft); }
+.inbox-reply-photo-preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  border: 0;
+  background: var(--surface);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.inbox-reply-photo-preview:focus-visible { outline-offset: -3px; }
+.inbox-reply-photo-preview img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; }
 .inbox-reply-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -85,8 +119,8 @@
   font-size: var(--text-sm);
 }
 .inbox-reply-check input { flex: 0 0 auto; inline-size: 1.1rem; block-size: 1.1rem; accent-color: var(--primary); }
-.inbox-reply-review { border-block-start: 1px solid var(--line); padding-inline: 0; }
 .inbox-reply-selected { overflow-wrap: anywhere; font-size: var(--text-sm); }
+.inbox-reply-selected summary { min-block-size: var(--touch-target); align-content: center; cursor: pointer; }
 
 @media (max-width: 639px) {
   .inbox-reply-dialog > .library-dialog-actions > .ui-button--primary { flex: 1 0 100%; }

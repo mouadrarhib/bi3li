@@ -466,6 +466,11 @@ export function ChatPanel(props: Props) {
             conversationId={id} source={{ messageId: recommendationMessage.id, readVersion: details.readVersion }}
             blocked={!messagingAvailable || recording || sendBlocked || Boolean(batch)}
             hidden={recording} browse={() => setPickerOpen(true)} send={sendRecommendation}
+            sendPhotos={(items) => {
+              if (!sendSelectedResources(items)) return false;
+              reportFeedback(activeReview, items.map((item) => item.resource_id));
+              return true;
+            }}
             focusComposer={() => draftInput.current?.focus()} onError={onError} refresh={refresh}
             onReview={(reviewId) => setReview(reviewId ? { key: recommendationKey, id: reviewId } : undefined)}
             onDismiss={(reviewId) => {

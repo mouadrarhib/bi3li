@@ -5,12 +5,13 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { Button } from "../../components/ui/Button";
 import { Spinner } from "../../components/ui/Spinner";
 import { useAuth } from "../auth/hooks/authContext";
-import { itemUrl, kinds, pageSize, thumbnailUrl, type Item, type PickerItem } from "../resources/api";
+import { itemUrl, kinds, pageSize, thumbnailUrl, type Item, type PickerItem, type ResourceMedia } from "../resources/api";
 import { itemIcons } from "../resources/LibraryControls";
 import { LibraryDialog } from "../resources/LibraryDialog";
 import { useLibraryQuery } from "../resources/useLibraryQuery";
 import {
-  loadRecommendationItems, loadRecommendations, NewCustomerMessage, requireCurrentSource, type RecommendationSource,
+  loadRecommendationItems, loadRecommendedPhotos, loadRecommendations, NewCustomerMessage, requireCurrentSource,
+  type RecommendationSource,
 } from "./recommendations";
 import "./recommendations.css";
 import "../resources/resources.css";
@@ -66,9 +67,10 @@ function DocumentPreview({ item, name, close }: { item: Item; name: string; clos
   </LibraryDialog>;
 }
 
-function Group({ initial, conversationId, sending, blocked, preview, send }: {
+function Group({ initial, conversationId, sending, blocked, preview, send, sendPhotos }: {
   initial: PickerItem[]; conversationId: string; sending?: string; blocked: boolean;
   preview: (item: Item) => void; send: (item: Item) => void;
+  sendPhotos: (resourceId: string) => void;
 }) {
   const { resource } = initial[0];
   const { expireSession } = useAuth();
@@ -78,7 +80,14 @@ function Group({ initial, conversationId, sending, blocked, preview, send }: {
   const next = useLibraryQuery(load, expireSession, offset > 0);
   const items = offset ? next.data ?? [] : initial;
   return <li className="inbox-recommendation-group">
-    <h4 dir="auto">{resource.title}</h4>
+    <div className="inbox-recommendation-group-head">
+      <h4 dir="auto">{resource.title}</h4>
+      {(initial.some(({ item }) => item.kind === "photo") || items.some(({ item }) => item.kind === "photo")) &&
+        <Button variant="secondary" disabled={blocked} loading={sending === resource.id} loadingLabel="Finding photos…"
+          aria-label={`Send all photos in ${resource.title}`} onClick={() => sendPhotos(resource.id)}>
+          <PaperPlaneTiltIcon size={16} aria-hidden="true" /> Send all photos
+        </Button>}
+    </div>
     {offset > 0 && next.loading && <p role="status"><Spinner /> Loading items…</p>}
     {offset > 0 && next.error && <p role="status">Couldn’t load these items.{" "}
       <Button variant="quiet" onClick={next.reload}>Retry items</Button>
@@ -111,10 +120,11 @@ function Group({ initial, conversationId, sending, blocked, preview, send }: {
 }
 
 export function ResourceRecommendations({
-  conversationId, source, blocked, hidden, browse, send, onError, refresh, focusComposer, onReview, onDismiss,
+  conversationId, source, blocked, hidden, browse, send, sendPhotos, onError, refresh, focusComposer, onReview, onDismiss,
 }: {
   conversationId: string; source: RecommendationSource; blocked: boolean; hidden: boolean;
   browse: () => void; send: (item: Item) => boolean; onError: (error: unknown) => void;
+  sendPhotos: (items: readonly ResourceMedia[]) => boolean;
   refresh: () => void; focusComposer: () => void;
   onReview: (reviewId: string | undefined) => void; onDismiss: (reviewId: string | undefined) => void;
 }) {
@@ -123,8 +133,8 @@ export function ResourceRecommendations({
   const [sending, setSending] = useState<string>();
   const [sendNotice, setSendNotice] = useState("");
   const request = useRef<AbortController | null>(null);
-  const currentSend = useRef<typeof send | undefined>(undefined);
-  useLayoutEffect(() => { currentSend.current = blocked ? undefined : send; }, [blocked, send]);
+  const currentSend = useRef<{ send: typeof send; sendPhotos: typeof sendPhotos } | undefined>(undefined);
+  useLayoutEffect(() => { currentSend.current = blocked ? undefined : { send, sendPhotos }; }, [blocked, send, sendPhotos]);
   useLayoutEffect(() => () => request.current?.abort(), []);
 
   function dismiss() {
@@ -165,15 +175,28 @@ export function ResourceRecommendations({
     }
   }
 
-  async function sendItem(item: Item) {
+  async function sendSelection(selection: Item | string) {
     if (blocked || request.current) return;
     const controller = new AbortController();
     request.current = controller;
-    setSending(item.id);
+    setSending(typeof selection === "string" ? selection : selection.id);
     setSendNotice("");
     try {
-      await requireCurrentSource(conversationId, source, controller.signal);
-      if (!controller.signal.aborted && !currentSend.current?.(item)) {
+      const signal = controller.signal;
+      let dispatch: () => boolean | undefined;
+      if (typeof selection === "string") {
+        const photos = await loadRecommendedPhotos(conversationId, selection, signal);
+        if (signal.aborted) return;
+        if (!photos.length) {
+          setSendNotice("No customer-facing photos are available in this resource.");
+          return;
+        }
+        dispatch = () => currentSend.current?.sendPhotos(photos);
+      } else {
+        dispatch = () => currentSend.current?.send(selection);
+      }
+      await requireCurrentSource(conversationId, source, signal);
+      if (!signal.aborted && !dispatch()) {
         setSendNotice("Another send is in progress. Try again when it finishes.");
       }
     } catch (error) {
@@ -181,7 +204,9 @@ export function ResourceRecommendations({
       if (error instanceof NewCustomerMessage) stale();
       else {
         onError(error);
-        setSendNotice("Couldn’t check for new messages. The resource was not sent.");
+        setSendNotice(typeof selection === "string"
+          ? "Couldn’t prepare the photo batch. No photos were sent."
+          : "Couldn’t check for new messages. The resource was not sent.");
       }
     } finally {
       if (request.current === controller) request.current = null;
@@ -213,7 +238,8 @@ export function ResourceRecommendations({
           : <ul className="inbox-recommendation-groups">
             {state.result.groups.map((initial) => <Group key={initial[0].resource.id} initial={initial}
               conversationId={conversationId} blocked={blocked || Boolean(sending)} sending={sending}
-              preview={setPreview} send={(item) => void sendItem(item)} />)}
+              preview={setPreview} send={(item) => void sendSelection(item)}
+              sendPhotos={(resourceId) => void sendSelection(resourceId)} />)}
           </ul>}
       </>}
       {sendNotice && <p role="status">{sendNotice}</p>}

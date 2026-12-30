@@ -1,5 +1,5 @@
 import { ApiContractError, isRecord, requestJson, requestNoContent } from "../../lib/api";
-import { isId, loadPickerItems, type PickerItem } from "../resources/api";
+import { isId, isResourceMedia, loadPickerItems, pageSize, type PickerItem, type ResourceMedia } from "../resources/api";
 import { getConversation, type Message } from "./api";
 
 const intents = ["resource_request", "vehicle_comparison", "ambiguous", "human_assistance", "other"] as const;
@@ -40,11 +40,23 @@ export async function requireCurrentSource(conversationId: string, source: Recom
 }
 
 export async function loadRecommendationItems(
-  conversationId: string, resourceId: string, offset: number, signal: AbortSignal,
+  conversationId: string, resourceId: string, offset: number, signal: AbortSignal, kind?: "photo",
 ): Promise<PickerItem[]> {
-  const items = await loadPickerItems({ conversation_id: conversationId, resource_id: resourceId }, offset, signal);
-  if (items.some(({ resource }) => resource.id !== resourceId || resource.archived)) throw new ApiContractError();
+  const items = await loadPickerItems({ conversation_id: conversationId, resource_id: resourceId, kind }, offset, signal);
+  if (items.some(({ resource, item }) =>
+    resource.id !== resourceId || resource.archived || (kind && item.kind !== kind))) throw new ApiContractError();
   return items;
+}
+
+export async function loadRecommendedPhotos(conversationId: string, resourceId: string, signal: AbortSignal) {
+  const photos = new Map<string, ResourceMedia>();
+  for (let offset = 0; ; offset += pageSize) {
+    const page = await loadRecommendationItems(conversationId, resourceId, offset, signal, "photo");
+    for (const { item } of page.slice(0, pageSize)) {
+      if (isResourceMedia(item) && item.kind === "photo") photos.set(item.id, item);
+    }
+    if (page.length <= pageSize) return [...photos.values()];
+  }
 }
 
 export async function loadRecommendations(conversationId: string, source: RecommendationSource, signal: AbortSignal) {

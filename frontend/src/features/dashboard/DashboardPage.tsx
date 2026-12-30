@@ -63,33 +63,33 @@ export function DashboardPage() {
       <main className="dashboard-main">
         <div className="dashboard-content">
           <header className="dashboard-heading">
-            <span>Workspace settings</span>
-            <h1>Account</h1>
-            <p>View your profile, manage sign-in security, and sign out of Bi3Li.</p>
+            <h1>Account settings</h1>
+            <p>Manage your profile, sign-in security, and reply preferences.</p>
           </header>
           {error && <Alert title="Couldn’t complete the action" tone="error">{error}</Alert>}
           <div className="dashboard-grid">
-            <section className="dashboard-profile" aria-labelledby="dashboard-profile">
-              <Card className="dashboard-card dashboard-profile-card">
-                <header className="dashboard-card-heading">
-                  <h2 id="dashboard-profile">Profile</h2>
-                </header>
+            <section className="dashboard-section" aria-labelledby="dashboard-profile">
+              <header className="dashboard-section-heading">
+                <h2 id="dashboard-profile">Profile</h2>
+                <p>Your identity in Bi3Li.</p>
+              </header>
+              <Card className="dashboard-card">
                 <div className="dashboard-profile-body">
                   <span className="dashboard-avatar" aria-hidden="true">{initials(user.full_name)}</span>
                   <dl className="dashboard-profile-details">
-                    <div><dt>Full name</dt><dd dir="auto">{user.full_name}</dd></div>
+                    <div><dt className="ui-visually-hidden">Full name</dt><dd className="dashboard-profile-name" dir="auto">{user.full_name}</dd></div>
                     <div><dt>Email address</dt><dd dir="auto">{user.email}</dd></div>
                   </dl>
                 </div>
               </Card>
             </section>
 
-            <section aria-labelledby="dashboard-security">
+            <section className="dashboard-section" aria-labelledby="dashboard-security">
+              <header className="dashboard-section-heading">
+                <h2 id="dashboard-security">Sign-in security</h2>
+                <p>These actions require recent authenticator verification.</p>
+              </header>
               <Card className="dashboard-card">
-                <header className="dashboard-card-heading">
-                  <h2 id="dashboard-security">Sign-in security</h2>
-                  <p>These actions require recent authenticator verification.</p>
-                </header>
                 {(Object.keys(securityActions) as SecurityAction[]).map((action) => {
                   const { icon: Icon, heading, description, label } = securityActions[action];
                   return (
@@ -108,12 +108,12 @@ export function DashboardPage() {
 
             <ReplyPreparationSettings />
 
-            <section aria-labelledby="dashboard-session">
-              <Card className="dashboard-card dashboard-session">
-                <header className="dashboard-card-heading">
-                  <h2 id="dashboard-session">Current session</h2>
-                  <p>Sign out of Bi3Li in this browser.</p>
-                </header>
+            <section className="dashboard-section" aria-labelledby="dashboard-session">
+              <header className="dashboard-section-heading">
+                <h2 id="dashboard-session">Current session</h2>
+                <p>Manage your sign-in on this browser.</p>
+              </header>
+              <Card className="dashboard-card">
                 <div className="dashboard-session-body">
                   <Checkbox
                     label="Forget this browser"

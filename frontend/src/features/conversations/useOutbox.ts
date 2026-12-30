@@ -7,7 +7,7 @@ import {
 import type { MediaDraft } from "./media/formats";
 import { latestStatus, messageKey } from "./presentation";
 import { NewCustomerMessage, requireCurrentSource, type RecommendationSource } from "./recommendations";
-import { attachmentLimit, canSendReplyText, dispatchApprovedReply, requirePreparedSource } from "./replySuggestions";
+import { canSendReplyText, dispatchApprovedReply, requirePreparedSource } from "./replySuggestions";
 
 export type TextDraft = { text: string; sourceIds: string[] };
 type Submission = {
@@ -223,7 +223,7 @@ export function useOutbox(onError: (error: unknown) => void) {
   function sendReply(
     id: string, source: RecommendationSource, draft: TextDraft, items: readonly ResourceMedia[],
   ) {
-    if (!canSendReplyText(draft.text) || items.length > attachmentLimit || entries[id]?.batch
+    if (!canSendReplyText(draft.text) || entries[id]?.batch
       || entries[id]?.unconfirmed || active.current.has(id) || activeBatches.current.has(id)) return false;
     activeBatches.current.add(id);
     const controller = new AbortController();

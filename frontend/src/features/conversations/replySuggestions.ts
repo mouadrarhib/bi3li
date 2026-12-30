@@ -4,7 +4,6 @@ import { loadRecommendationItems, NewCustomerMessage, requireCurrentSource, type
 import type { MediaSendResult, TextDraft } from "./useOutbox";
 
 const replyLimit = 4096;
-export const attachmentLimit = 10;
 
 export function canSendReplyText(text: string) {
   return Boolean(text.trim()) && !text.includes("\0") && Array.from(text).length <= replyLimit;
