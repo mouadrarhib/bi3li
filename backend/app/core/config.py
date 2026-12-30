@@ -131,6 +131,15 @@ class DeepSeekSettings(BaseSettings):
         return value
 
 
+class ReplyGuidanceSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="BI3LI_REPLY_", env_file=ENV_FILE, extra="ignore", hide_input_in_errors=True
+    )
+
+    sales_playbook_path: Path | None = None
+    darija_examples_path: Path | None = None
+
+
 def normalize_international_number(value: str) -> str:
     number = re.sub(r"[ ().-]", "", value).removeprefix("+")
     if not re.fullmatch(r"[1-9][0-9]{1,14}", number):

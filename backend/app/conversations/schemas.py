@@ -15,6 +15,7 @@ class SendTextRequest(BaseModel):
 
     content: str = Field(min_length=1, max_length=4096, repr=False)
     resource_item_ids: tuple[UUID, ...] = Field(default=(), max_length=10)
+    expected_read_version: StrictInt | None = Field(default=None, ge=0, le=2**63 - 1)
 
     @field_validator("content")
     @classmethod
@@ -32,6 +33,7 @@ class SendResourceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     item_id: UUID
+    expected_read_version: StrictInt | None = Field(default=None, ge=0, le=2**63 - 1)
 
 
 class OutgoingMessage(BaseModel):

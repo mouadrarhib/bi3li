@@ -6,8 +6,8 @@ import { ApiError } from "../../lib/api";
 import { useAuth } from "../auth/hooks/authContext";
 import { libraryError } from "./useLibraryQuery";
 
-export function LibraryDialog({ title, close, children, busy = false }: {
-  title: string; close: () => void; children: ReactNode; busy?: boolean;
+export function LibraryDialog({ title, close, children, busy = false, className }: {
+  title: string; close: () => void; children: ReactNode; busy?: boolean; className?: string;
 }) {
   const heading = useId();
   const ref = useRef<HTMLDialogElement>(null);
@@ -16,8 +16,14 @@ export function LibraryDialog({ title, close, children, busy = false }: {
     if (dialog && !dialog.open) dialog.showModal();
   }, []);
   return (
-    <dialog ref={ref} className="library-dialog" aria-labelledby={heading} onClose={close}
-      onCancel={(event) => { if (busy) event.preventDefault(); }}>
+    <dialog ref={ref} className={className ? `library-dialog ${className}` : "library-dialog"} aria-labelledby={heading}
+      onClose={(event) => {
+        // React also delivers nested dialogs' native close events to this handler.
+        if (event.target === event.currentTarget) close();
+      }}
+      onCancel={(event) => {
+        if (event.target === event.currentTarget && busy) event.preventDefault();
+      }}>
       <header className="library-dialog-head">
         <h2 id={heading} tabIndex={-1}>{title}</h2>
         <button type="button" className="ui-icon-button library-icon" disabled={busy}

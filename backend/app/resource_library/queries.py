@@ -204,6 +204,29 @@ def selectable_resource_ids(db: Session, user_id: UUID, ids: set[UUID]) -> set[U
     return set(db.scalars(stmt))
 
 
+def approved_text_items(
+    db: Session,
+    user_id: UUID,
+    resource_ids: set[UUID],
+    *,
+    limit: int,
+    max_chars: int,
+) -> list[ResourceItem]:
+    stmt = (
+        _picker_matches(user_id, PickerFilters(kind=ItemKind.TEXT))
+        .with_only_columns(ResourceItem)
+        .where(
+            Resource.id.in_(resource_ids),
+            ResourceItem.language.is_not(None),
+            func.btrim(ResourceItem.text) != "",
+            func.length(ResourceItem.text) <= max_chars,
+        )
+        .order_by(Resource.created_at.desc(), Resource.id, ResourceItem.position, ResourceItem.id)
+        .limit(limit)
+    )
+    return list(db.scalars(stmt))
+
+
 def recommendation_items(
     db: Session, user_id: UUID, *, limit: int, ids: list[UUID] | None
 ) -> Iterator[tuple[Resource, UUID, str, str | None, int | None, str | None, str | None]]:

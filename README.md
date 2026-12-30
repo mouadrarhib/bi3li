@@ -1430,3 +1430,48 @@ with no matching resources or no salesperson decision are excluded. Selecting a
 resource to send counts as feedback independently of WhatsApp delivery. Choosing any
 alternative resource marks the set as replaced. Feedback stores resource and inbox IDs,
 without copying messages or transcripts.
+
+## AI-assisted reply suggestions
+
+With DeepSeek enabled, make an authenticated `POST` to
+`/api/v1/conversations/{conversation_id}/messages/{message_id}/reply-suggestion`
+with no request body. It returns a draft for salesperson review and never sends
+a message. `supporting_resource_ids` contains resource group UUIDs. A handoff
+for a personalized quote, sensitive decision, or missing approved answer returns:
+
+```json
+{
+  "suggested_reply": null,
+  "supporting_resource_ids": [],
+  "human_assistance_required": true
+}
+```
+
+The model uses the conversation context and verified vehicle evidence through the
+selected customer message. For factual replies, it selects an active,
+customer-facing library text item that the server rechecks and returns verbatim.
+DeepSeek classifies requests and drafts non-factual dialogue; the server does not
+independently verify the meaning of free-form drafts.
+
+Reply suggestions use fixed excerpts from `docs/ai/sales-playbook.md` and
+`docs/ai/conversation-examples.md` for sales behavior and writing style. The excerpts
+are sent to DeepSeek; example values are not commercial facts. `docs/ai/reply-evaluation.json`
+is for evaluation only and is never loaded into prompts. Set
+`BI3LI_REPLY_SALES_PLAYBOOK_PATH` or `BI3LI_REPLY_DARIJA_EXAMPLES_PATH` in
+`backend/.env` to override the corresponding default with an approved UTF-8 file
+(up to 16 KiB). Paths can be absolute or relative to `backend/`.
+
+Explicit requests for no further contact can return a null draft and an empty
+resource list with `human_assistance_required: false`.
+
+In **Conversations**, choose **Suggest reply** to review and edit the draft.
+Preview recommended resources, insert saved text, or select individual
+attachments. Review the final selection before sending. Attachments go through
+the existing outbox first, and the text does not go out if an attachment send
+fails or its status is unconfirmed. New customer messages invalidate the draft;
+the send endpoints reject unsent parts of an approved reply if the conversation
+has advanced. A human-assistance result leaves the manual composer available.
+
+Run the mocked reply preview browser tests from `frontend/` with
+`npx playwright-core install chromium --only-shell` once, then
+`npm run test:browser`.

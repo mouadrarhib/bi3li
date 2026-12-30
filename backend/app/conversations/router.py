@@ -46,6 +46,7 @@ from app.conversations.service import (
     ConversationNotFound,
     IdempotencyConflict,
     MessagingWindowClosed,
+    OutdatedReply,
     OutgoingMessageForbidden,
     send_attachment,
     send_resource_attachment,
@@ -133,6 +134,12 @@ class MessageRoute(APIRoute):
                     "Idempotency-Key already used for different content",
                     headers=NO_STORE,
                 ) from None
+            except OutdatedReply:
+                raise HTTPException(
+                    412,
+                    "A new customer message arrived. Review a fresh reply before sending.",
+                    headers=NO_STORE,
+                ) from None
 
         return handle
 
@@ -217,6 +224,11 @@ def send_message(
             **(
                 {"resource_item_ids": payload.resource_item_ids}
                 if payload.resource_item_ids
+                else {}
+            ),
+            **(
+                {"expected_read_version": payload.expected_read_version}
+                if payload.expected_read_version is not None
                 else {}
             ),
         )
@@ -307,6 +319,11 @@ def send_saved_resource(
                 conversation_id=conversation_id,
                 key=key,
                 item_id=payload.item_id,
+                **(
+                    {"expected_read_version": payload.expected_read_version}
+                    if payload.expected_read_version is not None
+                    else {}
+                ),
             )
     except (InvalidMedia, OSError):
         raise HTTPException(503, "Resource media unavailable", headers=NO_STORE) from None

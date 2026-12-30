@@ -1,5 +1,4 @@
 import json
-from datetime import UTC, datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
@@ -7,7 +6,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.customer_intelligence.persistence import PersistentConversationAnalysis
 from app.customer_intelligence.provider import Completion, ExtractionError
-from app.customer_intelligence.state import CustomerState
+from app.customer_intelligence.views import vehicle_context
 from app.resource_library.queries import owned_vehicle
 from app.resource_library.schemas import CatalogResource
 from app.resource_library.service import ResourceLibrary
@@ -29,31 +28,6 @@ class RecommendationProvider(Protocol):
         max_tokens: int,
         thinking: Literal["disabled"],
     ) -> Completion: ...
-
-
-def _intelligence_context(state: CustomerState) -> dict[str, object]:
-    fields = {"brand", "model", "trim", "fuel_type", "transmission"}
-    vehicles = []
-    for vehicle in state.vehicles.values():
-        facts = {
-            name: item
-            for name, item in vehicle.items()
-            if name in fields and state.is_current(item)
-        }
-        if facts:
-            values = {name: item.value for name, item in facts.items()}
-            latest = max(
-                (item.inbox.timestamp for item in facts.values() if item.inbox is not None),
-                default=None,
-            )
-            if latest is not None:
-                values["as_of"] = latest.astimezone(UTC).isoformat(timespec="seconds")
-            vehicles.append((latest or datetime.min.replace(tzinfo=UTC), values))
-    vehicles.sort(key=lambda entry: entry[0])
-    return {
-        "vehicles_of_interest": [values for _, values in vehicles[-8:]],
-        "recent_signal_types": list(dict.fromkeys(item.kind for item in state.active_signals[-8:])),
-    }
 
 
 def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -93,7 +67,7 @@ def recommend_resources(
         catalog = ResourceLibrary(db, user_id).recommendation_catalog(storage, limit=CATALOG_LIMIT)
     context.update(
         customer_message={"source": turn.source, "text": turn.text},
-        verified_intelligence=_intelligence_context(state),
+        verified_intelligence=vehicle_context(state),
         resources=[entry.model_dump(mode="json") for entry in catalog],
     )
 

@@ -127,6 +127,14 @@ def get_outgoing_target(
     )
 
 
+def lock_inbound_version(db: Session, *, user_id: UUID, conversation_id: UUID) -> int | None:
+    return db.scalar(
+        select(Conversation.read_version)
+        .where(Conversation.user_id == user_id, Conversation.id == conversation_id)
+        .with_for_update(key_share=True)  # FOR NO KEY UPDATE; serializes with inbound activity.
+    )
+
+
 def latest_inbound_at(db: Session, *, user_id: UUID, conversation_id: UUID) -> datetime | None:
     return db.scalar(
         select(Message.message_timestamp)

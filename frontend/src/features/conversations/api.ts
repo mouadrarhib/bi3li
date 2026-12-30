@@ -174,9 +174,12 @@ export function markRead(id: string, version: number, signal: AbortSignal) {
   return requestNoContent(`${root}/${id}/read`, { read_version: version }, signal);
 }
 
-export function sendText(id: string, key: string, text: string, resourceItemIds: string[], signal: AbortSignal): Promise<Message> {
+export function sendText(
+  id: string, key: string, text: string, resourceItemIds: string[], signal: AbortSignal, expectedReadVersion?: number,
+): Promise<Message> {
   return requestJson(`${root}/${id}/messages`, outgoingResponse(id, key, "text", text, []),
-    { method: "POST", body: { content: text, resource_item_ids: resourceItemIds }, idempotencyKey: key, acceptedStatus: 502, signal });
+    { method: "POST", body: { content: text, resource_item_ids: resourceItemIds, expected_read_version: expectedReadVersion },
+      idempotencyKey: key, acceptedStatus: 502, signal });
 }
 
 export function attachmentUrl(id: string, download = false): string {
@@ -198,10 +201,13 @@ export function resourcePlaceholder(key: string, item: ResourceMedia): Attachmen
   };
 }
 
-export function sendSavedMedia(id: string, key: string, item: ResourceMedia, signal: AbortSignal): Promise<Message> {
+export function sendSavedMedia(
+  id: string, key: string, item: ResourceMedia, signal: AbortSignal, expectedReadVersion?: number,
+): Promise<Message> {
   const attachment = resourcePlaceholder(key, item);
   return requestJson(`${root}/${id}/messages/resource`, outgoingResponse(id, key, attachment.type, "", [attachment]),
-    { method: "POST", body: { item_id: item.id }, idempotencyKey: key, acceptedStatus: 502, signal });
+    { method: "POST", body: { item_id: item.id, expected_read_version: expectedReadVersion },
+      idempotencyKey: key, acceptedStatus: 502, signal });
 }
 
 export function sendMedia(

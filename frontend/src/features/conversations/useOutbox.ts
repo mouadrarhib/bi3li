@@ -6,11 +6,15 @@ import {
 } from "./api";
 import type { MediaDraft } from "./media/formats";
 import { latestStatus, messageKey } from "./presentation";
+import { NewCustomerMessage, requireCurrentSource, type RecommendationSource } from "./recommendations";
+import { attachmentLimit, canSendReplyText, dispatchApprovedReply } from "./replySuggestions";
 
 export type TextDraft = { text: string; sourceIds: string[] };
-type Submission = { key: string; text: string; sourceIds?: string[]; media?: MediaDraft; resource?: ResourceMedia };
+type Submission = {
+  key: string; text: string; sourceIds?: string[]; media?: MediaDraft; resource?: ResourceMedia; expectedReadVersion?: number;
+};
 export type MediaSendResult = "accepted" | "failed" | "uncertain";
-export type ResourceBatch = { items: readonly ResourceMedia[]; next: number; running: boolean };
+export type ResourceBatch = { items: readonly ResourceMedia[]; next: number; running: boolean; reply?: true };
 type Outbox = {
   messages: Message[];
   sending?: boolean;
@@ -27,11 +31,15 @@ export function useOutbox(onError: (error: unknown) => void) {
   const [sendRevisions, setSendRevisions] = useState<Record<string, number>>({});
   const active = useRef(new Map<string, AbortController>());
   const activeBatches = useRef(new Set<string>());
+  const replyChecks = useRef(new Set<AbortController>());
   useEffect(() => {
     const requests = active.current;
     const batches = activeBatches.current;
+    const checks = replyChecks.current;
     return () => {
       batches.clear();
+      checks.forEach((controller) => controller.abort());
+      checks.clear();
       requests.forEach((controller) => controller.abort());
       requests.clear();
     };
@@ -90,7 +98,7 @@ export function useOutbox(onError: (error: unknown) => void) {
   }
 
   async function submit(
-    id: string, request: Submission, rejected?: (draft: TextDraft) => void,
+    id: string, request: Submission, rejected?: (draft: TextDraft) => void, requireSent = false,
   ): Promise<MediaSendResult> {
     if (active.current.has(id)) return "failed";
     const controller = new AbortController();
@@ -114,8 +122,8 @@ export function useOutbox(onError: (error: unknown) => void) {
         id, request.key, media, request.text, controller.signal, (uploadProgress) => {
           if (!controller.signal.aborted) update(id, (entry) => ({ ...entry, uploadProgress }));
         },
-      ) : resource ? await sendSavedMedia(id, request.key, resource, controller.signal)
-        : await sendText(id, request.key, request.text, request.sourceIds ?? [], controller.signal);
+      ) : resource ? await sendSavedMedia(id, request.key, resource, controller.signal, request.expectedReadVersion)
+        : await sendText(id, request.key, request.text, request.sourceIds ?? [], controller.signal, request.expectedReadVersion);
       if (controller.signal.aborted) return "uncertain";
       update(id, (entry) => {
         const local = entry.messages.find((item) => item.idempotencyKey === request.key);
@@ -133,6 +141,7 @@ export function useOutbox(onError: (error: unknown) => void) {
         };
       });
       changed(id);
+      if (requireSent && message.status === "pending") return "uncertain";
       return message.status === "failed" ? "failed" : "accepted";
     } catch (error) {
       if (controller.signal.aborted) return "uncertain";
@@ -147,6 +156,7 @@ export function useOutbox(onError: (error: unknown) => void) {
           messages: entry.messages.filter((message) => message.idempotencyKey !== request.key || !message.optimistic),
           error: error.detail ?? (attachment ? "The attachment was rejected." : "The message was rejected."),
         }));
+        if (requireSent && error.status === 412) throw new NewCustomerMessage();
         return "failed";
       } else {
         update(id, (entry) => {
@@ -171,7 +181,9 @@ export function useOutbox(onError: (error: unknown) => void) {
 
   function checkSend(id: string, rejected: (draft: TextDraft) => void) {
     const request = entries[id]?.unconfirmed;
-    if (request && !activeBatches.current.has(id)) void submit(id, request, rejected);
+    if (request && !activeBatches.current.has(id)) {
+      void submit(id, request, request.expectedReadVersion === undefined ? rejected : undefined);
+    }
   }
 
   function sendAttachment(id: string, media: MediaDraft, caption: string) {
@@ -208,6 +220,53 @@ export function useOutbox(onError: (error: unknown) => void) {
     return true;
   }
 
+  function sendReply(
+    id: string, source: RecommendationSource, draft: TextDraft, items: readonly ResourceMedia[],
+  ) {
+    if (!canSendReplyText(draft.text) || items.length > attachmentLimit || entries[id]?.batch
+      || entries[id]?.unconfirmed || active.current.has(id) || activeBatches.current.has(id)) return false;
+    activeBatches.current.add(id);
+    const controller = new AbortController();
+    replyChecks.current.add(controller);
+    const progress = (next: number) => update(id, (entry) => ({
+      ...entry, batch: { items, next, running: true, reply: true },
+    }));
+    progress(0);
+    void dispatchApprovedReply(
+      draft, items,
+      () => requireCurrentSource(id, source, controller.signal),
+      (step, index) => {
+        if (controller.signal.aborted) return Promise.resolve("uncertain");
+        progress(index);
+        const base = { key: crypto.randomUUID(), expectedReadVersion: source.readVersion };
+        return submit(id, "resource" in step
+          ? { ...base, text: "", resource: step.resource } : { ...base, ...step.draft }, undefined, true);
+      },
+    ).then((result) => {
+      if (controller.signal.aborted) return;
+      if (result === "attachment-stopped") {
+        update(id, (entry) => ({
+          ...entry, error: "An attachment couldn’t be confirmed. The reply and any remaining attachments were not sent.",
+        }));
+      } else if (result === "uncertain") {
+        update(id, (entry) => ({ ...entry, error: "Reply status is unconfirmed. Check the conversation before sending again." }));
+      }
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      onError(error);
+      update(id, (entry) => ({
+        ...entry, error: error instanceof NewCustomerMessage
+          ? "A new customer message arrived. The reply was not sent."
+          : "Couldn’t check for new messages. The reply was not sent.",
+      }));
+      changed(id);
+    }).finally(() => {
+      replyChecks.current.delete(controller);
+      if (activeBatches.current.delete(id)) update(id, (entry) => ({ ...entry, batch: undefined }));
+    });
+    return true;
+  }
+
   function resumeResources(id: string) {
     const entry = entries[id];
     if (!entry?.batch || entry.unconfirmed || active.current.has(id) || activeBatches.current.has(id)) return;
@@ -220,7 +279,7 @@ export function useOutbox(onError: (error: unknown) => void) {
   }
 
   return {
-    entries, sendRevisions, send, sendAttachment, sendResources, resumeResources, discardResources,
+    entries, sendRevisions, send, sendAttachment, sendResources, sendReply, resumeResources, discardResources,
     checkSend, reconcile, receive,
   };
 }

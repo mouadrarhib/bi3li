@@ -19,7 +19,7 @@ import {
 import { useCursorPages } from "./useCursorPages";
 import { useScrollSentinel } from "./useScrollSentinel";
 import { ContactAvatar } from "./ContactAvatar";
-import { latestRecommendationMessage, recordRecommendationFeedback } from "./recommendations";
+import { latestRecommendationMessage, recordRecommendationFeedback, type RecommendationSource } from "./recommendations";
 import { AttachmentView } from "./media/AttachmentView";
 import { ImageViewer } from "./media/ImageViewer";
 import { MediaComposer } from "./media/MediaComposer";
@@ -30,6 +30,7 @@ import "./media/media.css";
 const ResourcePicker = lazy(() => import("./ResourcePicker"));
 const ResourceRecommendations = lazy(() => import("./ResourceRecommendations")
   .then((module) => ({ default: module.ResourceRecommendations })));
+const ReplySuggestions = lazy(() => import("./ReplySuggestions"));
 const emptyMessages: Message[] = [];
 const nearBottom = (element: HTMLElement) => element.scrollHeight - element.clientHeight - element.scrollTop < 80;
 
@@ -156,6 +157,7 @@ type Props = {
   send: (id: string, draft: TextDraft, rejected: (draft: TextDraft) => void) => boolean;
   sendAttachment: (id: string, media: MediaDraft, caption: string) => Promise<MediaSendResult>;
   sendResources: (id: string, items: readonly ResourceMedia[]) => boolean;
+  sendReply: (id: string, source: RecommendationSource, draft: TextDraft, items: readonly ResourceMedia[]) => boolean;
   batch?: ResourceBatch;
   resumeResources: (id: string) => void;
   discardResources: (id: string) => void;
@@ -164,7 +166,7 @@ type Props = {
 
 export function ChatPanel(props: Props) {
   const { id, preview, revision, inboundRevision, confirmed = emptyMessages, deliveryUpdates, reconcile, sending, unconfirmed, sendError,
-    onError, onRead, send, sendAttachment, sendResources, batch, resumeResources, discardResources,
+    onError, onRead, send, sendAttachment, sendResources, sendReply, batch, resumeResources, discardResources,
     checkSend, uploadProgress } = props;
   const latestInboundRevision = useRef(inboundRevision);
   useLayoutEffect(() => { latestInboundRevision.current = inboundRevision; }, [inboundRevision]);
@@ -437,7 +439,18 @@ export function ChatPanel(props: Props) {
         </Button>}
       </div>
       <form className="inbox-composer" onSubmit={submit}>
-        {recommendationMessage && details && recommendationKey && <Suspense fallback={null}>
+        {recommendationMessage && details && recommendationKey && <div className="inbox-assistance-tools">
+          {!recording && <Suspense fallback={null}>
+            <ReplySuggestions key={recommendationKey} conversationId={id}
+              source={{ messageId: recommendationMessage.id, readVersion: details.readVersion }}
+              blocked={!messagingAvailable || sendBlocked || Boolean(batch)} onError={onError} refresh={refresh}
+              send={(reply, items) => {
+                if (!sendReply(id, { messageId: recommendationMessage.id, readVersion: details.readVersion }, reply, items)) return false;
+                jumpToLatest();
+                return true;
+              }} />
+          </Suspense>}
+          <Suspense fallback={null}>
           <ResourceRecommendations
             key={recommendationKey}
             conversationId={id} source={{ messageId: recommendationMessage.id, readVersion: details.readVersion }}
@@ -450,10 +463,12 @@ export function ChatPanel(props: Props) {
               setReview(undefined);
             }}
           />
-        </Suspense>}
+          </Suspense>
+        </div>}
         {readError && <p role="alert">{readError}</p>}
         {sendError && <p role="alert">{sendError}</p>}
-        {batch?.running ? <p role="status">Sending attachment {batch.next + 1} of {batch.items.length}…</p>
+        {batch?.running ? <p role="status">{batch.reply && batch.next === batch.items.length
+          ? "Preparing to send the approved reply…" : `Sending attachment ${batch.next + 1} of ${batch.items.length}…`}</p>
           : sending && <p role="status">{uploadProgress !== undefined && uploadProgress < 1
           ? `Uploading attachment · ${Math.floor(uploadProgress * 100)}%` : "Sending message…"}</p>}
         {unconfirmed && <Button variant="secondary" disabled={sending}

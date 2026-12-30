@@ -11,6 +11,7 @@ from app.conversations.queries import (
     insert_pending_message,
     latest_inbound_at,
     link_waiting_replies,
+    lock_inbound_version,
     lock_outgoing_for_delivery,
     lock_outgoing_message,
     outgoing_status_exists,
@@ -52,6 +53,10 @@ class IdempotencyConflict(Exception):
     pass
 
 
+class OutdatedReply(Exception):
+    pass
+
+
 def _replay(
     message: Message,
     content: str | None,
@@ -77,6 +82,7 @@ def send_text(
     key: UUID,
     content: str,
     resource_item_ids: tuple[UUID, ...] = (),
+    expected_read_version: int | None = None,
 ) -> tuple[OutgoingMessage, bool]:
     return _send_outgoing(
         db,
@@ -87,6 +93,7 @@ def send_text(
         key=key,
         content=content,
         resource_text_ids=tuple(sorted(set(resource_item_ids))),
+        expected_read_version=expected_read_version,
     )
 
 
@@ -125,6 +132,7 @@ def send_resource_attachment(
     conversation_id: UUID,
     key: UUID,
     item_id: UUID,
+    expected_read_version: int | None = None,
 ) -> tuple[OutgoingMessage, bool]:
     return _send_outgoing(
         db,
@@ -136,6 +144,7 @@ def send_resource_attachment(
         content=None,
         storage=storage,
         resource_item_id=item_id,
+        expected_read_version=expected_read_version,
     )
 
 
@@ -152,6 +161,7 @@ def _send_outgoing(
     storage: MediaStorage | None = None,
     resource_item_id: UUID | None = None,
     resource_text_ids: tuple[UUID, ...] = (),
+    expected_read_version: int | None = None,
 ) -> tuple[OutgoingMessage, bool]:
     message_type = media.type if media else "text"
     signature = None
@@ -172,6 +182,9 @@ def _send_outgoing(
         target = get_outgoing_target(db, **scope)
         if target is None:
             raise ConversationNotFound
+        current_version = (
+            lock_inbound_version(db, **scope) if expected_read_version is not None else None
+        )
         existing = get_outgoing_by_key(db, **scope, key=key)
         if existing is not None:
             replay_type = None if resource_item_id is not None else message_type
@@ -185,6 +198,8 @@ def _send_outgoing(
             or contact.whatsapp_id != settings.authorized_recipient
         ):
             raise OutgoingMessageForbidden
+        if current_version != expected_read_version:
+            raise OutdatedReply
         now = datetime.now(UTC)
         inbound_at = latest_inbound_at(db, **scope)
         if inbound_at is None or not now - timedelta(hours=24) < inbound_at <= now:

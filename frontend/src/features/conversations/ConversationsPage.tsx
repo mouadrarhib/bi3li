@@ -133,7 +133,7 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
             inboundRevision={inboundRevision}
             confirmed={outgoing?.messages} sending={outgoing?.sending}
             uploadProgress={outgoing?.uploadProgress} sendAttachment={outbox.sendAttachment}
-            sendResources={outbox.sendResources}
+            sendResources={outbox.sendResources} sendReply={outbox.sendReply}
             batch={outgoing?.batch} resumeResources={outbox.resumeResources} discardResources={outbox.discardResources}
             deliveryUpdates={activeDeliveryUpdates}
             reconcile={outbox.reconcile}

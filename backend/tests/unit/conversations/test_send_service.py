@@ -13,6 +13,7 @@ from app.conversations.service import (
     ConversationNotFound,
     IdempotencyConflict,
     MessagingWindowClosed,
+    OutdatedReply,
     OutgoingMessageForbidden,
     apply_delivery_status,
     send_attachment,
@@ -139,6 +140,45 @@ def test_pending_is_committed_before_sending_then_sent_is_persisted(outgoing):
         assert event.data.idempotency_key == result.idempotency_key
         assert event.data.message_id == result.id
     assert all(item.args[0] == outgoing.message.user_id for item in publish.call_args_list)
+
+
+@pytest.mark.parametrize("resource", [False, True])
+def test_guarded_send_stops_before_reserving_a_message_if_inbound_changed(outgoing, resource):
+    args = outgoing.args | {"expected_read_version": 7}
+    with (
+        patch("app.conversations.service.lock_inbound_version", return_value=8) as lock,
+        pytest.raises(OutdatedReply),
+    ):
+        if resource:
+            args.pop("content")
+            send_resource_attachment(
+                outgoing.db, outgoing.client, outgoing.settings, Mock(), **args, item_id=uuid4()
+            )
+        else:
+            send_text(outgoing.db, outgoing.client, outgoing.settings, **args)
+
+    lock.assert_called_once_with(
+        outgoing.db, user_id=args["user_id"], conversation_id=args["conversation_id"]
+    )
+    outgoing.insert.assert_not_called()
+    assert not outgoing.client.mock_calls
+
+
+def test_guarded_send_replays_an_existing_submission_even_after_inbound_changed(outgoing):
+    outgoing.lookup.return_value = outgoing.message
+    outgoing.message.status = "sent"
+    with patch("app.conversations.service.lock_inbound_version", return_value=8):
+        result, created = send_text(
+            outgoing.db,
+            outgoing.client,
+            outgoing.settings,
+            **outgoing.args,
+            expected_read_version=7,
+        )
+
+    assert not created
+    assert result.id == outgoing.message.id
+    assert not outgoing.client.mock_calls
 
 
 def test_send_response_preserves_a_status_that_arrived_first(outgoing):

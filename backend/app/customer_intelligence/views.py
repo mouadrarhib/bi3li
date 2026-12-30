@@ -1,8 +1,36 @@
 """Read-only V2 handles for extraction and a JSON view of the reloaded projection."""
 
+from datetime import UTC, datetime
+
 from app.customer_intelligence.decisions import customer_summary, lead_score
 from app.customer_intelligence.evidence import Bound
 from app.customer_intelligence.state import CustomerState, ManualCity
+
+
+def vehicle_context(state: CustomerState) -> dict[str, object]:
+    """Compact, dated vehicle evidence for on-demand sales assistance."""
+    fields = {"brand", "model", "trim", "fuel_type", "transmission"}
+    vehicles = []
+    for vehicle in state.vehicles.values():
+        facts = {
+            name: item
+            for name, item in vehicle.items()
+            if name in fields and state.is_current(item)
+        }
+        if facts:
+            values = {name: item.value for name, item in facts.items()}
+            latest = max(
+                (item.inbox.timestamp for item in facts.values() if item.inbox is not None),
+                default=None,
+            )
+            if latest is not None:
+                values["as_of"] = latest.astimezone(UTC).isoformat(timespec="seconds")
+            vehicles.append((latest or datetime.min.replace(tzinfo=UTC), values))
+    vehicles.sort(key=lambda entry: entry[0])
+    return {
+        "vehicles_of_interest": [values for _, values in vehicles[-8:]],
+        "recent_signal_types": list(dict.fromkeys(item.kind for item in state.active_signals[-8:])),
+    }
 
 
 def _reference(item: Bound) -> dict:

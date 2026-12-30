@@ -9,7 +9,7 @@ from app.customer_intelligence.evidence import InboxSource
 from app.customer_intelligence.provider import ExtractionError
 from app.customer_intelligence.schemas import Message
 from app.customer_intelligence.service import ConversationAnalysis
-from app.resource_recommendations.service import _intelligence_context
+from app.customer_intelligence.views import vehicle_context
 from evaluation.recommendations import CASES, CLIO, CLIO_PDF, NOT_OFFERED, output, run_case
 from tests.unit.customer_intelligence.wire import CAR, car, encode, fact, plan
 
@@ -101,7 +101,7 @@ def test_verified_intelligence_only_includes_relevant_facts_through_the_target()
 
     state = analysis.state_through(now + timedelta(seconds=len(greeting_ids)), greeting_ids[-1])
 
-    assert _intelligence_context(state) == {
+    assert vehicle_context(state) == {
         "vehicles_of_interest": [{"model": "Clio", "as_of": now.isoformat()}],
         "recent_signal_types": [],
     }
