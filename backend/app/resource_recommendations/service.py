@@ -1,4 +1,5 @@
 import json
+from datetime import UTC, datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
@@ -32,16 +33,25 @@ class RecommendationProvider(Protocol):
 
 def _intelligence_context(state: CustomerState) -> dict[str, object]:
     fields = {"brand", "model", "trim", "fuel_type", "transmission"}
-    vehicles = [
-        {
-            name: item.value
+    vehicles = []
+    for vehicle in state.vehicles.values():
+        facts = {
+            name: item
             for name, item in vehicle.items()
             if name in fields and state.is_current(item)
         }
-        for vehicle in state.vehicles.values()
-    ]
+        if facts:
+            values = {name: item.value for name, item in facts.items()}
+            latest = max(
+                (item.inbox.timestamp for item in facts.values() if item.inbox is not None),
+                default=None,
+            )
+            if latest is not None:
+                values["as_of"] = latest.astimezone(UTC).isoformat(timespec="seconds")
+            vehicles.append((latest or datetime.min.replace(tzinfo=UTC), values))
+    vehicles.sort(key=lambda entry: entry[0])
     return {
-        "vehicles_of_interest": [vehicle for vehicle in vehicles if vehicle][-8:],
+        "vehicles_of_interest": [values for _, values in vehicles[-8:]],
         "recent_signal_types": list(dict.fromkeys(item.kind for item in state.active_signals[-8:])),
     }
 

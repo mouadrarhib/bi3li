@@ -1385,12 +1385,18 @@ ranked resource-group UUIDs. An empty list means no eligible match was selected.
 An ambiguous request or a request that needs staff sets the assistance flag; the flag
 does not trigger an action. Invalid upstream completions return `502`.
 
-The model receives the customer turn, nearby conversation context, compact verified
-V2 signals through that turn, and metadata for up to 60 recent eligible resources.
+The model receives the customer turn, a bounded set of recent readable turns and older
+text or voice anchors, previously sent vehicle resource references, compact verified V2
+signals through that turn, and metadata for up to 60 recent eligible resources.
 The library API accepts an optional `description` on resource create and update;
 existing resources fall back to their category. Eligibility is checked again before
 returning recommendations, including ownership, archives, customer-facing items, and
 local file presence for media. Library item bodies and files are not sent to DeepSeek.
+
+**Known limitation:** When a request needs a vehicle but the conversation provides
+no vehicle clue, DeepSeek can return an empty `resource_request` with
+`human_assistance_required: false` instead of marking it `ambiguous`. An empty
+recommendation with no assistance flag may still need clarification.
 
 Offline, from `backend/`:
 

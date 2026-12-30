@@ -1,20 +1,24 @@
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import all_, and_, func, select
+from sqlalchemy import ColumnElement, Select, all_, and_, case, func, literal, or_, select, tuple_
 from sqlalchemy.orm import Session, aliased
 
 from app.conversations.models import Message
-from app.conversations.queries import list_messages
 from app.customer_intelligence.queries import lock_message, lock_transcript
-from app.resource_library.models import Resource
+from app.resource_library.models import MessageResourceItem, Resource, ResourceItem, VehicleModel
 from app.resource_recommendations.models import RecommendationReview
 from app.resource_recommendations.schemas import RecommendationCorrection
+from app.transcription.models import MessageTranscription
 
 MAX_CUSTOMER_CHARS = 8_000
-MAX_CONTEXT_CHARS = 1_000
-HISTORY_LIMIT = 6
+MAX_CONTEXT_CHARS = 800
+RECENT_TURN_LIMIT = 8
+EARLY_TURN_LIMIT = 4
+OLDER_VOICE_LIMIT = 3
+SENT_VEHICLE_LIMIT = 5
+SENT_STATUSES = ("sent", "delivered", "read")
 
 
 class MessageUnavailable(Exception):
@@ -59,40 +63,167 @@ def _message_text(db: Session, message: Message) -> str | None:
     return message.content
 
 
-def _context_turn(db: Session, message: Message) -> dict[str, str] | None:
-    if message.direction == "outbound" and message.status not in {"sent", "delivered", "read"}:
-        return None
-    try:
-        text = _message_text(db, message)
-    except ValueError:
-        return None  # An earlier voice note may not have a completed transcript yet.
-    if text and text.strip():
-        return {"speaker": message.direction, "text": text[:MAX_CONTEXT_CHARS]}
-    return None
+def _before(turn: CustomerTurn) -> ColumnElement[bool]:
+    return tuple_(Message.message_timestamp, Message.id) < (turn.timestamp, turn.message_id)
+
+
+def _readable_turns(user_id: UUID, conversation_id: UUID, turn: CustomerTurn) -> Select:
+    # As with the target voice note, only a single completed transcript is usable.
+    transcript = (
+        select(func.min(MessageTranscription.transcription_text).label("text"))
+        .where(
+            MessageTranscription.user_id == Message.user_id,
+            MessageTranscription.message_id == Message.id,
+            MessageTranscription.status == "completed",
+        )
+        .having(func.count() == 1)
+        .lateral()
+    )
+    audio = Message.message_type == "audio"
+    voice = and_(audio, transcript.c.text.is_not(None), func.btrim(transcript.c.text) != "")
+    content = case(
+        (voice, transcript.c.text),
+        (and_(audio, Message.direction == "inbound"), None),
+        else_=Message.content,
+    )
+    return (
+        select(
+            Message.id,
+            Message.message_timestamp.label("timestamp"),
+            Message.direction.label("speaker"),
+            case((voice, "voice_transcript"), else_="text").label("source"),
+            func.left(content, MAX_CONTEXT_CHARS).label("text"),
+        )
+        .select_from(Message)
+        .outerjoin(transcript, audio)
+        .where(
+            Message.user_id == user_id,
+            Message.conversation_id == conversation_id,
+            _before(turn),
+            or_(Message.direction == "inbound", Message.status.in_(SENT_STATUSES)),
+            func.btrim(content) != "",
+        )
+    )
+
+
+def _timestamp(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat(timespec="seconds")
+
+
+def _context_turn(timestamp: datetime, speaker: str, source: str, text: str) -> dict[str, str]:
+    context = {"at": _timestamp(timestamp), "speaker": speaker, "text": text}
+    if source == "voice_transcript":
+        context["source"] = source
+    return context
+
+
+def _sent_vehicle_context(
+    db: Session, user_id: UUID, conversation_id: UUID, turn: CustomerTurn
+) -> list[dict[str, object]]:
+    link = MessageResourceItem
+    quoted = Message.id == turn.reply_to_id if turn.reply_to_id else literal(False)
+    # Keep one dated reference per vehicle, so a photo burst does not crowd out alternatives.
+    latest = (
+        select(
+            VehicleModel.make,
+            VehicleModel.model,
+            Resource.title,
+            Message.message_timestamp.label("timestamp"),
+            Message.id.label("message_id"),
+            quoted.label("quoted"),
+        )
+        .select_from(link)
+        .join(
+            Message,
+            and_(
+                Message.user_id == link.user_id,
+                Message.conversation_id == link.conversation_id,
+                Message.id == link.message_id,
+            ),
+        )
+        .join(
+            ResourceItem,
+            and_(ResourceItem.user_id == link.user_id, ResourceItem.id == link.resource_item_id),
+        )
+        .join(
+            Resource,
+            and_(Resource.user_id == link.user_id, Resource.id == ResourceItem.resource_id),
+        )
+        .join(
+            VehicleModel,
+            and_(
+                VehicleModel.user_id == link.user_id, VehicleModel.id == Resource.vehicle_model_id
+            ),
+        )
+        .where(
+            link.user_id == user_id,
+            link.conversation_id == conversation_id,
+            Message.direction == "outbound",
+            Message.status.in_(SENT_STATUSES),
+            _before(turn),
+        )
+        .distinct(VehicleModel.id)
+        .order_by(
+            VehicleModel.id,
+            quoted.desc(),
+            Message.message_timestamp.desc(),
+            Message.id.desc(),
+            Resource.id,
+        )
+        .subquery()
+    )
+    rows = db.execute(
+        select(latest.c.make, latest.c.model, latest.c.title, latest.c.timestamp, latest.c.quoted)
+        .order_by(latest.c.quoted.desc(), latest.c.timestamp.desc(), latest.c.message_id.desc())
+        .limit(SENT_VEHICLE_LIMIT)
+    )
+    return [
+        {"at": _timestamp(timestamp), "vehicle": f"{make} {model}", "resource": title}
+        | ({"quoted": True} if is_quoted else {})
+        for make, model, title, timestamp, is_quoted in rows
+    ]
 
 
 def conversation_context(
     db: Session, user_id: UUID, conversation_id: UUID, turn: CustomerTurn
 ) -> dict[str, object]:
-    boundary = (turn.timestamp, turn.message_id)
-    history = list_messages(
-        db, user_id=user_id, conversation_id=conversation_id, before=boundary, limit=HISTORY_LIMIT
-    )
-    context: dict[str, object] = {
-        "earlier_turns": [
-            item
-            for message in reversed(history)
-            if message.id != turn.reply_to_id and (item := _context_turn(db, message))
-        ]
-    }
+    readable = _readable_turns(user_id, conversation_id, turn)
     if turn.reply_to_id is not None:
-        quoted = next((message for message in history if message.id == turn.reply_to_id), None)
-        if quoted is None:
-            quoted = lock_message(
-                db, user_id=user_id, conversation_id=conversation_id, message_id=turn.reply_to_id
-            )
-        if (quoted.message_timestamp, quoted.id) < boundary and (item := _context_turn(db, quoted)):
-            context["quoted_turn"] = item
+        quoted = db.execute(readable.where(Message.id == turn.reply_to_id)).first()
+        readable = readable.where(Message.id != turn.reply_to_id)
+    else:
+        quoted = None
+    recent = db.execute(
+        readable.order_by(Message.message_timestamp.desc(), Message.id.desc()).limit(
+            RECENT_TURN_LIMIT
+        )
+    ).all()
+    context: dict[str, object] = {
+        "earlier_turns": [_context_turn(*row[1:]) for row in reversed(recent)]
+    }
+    if quoted is not None:
+        context["quoted_turn"] = _context_turn(*quoted[1:])
+    if len(recent) == RECENT_TURN_LIMIT:
+        earliest_recent = recent[-1]
+        older = readable.where(
+            tuple_(Message.message_timestamp, Message.id)
+            < (earliest_recent.timestamp, earliest_recent.id)
+        ).subquery()
+        early = select(older).order_by(older.c.timestamp, older.c.id).limit(EARLY_TURN_LIMIT)
+        voice = (
+            select(older)
+            .where(older.c.source == "voice_transcript")
+            .order_by(older.c.timestamp.desc(), older.c.id.desc())
+            .limit(OLDER_VOICE_LIMIT)
+        )
+        anchors = {row.id: row for stmt in (early, voice) for row in db.execute(stmt)}
+        if anchors:
+            context["older_anchors"] = [
+                _context_turn(*row[1:])
+                for row in sorted(anchors.values(), key=lambda row: (row.timestamp, row.id))
+            ]
+    if references := _sent_vehicle_context(db, user_id, conversation_id, turn):
+        context["previously_sent"] = references
     return context
 
 

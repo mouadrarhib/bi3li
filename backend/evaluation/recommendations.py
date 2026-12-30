@@ -41,6 +41,46 @@ FINANCING = CatalogResource(
 )
 NOT_OFFERED = UUID(int=9)
 CATALOG = (CLIO_PDF, SANDERO_PDF, FINANCING)
+EXPRESS, MASTER = UUID(int=10), UUID(int=11)
+EXPRESS_PHOTOS = CatalogResource(
+    id=UUID(int=12),
+    title="Photos Renault Express Van",
+    description="Photos extérieures",
+    vehicle_id=EXPRESS,
+    vehicle="Renault Express Van",
+)
+MASTER_PHOTOS = CatalogResource(
+    id=UUID(int=13),
+    title="Photos Renault Master",
+    description="Photos extérieures",
+    vehicle_id=MASTER,
+    vehicle="Renault Master",
+)
+PHOTO_CATALOG = (EXPRESS_PHOTOS, MASTER_PHOTOS)
+GREETINGS = tuple(
+    {"speaker": "inbound", "text": text}
+    for text in (
+        "Salam",
+        "Labas?",
+        "Merci",
+        "D’accord",
+        "Je suis en réunion",
+        "À plus",
+        "Ok",
+        "سلام",
+    )
+)
+EXPRESS_TRANSCRIPT = {
+    "at": "2025-12-20T10:00:00+00:00",
+    "speaker": "inbound",
+    "source": "voice_transcript",
+    "text": "أنا مهتم بإكسبريس، واش ممكن تصيفط ليا التفاصيل؟",
+}
+SENT_EXPRESS = {
+    "at": "2025-12-20T10:30:00+00:00",
+    "vehicle": "Renault Express Van",
+    "resource": "Photos Renault Express Van",
+}
 
 
 def output(
@@ -65,6 +105,8 @@ class Case:
     catalog: tuple[CatalogResource, ...] = CATALOG
     removed: tuple[UUID, ...] = ()
     archived_vehicles: tuple[UUID, ...] = ()
+    older_anchors: tuple[dict[str, str], ...] = ()
+    previously_sent: tuple[dict[str, str], ...] = ()
 
 
 CASES = (
@@ -117,6 +159,57 @@ CASES = (
         output("human_assistance", human=True),
         catalog=(),
     ),
+    Case(
+        "short_implicit_darija",
+        "عافاك صيفط ليا تصاور ديالها",
+        output("resource_request", EXPRESS, EXPRESS_PHOTOS.id),
+        output("resource_request", EXPRESS, EXPRESS_PHOTOS.id),
+        earlier=({"speaker": "inbound", "text": "بغيت إكسبريس لشي خدمة ديال التوصيل."},),
+        catalog=PHOTO_CATALOG,
+    ),
+    Case(
+        "long_implicit_arabizi_after_voice",
+        "Sift leya tssawer",
+        output("resource_request", EXPRESS, EXPRESS_PHOTOS.id),
+        output("resource_request", EXPRESS, EXPRESS_PHOTOS.id),
+        earlier=GREETINGS,
+        older_anchors=(EXPRESS_TRANSCRIPT,),
+        previously_sent=(SENT_EXPRESS,),
+        catalog=PHOTO_CATALOG,
+    ),
+    Case(
+        "implicit_voice_after_vehicle_change",
+        "واخا دابا صيفط ليا تصاور ديالو بلا ما تعيط",
+        output("resource_request", MASTER, MASTER_PHOTOS.id),
+        output("resource_request", MASTER, MASTER_PHOTOS.id),
+        source="voice_transcript",
+        earlier=(
+            *GREETINGS[:-1],
+            {"speaker": "inbound", "text": "Ma b9itch baghi Express, daba bghit Master."},
+        ),
+        older_anchors=(EXPRESS_TRANSCRIPT,),
+        previously_sent=(SENT_EXPRESS,),
+        catalog=PHOTO_CATALOG,
+    ),
+    Case(
+        "long_implicit_voice_remains_ambiguous",
+        "صيفط لي تصاور ديال داك الطوموبيل",
+        output("ambiguous", human=True),
+        output("ambiguous", human=True),
+        source="voice_transcript",
+        earlier=GREETINGS,
+        older_anchors=(
+            {
+                **EXPRESS_TRANSCRIPT,
+                "text": "كنقارن بين إكسبريس وماستر، باقي ما ختاريتش.",
+            },
+        ),
+        previously_sent=(
+            SENT_EXPRESS,
+            {**SENT_EXPRESS, "vehicle": "Renault Master", "resource": "Photos Renault Master"},
+        ),
+        catalog=PHOTO_CATALOG,
+    ),
 )
 
 
@@ -126,6 +219,12 @@ def run_case(case: Case, *, raw: str | None = None) -> ResourceRecommendation:
     transaction = sessions.begin.return_value
     transaction.__enter__.return_value = db
     turn = CustomerTurn(MESSAGE, datetime(2026, 1, 1, tzinfo=UTC), None, case.source, case.text)
+    history_context = {"earlier_turns": list(case.earlier)}
+    if case.older_anchors:
+        history_context["older_anchors"] = list(case.older_anchors)
+    if case.previously_sent:
+        history_context["previously_sent"] = list(case.previously_sent)
+    calls = []
 
     def catalog(_storage, *, limit, ids=None):
         if ids is None:
@@ -133,11 +232,13 @@ def run_case(case: Case, *, raw: str | None = None) -> ResourceRecommendation:
         return [entry for entry in case.catalog if entry.id in ids and entry.id not in case.removed]
 
     def complete(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url)
         transaction.__exit__.assert_called_once()
         payload = json.loads(request.content)
         context = json.loads(payload["messages"][1]["content"])
         assert context["customer_message"] == {"source": case.source, "text": case.text}
-        assert context["earlier_turns"] == list(case.earlier)
+        for key, value in history_context.items():
+            assert context[key] == value
         assert context["resources"] == [item.model_dump(mode="json") for item in case.catalog]
         assert payload["thinking"] == {"type": "disabled"}
         assert payload["max_tokens"] == 512
@@ -152,7 +253,7 @@ def run_case(case: Case, *, raw: str | None = None) -> ResourceRecommendation:
         patch(f"{path}.queries.customer_turn", return_value=turn),
         patch(
             f"{path}.queries.conversation_context",
-            return_value={"earlier_turns": list(case.earlier)},
+            return_value=history_context,
         ),
         patch(f"{path}.PersistentConversationAnalysis") as store,
         patch(f"{path}.ResourceLibrary") as library,
@@ -176,6 +277,7 @@ def run_case(case: Case, *, raw: str | None = None) -> ResourceRecommendation:
         library.assert_called_with(db, USER)
         store.return_value.state_through.assert_called_once_with(db, turn.timestamp, MESSAGE)
         db.add.assert_not_called()
+        assert len(calls) == 1
         return result
 
 

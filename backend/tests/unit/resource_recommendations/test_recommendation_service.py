@@ -78,22 +78,31 @@ def test_verified_intelligence_only_includes_relevant_facts_through_the_target()
     later = first.model_copy(
         update={"source_message_id": str(later_id), "text": "Une Sandero aussi."}
     )
+    greeting_ids = [uuid4() for _ in range(12)]
     analysis = ConversationAnalysis(
         inbox={
             str(first_id): InboxSource(now, first_id),
-            str(later_id): InboxSource(now + timedelta(seconds=1), later_id),
+            **{
+                str(mid): InboxSource(now + timedelta(seconds=index + 1), mid)
+                for index, mid in enumerate(greeting_ids)
+            },
+            str(later_id): InboxSource(now + timedelta(minutes=1), later_id),
         }
     )
-    for message, model in ((first, "Clio"), (later, "Sandero")):
-        receipt = analysis.submit(
-            message, encode(message, plan(), car(), fact("model", model, CAR))
-        )
-        assert not receipt.issues
+    assert not analysis.submit(
+        first, encode(first, plan(), car(), fact("model", "Clio", CAR))
+    ).issues
+    for mid in greeting_ids:
+        greeting = first.model_copy(update={"source_message_id": str(mid), "text": "Salam, labas?"})
+        assert not analysis.submit(greeting, encode(greeting)).issues
+    assert not analysis.submit(
+        later, encode(later, plan(), car(), fact("model", "Sandero", CAR))
+    ).issues
 
-    state = analysis.state_through(now, first_id)
+    state = analysis.state_through(now + timedelta(seconds=len(greeting_ids)), greeting_ids[-1])
 
     assert _intelligence_context(state) == {
-        "vehicles_of_interest": [{"model": "Clio"}],
+        "vehicles_of_interest": [{"model": "Clio", "as_of": now.isoformat()}],
         "recent_signal_types": [],
     }
     assert len(analysis.state.vehicles) == 2
