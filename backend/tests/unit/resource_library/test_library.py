@@ -72,6 +72,9 @@ async def library_api(tmp_path):
         ("POST", "/vehicle-models", {"json": {"make": "Dacia", "model": "Sandero"}}),
         ("GET", f"/resources/{uuid4()}/items/{uuid4()}/preview", {}),
         ("POST", f"/resources/{uuid4()}/items", {"json": {"text": "Salam"}}),
+        ("POST", f"/resources/{uuid4()}/items/approve-photos", {}),
+        ("GET", "/resources/automatic-approval", {}),
+        ("POST", "/resources/automatic-approval", {}),
         (
             "POST",
             f"/resources/{uuid4()}/items/upload",
@@ -92,6 +95,123 @@ async def test_authentication_is_required(library_api, method, path, kwargs):
     db.scalar.assert_not_called()
     db.scalars.assert_not_called()
     db.add.assert_not_called()
+
+
+@pytest.mark.parametrize("approved_count", [0, 30])
+async def test_bulk_photo_approval_updates_all_eligible_items(library_api, approved_count):
+    client, db, user, _ = library_api
+    resource_id, vehicle_id = uuid4(), uuid4()
+    db.scalar.return_value = Resource(
+        id=resource_id, user_id=user.id, vehicle_model_id=vehicle_id, archived=False
+    )
+    changed = Mock()
+    changed.all.return_value = [uuid4() for _ in range(approved_count)]
+    db.scalars.side_effect = [iter([vehicle_id]), changed]
+
+    response = await client.post(f"{BASE}/resources/{resource_id}/items/approve-photos", headers=AUTH)
+
+    assert response.status_code == 200
+    assert response.json() == {"approved_count": approved_count}
+    assert response.headers["Cache-Control"] == "no-store"
+    stmt = db.scalars.call_args.args[0].compile(dialect=postgresql.dialect())
+    assert stmt.params == {
+        "automatic_use": "vehicle_photo",
+        "user_id_1": user.id,
+        "resource_id_1": resource_id,
+        "kind_1": "photo",
+        "visibility_1": "customer_facing",
+    }
+    assert "automatic_use IS NULL" in str(stmt)
+    assert "LIMIT" not in str(stmt)
+
+
+@pytest.mark.parametrize(
+    ("unavailable", "status"),
+    [("not_owned", 404), ("archived_resource", 422), ("no_vehicle", 422), ("archived_vehicle", 422)],
+)
+async def test_bulk_photo_approval_requires_owned_active_vehicle_resource(
+    library_api, unavailable, status
+):
+    client, db, user, _ = library_api
+    resource_id = uuid4()
+    db.scalar.return_value = None if unavailable == "not_owned" else Resource(
+        id=resource_id,
+        user_id=user.id,
+        archived=unavailable == "archived_resource",
+        vehicle_model_id=None if unavailable == "no_vehicle" else uuid4(),
+    )
+    db.scalars.return_value = iter([])
+
+    response = await client.post(f"{BASE}/resources/{resource_id}/items/approve-photos", headers=AUTH)
+
+    assert response.status_code == status
+    assert db.scalars.call_count == (1 if unavailable == "archived_vehicle" else 0)
+
+
+async def test_library_bulk_approval_lists_uses_and_updates_selected_groups(library_api):
+    client, db, user, _ = library_api
+    photo_resource, text_resource, vehicle_id = uuid4(), uuid4(), uuid4()
+    db.execute.return_value = [(photo_resource, "Photos", "photo", 30), (text_resource, "Intro", "text", 2)]
+    groups = await client.get(f"{BASE}/resources/automatic-approval", headers=AUTH)
+    assert groups.status_code == 200
+    assert groups.json() == [
+        {"resource_id": str(photo_resource), "title": "Photos", "kind": "photo",
+         "item_count": 30, "uses": ["vehicle_photo"]},
+        {"resource_id": str(text_resource), "title": "Intro", "kind": "text",
+         "item_count": 2, "uses": ["greeting", "information"]},
+    ]
+    resources = {
+        photo_resource: Resource(
+            id=photo_resource, user_id=user.id, archived=False, vehicle_model_id=vehicle_id
+        ),
+        text_resource: Resource(id=text_resource, user_id=user.id, archived=False),
+    }
+    db.scalar.side_effect = [resources[resource_id] for resource_id in sorted(resources)]
+    db.scalars.side_effect = [
+        iter([vehicle_id]),
+        Mock(all=Mock(return_value=[uuid4() for _ in range(30)])),
+        Mock(all=Mock(return_value=[uuid4(), uuid4()])),
+    ]
+    response = await client.post(f"{BASE}/resources/automatic-approval", headers=AUTH, json={
+        "choices": [
+            {"resource_id": str(photo_resource), "kind": "photo", "use": "vehicle_photo"},
+            {"resource_id": str(text_resource), "kind": "text", "use": "greeting"},
+        ]
+    })
+    assert response.status_code == 200
+    assert response.json() == {"approved_count": 32}
+    stmt = db.scalars.call_args.args[0].compile(dialect=postgresql.dialect())
+    assert stmt.params["automatic_use"] == "greeting"
+    assert stmt.params["resource_id_1"] == text_resource
+    assert "resource_items.language IS NOT NULL" in str(stmt)
+
+
+@pytest.mark.parametrize("uses", [("greeting", "information"), ("vehicle_photo",)])
+async def test_library_bulk_approval_rejects_duplicate_groups_and_invalid_use(library_api, uses):
+    client, db, _, _ = library_api
+    resource_id = str(uuid4())
+    response = await client.post(f"{BASE}/resources/automatic-approval", headers=AUTH, json={
+        "choices": [{"resource_id": resource_id, "kind": "text", "use": use} for use in uses],
+    })
+    assert response.status_code == 422
+    db.scalar.assert_not_called()
+    db.scalars.assert_not_called()
+
+
+async def test_library_bulk_approval_rejects_mixed_ownership_before_updating(library_api):
+    client, db, user, _ = library_api
+    owned, foreign = sorted([uuid4(), uuid4()])
+    db.scalar.side_effect = [Resource(id=owned, user_id=user.id, archived=False), None]
+
+    response = await client.post(f"{BASE}/resources/automatic-approval", headers=AUTH, json={
+        "choices": [
+            {"resource_id": str(resource_id), "kind": "text", "use": "greeting"}
+            for resource_id in (owned, foreign)
+        ],
+    })
+
+    assert response.status_code == 404
+    db.scalars.assert_not_called()
 
 
 async def test_writes_require_trusted_origin(library_api):

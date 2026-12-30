@@ -20,6 +20,7 @@ import {
 import { useCursorPages } from "./useCursorPages";
 import { useScrollSentinel } from "./useScrollSentinel";
 import { ContactAvatar } from "./ContactAvatar";
+import { StopAutomaticSending } from "./StopAutomaticSending";
 import { latestRecommendationMessage, recordRecommendationFeedback, type RecommendationSource } from "./recommendations";
 import { getPreparedReply } from "./replySuggestions";
 import { AttachmentView } from "./media/AttachmentView";
@@ -407,6 +408,7 @@ export function ChatPanel(props: Props) {
             <ChecksIcon size={22} aria-hidden="true" />
           </button>
         )}
+        <StopAutomaticSending onError={onError} />
       </header>
       <div className="inbox-timeline-frame">
         <div className="inbox-timeline" ref={scroll} onScroll={updateScroll} tabIndex={0} aria-label="Message history">

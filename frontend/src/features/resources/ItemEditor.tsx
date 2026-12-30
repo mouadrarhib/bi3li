@@ -4,7 +4,8 @@ import { acceptedFiles, fileSize, prepareFile, recordingFormat, type MediaDraft 
 import { useVoiceRecorder } from "../conversations/media/useVoiceRecorder";
 import { VoiceCaptureControls } from "../conversations/media/VoiceCaptureControls";
 import {
-  isOption, languages, saveText, updateItem, uploadItem, visibilities, type Item, type Language,
+  automaticUses, isOption, languages, saveText, updateItem, uploadItem, visibilities,
+  type AutomaticUse, type Item, type Language,
 } from "./api";
 import { PreviewMedia } from "./ItemPreview";
 import { contentLanguage, Options } from "./LibraryControls";
@@ -13,6 +14,10 @@ import { field, LibraryForm } from "./LibraryDialog";
 export type ContentMode = "text" | "upload" | "record";
 const maxPosition = 2_147_483_647;
 type QueuedMedia = { id: number; media: MediaDraft };
+const approvalOptions = {
+  text: ["greeting", "information"], audio: ["presentation_audio"], photo: ["vehicle_photo"],
+  document: ["information"], video: [],
+} satisfies Record<Item["kind"], AutomaticUse[]>;
 
 function DraftPreview({ draft, url }: { draft: MediaDraft; url: string }) {
   return <>
@@ -47,6 +52,8 @@ export function ItemEditor({ resourceId, item, mode, position, changed, close }:
   const [firstPosition, setFirstPosition] = useState(String(item?.position ?? position));
   const [language, setLanguage] = useState<Language | null>(item?.language ?? null);
   const [text, setText] = useState(item?.text ?? "");
+  const [automaticUse, setAutomaticUse] = useState<AutomaticUse | "">(item?.automatic_use ?? "");
+  const [visibility, setVisibility] = useState(item?.visibility ?? "internal");
   const objectUrl = useRef<string | null>(null);
   const sequence = useRef(0);
   const isText = item ? item.kind === "text" : mode === "text";
@@ -133,7 +140,10 @@ export function ItemEditor({ resourceId, item, mode, position, changed, close }:
         title: field(fields, "title").trim() || null,
         language, visibility, position: Number(field(fields, "position")),
       };
-      if (item) await updateItem(resourceId, item.id, { ...values, ...(isText ? { text } : {}) }, signal);
+      if (item) await updateItem(resourceId, item.id, {
+        ...values, ...(isText ? { text } : {}),
+        automatic_use: visibility === "customer_facing" && automaticUse ? automaticUse : null,
+      }, signal);
       else if (isText) await saveText(resourceId, { ...values, text }, signal);
       else return saveFiles(values, signal, progress);
       if (!signal.aborted) changed();
@@ -186,18 +196,37 @@ export function ItemEditor({ resourceId, item, mode, position, changed, close }:
         <select value={language ?? ""} onChange={(event) => {
           const next = event.target.value;
           setLanguage(isOption(next, languages) ? next : null);
+          setAutomaticUse("");
         }}>
           <option value="">Not specified</option><Options values={languages} />
         </select>
       </label>
       <label className="library-field">Visibility
-        <select name="visibility" defaultValue={item?.visibility ?? "internal"}><Options values={visibilities} /></select>
+        <select name="visibility" value={visibility} onChange={(event) => {
+          const next = event.target.value;
+          if (isOption(next, visibilities)) setVisibility(next);
+          setAutomaticUse("");
+        }}><Options values={visibilities} /></select>
       </label>
     </div>
     {isText && <label className="library-field">Text
       <textarea required maxLength={10000} rows={5} dir={language === "darija" ? "rtl" : "auto"}
-        lang={contentLanguage(language)} value={text} onChange={(event) => setText(event.target.value)} />
+        lang={contentLanguage(language)} value={text} onChange={(event) => {
+          setText(event.target.value);
+          setAutomaticUse("");
+        }} />
     </label>}
+    {item && visibility === "customer_facing" && approvalOptions[item.kind].length > 0 &&
+      <label className="library-field">Approve for automatic sending
+        <select value={automaticUse} onChange={(event) => {
+          const next = event.target.value;
+          setAutomaticUse(isOption(next, automaticUses) ? next : "");
+        }}>
+          <option value="">Manual sending only</option>
+          {approvalOptions[item.kind].map((use) => <option key={use} value={use}>{automaticUses[use]}</option>)}
+        </select>
+        <small>Approve only customer-ready material that can be sent on its own. Exclude prices, offers and personalized financing.</small>
+      </label>}
     <label className="library-field">{drafts.length > 1 ? "Starting position" : "Position"}
       <input name="position" type="number" min={0} max={maxPosition - Math.max(0, drafts.length - 1)} step={1} required
         value={firstPosition} onChange={(event) => setFirstPosition(event.currentTarget.value)} inputMode="numeric" />

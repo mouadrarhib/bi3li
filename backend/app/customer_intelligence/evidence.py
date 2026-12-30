@@ -1,6 +1,6 @@
 """Bind structured proposals to the caller's evidence and entity catalog."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -8,6 +8,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from app.customer_intelligence.contract import Proposals
+from app.customer_intelligence.local_references import Normalization, normalize_local_references
 from app.customer_intelligence.schemas import (
     ActionEvent,
     ComparisonEvent,
@@ -83,6 +84,8 @@ class Review:
     message: Message
     operations: tuple[Bound, ...]
     issues: tuple[str, ...]
+    automatic_review_safe: bool = field(default=False, compare=False)
+    normalizations: tuple[Normalization, ...] = ()
 
     @property
     def keys(self) -> dict[str, str]:
@@ -298,6 +301,9 @@ def review(
     issues = list(proposals.issues)
     accepted: dict[str, Bound] = {}
     closures: dict[str, dict[str, Operation]] = {}
+    counts = Counter(op.operation_id for op in proposals.operations)
+    declarations: dict[str, Operation] = {}
+    normalizations = []
     # Equivalent atoms share a key even when their background citations differ.
     # Prefer direct evidence, then a stable tie-break, before de-duplication.
     for op in sorted(
@@ -312,6 +318,7 @@ def review(
         if not _allowed(op, message):
             issues.append("unsupported_classification")
             continue
+        op, changes = normalize_local_references(op, declarations, catalog)
         try:
             batch = {}
             for alias in _dependencies(op):
@@ -324,10 +331,13 @@ def review(
         except (KeyError, ValueError, OverflowError):
             issues.append("invalid_evidence_or_reference")
             continue
+        normalizations.extend(changes)
         if item.key in accepted:
             issues.append("duplicate_operation")
             continue
         closures[op.operation_id] = batch
+        if counts[op.operation_id] == 1 and creation_order(op) < 3:
+            declarations[op.operation_id] = op
         accepted[item.key] = item
     _remove_conflicts(accepted, issues)
-    return Review(message, tuple(accepted.values()), tuple(issues))
+    return Review(message, tuple(accepted.values()), tuple(issues), normalizations=tuple(normalizations))

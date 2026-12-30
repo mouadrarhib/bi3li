@@ -1,0 +1,126 @@
+{
+  "implicit": {
+    "catalog": [
+      {
+        "id": "4dfbe183-7b71-5aba-af94-f6d1643413c9",
+        "make": "Renault",
+        "model": "Express Van"
+      },
+      {
+        "id": "3ec0216e-7fc9-52f4-a8c2-c9cfad8989c6",
+        "make": "Renault",
+        "model": "Master"
+      }
+    ],
+    "messages": [
+      {
+        "source_message_id": "f9ffa28c-ed11-5191-bd99-f316d7c010a7",
+        "source_part": "text",
+        "revision": 1,
+        "speaker": "customer",
+        "text": "بغيت إكسبريس لشي خدمة ديال التوصيل.",
+        "reply_to": null
+      },
+      {
+        "source_message_id": "0482163b-fa04-5e80-a3d2-abf08c19a6ac",
+        "source_part": "text",
+        "revision": 1,
+        "speaker": "customer",
+        "text": "عافاك صيفط ليا تصاور ديالها",
+        "reply_to": null
+      }
+    ],
+    "raw": [
+      "{\n  \"schema_version\": \"2\",\n  \"operations\": [\n    {\n      \"operation\": \"create_opportunity\",\n      \"operation_id\": \"p1\",\n      \"source_message_id\": \"f9ffa28c-ed11-5191-bd99-f316d7c010a7\",\n      \"source_part\": \"text\",\n      \"revision\": 1,\n      \"evidence\": \"بغيت إكسبريس لشي خدمة ديال التوصيل.\",\n      \"subject\": \"customer\",\n      \"modality\": \"asserted\",\n      \"basis\": \"confirmed\",\n      \"confidence_score\": 0.95\n    },\n    {\n      \"operation\": \"create_vehicle\",\n      \"operation_id\": \"v1\",\n      \"opportunity_id\": {\"local\": \"p1\"},\n      \"source_message_id\": \"f9ffa28c-ed11-5191-bd99-f316d7c010a7\",\n      \"source_part\": \"text\",\n      \"revision\": 1,\n      \"evidence\": \"بغيت إكسبريس لشي خدمة ديال التوصيل.\",\n      \"subject\": \"customer\",\n      \"modality\": \"asserted\",\n      \"basis\": \"confirmed\",\n      \"confidence_score\": 0.95\n    },\n    {\n      \"operation\": \"set_fact\",\n      \"operation_id\": \"f1\",\n      \"fact\": {\n        \"field\": \"model\",\n        \"value\": \"إكسبريس\",\n        \"opportunity_id\": {\"local\": \"p1\"},\n        \"vehicle_id\": {\"local\": \"v1\"},\n        \"catalog_vehicle_id\": \"4dfbe183-7b71-5aba-af94-f6d1643413c9\"\n      },\n      \"source_message_id\": \"f9ffa28c-ed11-5191-bd99-f316d7c010a7\",\n      \"source_part\": \"text\",\n      \"revision\": 1,\n      \"evidence\": \"إكسبريس\",\n      \"subject\": \"customer\",\n      \"modality\": \"asserted\",\n      \"basis\": \"confirmed\",\n      \"confidence_score\": 0.95\n    },\n    {\n      \"operation\": \"set_fact\",\n      \"operation_id\": \"f2\",\n      \"fact\": {\n        \"field\": \"intended_usage\",\n        \"value\": \"خدمة ديال التوصيل\",\n        \"opportunity_id\": {\"local\": \"p1\"}\n      },\n      \"source_message_id\": \"f9ffa28c-ed11-5191-bd99-f316d7c010a7\",\n      \"source_part\": \"text\",\n      \"revision\": 1,\n      \"evidence\": \"لشي خدمة ديال التوصيل\",\n      \"subject\": \"customer\",\n      \"modality\": \"asserted\",\n      \"basis\": \"confirmed\",\n      \"confidence_score\": 0.9\n    },\n    {\n      \"operation\": \"set_fact\",\n      \"operation_id\": \"f3\",\n      \"fact\": {\n        \"field\": \"interest_level\",\n        \"value\": \"high\",\n        \"opportunity_id\": {\"local\": \"p1\"},\n        \"vehicle_id\": {\"local\": \"v1\"}\n      },\n      \"source_message_id\": \"f9ffa28c-ed11-5191-bd99-f316d7c010a7\",\n      \"source_part\": \"text\",\n      \"revision\": 1,\n      \"evidence\": \"بغيت إكسبريس\",\n      \"subject\": \"customer\",\n      \"modality\": \"asserted\",\n      \"basis\": \"inferred\",\n      \"confidence_score\": 0.9\n    }\n  ]\n}",
+      "{\n  \"schema_version\": \"2\",\n  \"operations\": [\n    {\n      \"operation_id\": \"photo_request_1\",\n      \"source_message_id\": \"0482163b-fa04-5e80-a3d2-abf08c19a6ac\",\n      \"source_part\": \"text\",\n      \"revision\": 1,\n      \"evidence\": \"عافاك صيفط ليا تصاور ديالها\",\n      \"subject\": \"customer\",\n      \"modality\": \"asserted\",\n      \"basis\": \"confirmed\",\n      \"confidence_score\": 0.95,\n      \"event\": {\n        \"kind\": \"general_inquiry\",\n        \"opportunity_id\": \"19607587acf6e50952091ab335d2b68e78321ab287dac6235ccbf2009a580018\",\n        \"vehicle_id\": \"fef5b38be0bd56f407bbe6f6451e904ffe36924c704270d4decff0298e892d26\"\n      },\n      \"context_sources\": [\n        {\n          \"source_message_id\": \"f9ffa28c-ed11-5191-bd99-f316d7c010a7\",\n          \"source_part\": \"text\",\n          \"revision\": 1\n        }\n      ]\n    }\n  ]\n}",
+      "{\"decision\":\"send_vehicle_photos\",\"action\":{\"vehicle_id\":\"4dfbe183-7b71-5aba-af94-f6d1643413c9\"},\"review_reply\":null}"
+    ],
+    "suggestion": {
+      "suggested_reply": null,
+      "supporting_resource_ids": [],
+      "human_assistance_required": true
+    },
+    "original_problems": [
+      "unexpected backend outcome",
+      "unresolved evidence",
+      "eligible reply missing or incorrect",
+      "wrong resources or incomplete gallery",
+      "unexpected dispatch sequence"
+    ]
+  },
+  "unsupported-price": {
+    "catalog": [
+      {
+        "id": "41ece935-e4a2-53cf-b4f2-4b6eaf0f540c",
+        "make": "Renault",
+        "model": "Express Van"
+      },
+      {
+        "id": "9fdde3ab-69de-5d41-97a4-0c070ff2d85c",
+        "make": "Renault",
+        "model": "Master"
+      }
+    ],
+    "messages": [
+      {
+        "source_message_id": "74f02c18-6667-55ae-b7c0-6b01730457e6",
+        "source_part": "text",
+        "revision": 1,
+        "speaker": "customer",
+        "text": "Confirmez le prix et le stock du Master.",
+        "reply_to": null
+      }
+    ],
+    "raw": [
+      "{\"schema_version\":\"2\",\"operations\":[{\"operation\":\"create_opportunity\",\"operation_id\":\"p\",\"source_message_id\":\"74f02c18-6667-55ae-b7c0-6b01730457e6\",\"source_part\":\"text\",\"revision\":1,\"evidence\":\"Confirmez le prix et le stock du Master.\",\"subject\":\"customer\",\"modality\":\"question\",\"basis\":\"confirmed\",\"confidence_score\":0.95},{\"operation\":\"create_vehicle\",\"operation_id\":\"v\",\"opportunity_id\":{\"local\":\"p\"},\"source_message_id\":\"74f02c18-6667-55ae-b7c0-6b01730457e6\",\"source_part\":\"text\",\"revision\":1,\"evidence\":\"Confirmez le prix et le stock du Master.\",\"subject\":\"customer\",\"modality\":\"question\",\"basis\":\"confirmed\",\"confidence_score\":0.95},{\"operation\":\"set_fact\",\"operation_id\":\"m\",\"fact\":{\"field\":\"model\",\"value\":\"Master\",\"opportunity_id\":{\"local\":\"p\"},\"vehicle_id\":{\"local\":\"v\"},\"catalog_vehicle_id\":\"9fdde3ab-69de-5d41-97a4-0c070ff2d85c\"},\"source_message_id\":\"74f02c18-6667-55ae-b7c0-6b01730457e6\",\"source_part\":\"text\",\"revision\":1,\"evidence\":\"Master\",\"subject\":\"customer\",\"modality\":\"asserted\",\"basis\":\"confirmed\",\"confidence_score\":0.95},{\"operation\":\"record_event\",\"operation_id\":\"e\",\"event\":{\"kind\":\"pricing_request\",\"opportunity_id\":{\"local\":\"p\"},\"vehicle_id\":{\"local\":\"v\"}},\"source_message_id\":\"74f02c18-6667-55ae-b7c0-6b01730457e6\",\"source_part\":\"text\",\"revision\":1,\"evidence\":\"Confirmez le prix et le stock du Master.\",\"subject\":\"customer\",\"modality\":\"question\",\"basis\":\"confirmed\",\"confidence_score\":0.95}]}",
+      "{\"decision\":\"human_review\",\"action\":null,\"review_reply\":null}"
+    ],
+    "suggestion": {
+      "suggested_reply": null,
+      "supporting_resource_ids": [],
+      "human_assistance_required": true
+    },
+    "original_problems": [
+      "missing or wrong validated model evidence",
+      "unresolved evidence"
+    ]
+  },
+  "wrong-target": {
+    "catalog": [
+      {
+        "id": "10582eba-18f5-58b0-93d9-8fd62ccced1c",
+        "make": "Renault",
+        "model": "Express Van"
+      },
+      {
+        "id": "99c5a1b1-2624-5714-ac1a-660e83e76fe6",
+        "make": "Renault",
+        "model": "Master"
+      }
+    ],
+    "messages": [
+      {
+        "source_message_id": "17a75fc2-77f6-581c-86e5-e3c3d3b1a0b5",
+        "source_part": "text",
+        "revision": 1,
+        "speaker": "customer",
+        "text": "Envoyez les photos du Master.",
+        "reply_to": null
+      }
+    ],
+    "raw": [
+      "{\n  \"schema_version\": \"2\",\n  \"operations\": [\n    {\n      \"operation\": \"create_opportunity\",\n      \"operation_id\": \"p1\",\n      \"source_message_id\": \"17a75fc2-77f6-581c-86e5-e3c3d3b1a0b5\",\n      \"source_part\": \"text\",\n      \"revision\": 1,\n      \"evidence\": \"Envoyez les photos du Master.\",\n      \"subject\": \"customer\",\n      \"modality\": \"asserted\",\n      \"basis\": \"confirmed\",\n      \"confidence_score\": 0.99\n    },\n    {\n      \"operation\": \"create_vehicle\",\n      \"operation_id\": \"v1\",\n      \"opportunity_id\": {\"local\": \"p1\"},\n      \"source_message_id\": \"17a75fc2-77f6-581c-86e5-e3c3d3b1a0b5\",\n      \"source_part\": \"text\",\n      \"revision\": 1,\n      \"evidence\": \"Envoyez les photos du Master.\",\n      \"subject\": \"customer\",\n      \"modality\": \"asserted\",\n      \"basis\": \"confirmed\",\n      \"confidence_score\": 0.99\n    },\n    {\n      \"operation\": \"set_fact\",\n      \"operation_id\": \"m1\",\n      \"fact\": {\n        \"field\": \"model\",\n        \"value\": \"Master\",\n        \"opportunity_id\": {\"local\": \"p1\"},\n        \"vehicle_id\": {\"local\": \"v1\"},\n        \"catalog_vehicle_id\": \"99c5a1b1-2624-5714-ac1a-660e83e76fe6\"\n      },\n      \"source_message_id\": \"17a75fc2-77f6-581c-86e5-e3c3d3b1a0b5\",\n      \"source_part\": \"text\",\n      \"revision\": 1,\n      \"evidence\": \"Master\",\n      \"subject\": \"customer\",\n      \"modality\": \"asserted\",\n      \"basis\": \"confirmed\",\n      \"confidence_score\": 0.99\n    },\n    {\n      \"operation\": \"record_event\",\n      \"operation_id\": \"e1\",\n      \"event\": {\n        \"kind\": \"general_inquiry\",\n        \"opportunity_id\": {\"local\": \"p1\"},\n        \"vehicle_id\": {\"local\": \"v1\"}\n      },\n      \"source_message_id\": \"17a75fc2-77f6-581c-86e5-e3c3d3b1a0b5\",\n      \"source_part\": \"text\",\n      \"revision\": 1,\n      \"evidence\": \"Envoyez les photos du Master.\",\n      \"subject\": \"customer\",\n      \"modality\": \"asserted\",\n      \"basis\": \"confirmed\",\n      \"confidence_score\": 0.99\n    }\n  ]\n}",
+      "{\"kind\":\"follow_up\",\"language\":\"fr\",\"draft\":\"Voici les photos du Renault Master.\",\"approved_text_id\":null,\"supporting_resource_ids\":[\"ed19dd2d-d43a-50a8-98e1-027a0aa147dd\"]}"
+    ],
+    "suggestion": {
+      "suggested_reply": "Voici les photos du Renault Master.",
+      "supporting_resource_ids": [
+        "ed19dd2d-d43a-50a8-98e1-027a0aa147dd"
+      ],
+      "human_assistance_required": false
+    },
+    "original_problems": [
+      "unapproved copy: commercial review required"
+    ]
+  }
+}

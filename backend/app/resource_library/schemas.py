@@ -33,6 +33,22 @@ class Visibility(StrEnum):
     CUSTOMER_FACING = "customer_facing"
 
 
+class AutomaticUse(StrEnum):
+    GREETING = "greeting"
+    VEHICLE_PHOTO = "vehicle_photo"
+    PRESENTATION_AUDIO = "presentation_audio"
+    INFORMATION = "information"
+
+
+AUTOMATIC_KINDS = {
+    AutomaticUse.GREETING: {ItemKind.TEXT},
+    AutomaticUse.VEHICLE_PHOTO: {ItemKind.PHOTO},
+    AutomaticUse.PRESENTATION_AUDIO: {ItemKind.AUDIO},
+    AutomaticUse.INFORMATION: {ItemKind.TEXT, ItemKind.DOCUMENT},
+}
+MAX_AUTOMATIC_TEXT_CHARS = 800
+
+
 class ResourceScope(StrEnum):
     GENERAL = "general"
     VEHICLE = "vehicle"
@@ -126,18 +142,65 @@ class ResourceView(ResourceCreate):
     favorite: bool
 
 
+class CatalogVehicle(BaseModel):
+    model_config = ConfigDict(from_attributes=True, frozen=True)
+
+    id: UUID
+    make: str
+    model: str
+
+    @property
+    def name(self) -> str:
+        return f"{self.make} {self.model}"
+
+
 class CatalogResource(BaseModel):
     id: UUID
     title: str
     description: str
     vehicle_id: UUID | None
     vehicle: str | None
+    vehicle_model: str | None = Field(default=None, exclude=True)
 
 
 class ItemFilters(Page):
     kind: ItemKind | None = None
     language: Language | None = None
     visibility: Visibility | None = None
+
+
+class BulkApprovalResult(BaseModel):
+    approved_count: int = Field(ge=0)
+
+
+class ApprovalGroup(BaseModel):
+    resource_id: UUID
+    title: str
+    kind: ItemKind
+    item_count: int = Field(gt=0)
+    uses: list[AutomaticUse]
+
+
+class ApprovalChoice(LibraryRequest):
+    resource_id: UUID
+    kind: ItemKind
+    use: AutomaticUse
+
+    @model_validator(mode="after")
+    def validate_use(self) -> "ApprovalChoice":
+        if self.kind not in AUTOMATIC_KINDS[self.use]:
+            raise ValueError("Approval use does not match the item type")
+        return self
+
+
+class BulkApproval(LibraryRequest):
+    choices: list[ApprovalChoice] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def require_unique_groups(self) -> "BulkApproval":
+        if len({(choice.resource_id, choice.kind) for choice in self.choices}) != len(self.choices):
+            raise ValueError("Choose only one use per resource and item type")
+        return self
 
 
 class ResourceFilters(ItemFilters):
@@ -182,6 +245,7 @@ class ItemUpdate(LibraryRequest):
     visibility: Visibility | None = None
     position: Position | None = None
     text: ItemText | None = None
+    automatic_use: AutomaticUse | None = None
 
     @field_validator("visibility", "position", "text")
     @classmethod
@@ -201,6 +265,7 @@ class ItemView(ItemMetadata):
     filename: str | None
     size_bytes: int | None
     created_at: datetime
+    automatic_use: AutomaticUse | None = None
 
 
 class PickerItemView(BaseModel):

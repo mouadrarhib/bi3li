@@ -11,12 +11,13 @@ from app.auth.schemas import UserProfile
 from app.auth.service import InvalidSessionError
 from app.core.config import AuthSettings, DeepSeekSettings
 from app.customer_intelligence.contract import parse_output
-from app.customer_intelligence.provider import PROMPT, DeepSeekExtractor
+from app.customer_intelligence.evidence import MIN_CONFIDENCE
+from app.customer_intelligence.provider import PROMPT, DeepSeekExtractor, ExtractionError
 from app.customer_intelligence.schemas import CustomerIntelligenceV2, Message
 from app.customer_intelligence.service import ConversationAnalysis
 from app.db.session import get_db, get_session_factory
 from app.main import app
-from tests.unit.customer_intelligence.wire import CAR, car, event, fact, plan
+from tests.unit.customer_intelligence.wire import CAR, car, encode, event, fact, plan
 
 
 def test_operation_templates_bind_to_the_complete_v2_schema(customer):
@@ -56,8 +57,102 @@ def test_thinking_is_explicit_only_when_requested(customer, mode):
         )
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        provider = DeepSeekExtractor(client, model="test", thinking=mode)
+        provider = DeepSeekExtractor(client, model="test", thinking=mode, extraction_version=2)
         assert not ConversationAnalysis().analyze(customer("A"), provider).issues
+
+
+@pytest.mark.parametrize("finish, outcome", [("stop", "completed"), ("length", "invalid_completion")])
+def test_deepseek_logs_usage_without_payload(caplog, finish, outcome):
+    def respond(request):
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"finish_reason": finish, "message": {"content": "private completion"}}],
+                "usage": {
+                    "prompt_tokens": 30,
+                    "completion_tokens": 10,
+                    "prompt_cache_hit_tokens": 20,
+                    "prompt_cache_miss_tokens": 10,
+                },
+            },
+        )
+
+    with (
+        caplog.at_level("INFO", logger="uvicorn.error.bi3li.deepseek"),
+        httpx.Client(transport=httpx.MockTransport(respond)) as client,
+    ):
+        provider = DeepSeekExtractor(client, model="test")
+        if finish == "stop":
+            provider.complete_json("private prompt", {"automatic_items": []}, max_tokens=512)
+        else:
+            with pytest.raises(ExtractionError):
+                provider.complete_json("private prompt", {"automatic_items": []}, max_tokens=512)
+
+    assert f"phase=automatic_reply model=test outcome={outcome}" in caplog.text
+    assert "http_status=200 duration_ms=" in caplog.text
+    assert "input_tokens=30 output_tokens=10 cache_hit_tokens=20 cache_miss_tokens=10" in caplog.text
+    assert "private" not in caplog.text
+
+
+def test_vehicle_switch_contract_requires_exact_local_alias_and_omits_weak_facts(customer):
+    assert "must match the declaration's operation_id exactly" in PROMPT
+    assert "Never put local on a" in PROMPT
+    assert f"confidence_score below {MIN_CONFIDENCE:g}" in PROMPT
+    assert "omit interest_level" in PROMPT
+    analysis = ConversationAnalysis()
+    first = customer("Je cherche un Dacia Duster.")
+    prior = analysis.submit(first, encode(first, plan(), car(), fact("model", "Duster", CAR)))
+    parent = {"opportunity_id": prior.keys["plan"]}
+    second = customer("Finalement je veux une Renault Clio.", "2")
+    scope = parent | {"vehicle_id": {"local": "clio"}}
+    declaration = car(parent, operation_id="clio")
+    result = analysis.submit(second, encode(second, declaration, fact("model", "Clio", scope)))
+    assert not result.issues
+    assert result.operations[-1].vehicle_id == result.keys["clio"]
+    assert {fields["model"].value for fields in analysis.state.vehicles.values()} == {"Duster", "Clio"}
+
+    invalid = customer("Et la Clio ?", "3")
+    mismatched_scope = scope | {"vehicle_id": {"local": "other"}}
+    low_confidence = fact(
+        "interest_level",
+        "high",
+        parent | {"vehicle_id": prior.keys["car"]},
+        basis="inferred",
+        confidence_score=MIN_CONFIDENCE - 0.01,
+    )
+    result = analysis.submit(
+        invalid,
+        encode(
+            invalid,
+            declaration | {"local": "other"},
+            fact("model", "Clio", mismatched_scope),
+            low_confidence,
+        ),
+    )
+    assert set(result.issues) == {
+        "operations[0]:invalid_shape",
+        "invalid_evidence_or_reference",
+        "unsupported_classification",
+    }
+    assert not result.operations and not result.automatic_review_safe
+
+
+def test_vehicle_photo_fixture_binds_literal_names_and_inquiry(customer):
+    message = customer("صيفط ليا صورة ديال رونو كليو من الجنب.")
+    result = ConversationAnalysis().submit(
+        message,
+        encode(
+            message,
+            plan(),
+            car(),
+            fact("brand", "رونو", CAR),
+            fact("model", "كليو", CAR),
+            event("general_inquiry", CAR),
+        ),
+    )
+    assert not result.issues and result.automatic_review_safe
+    inquiry = next(item for item in result.operations if item.kind == "general_inquiry")
+    assert inquiry.vehicle_id == result.keys["car"]
 
 
 def test_compact_prompt_covers_v2_vocabulary_and_supplies_issued_keys():
@@ -116,7 +211,7 @@ def test_compact_prompt_covers_v2_vocabulary_and_supplies_issued_keys():
         )
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        provider = DeepSeekExtractor(client, model="test")
+        provider = DeepSeekExtractor(client, model="test", extraction_version=2)
         assert not analysis.analyze(first, provider).issues
         result = analysis.analyze(second, provider)
         assert analysis.analyze(second, provider) == result
@@ -202,7 +297,7 @@ def test_deepseek_completions_reach_strict_parser_verbatim(customer, raw, issue)
 
     analysis = ConversationAnalysis()
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        result = analysis.analyze(customer("Fès"), DeepSeekExtractor(client, model="test"))
+        result = analysis.analyze(customer("Fès"), DeepSeekExtractor(client, model="test", extraction_version=2))
     assert result.issues == (issue,)
     assert not result.operations and not analysis.state.history
 

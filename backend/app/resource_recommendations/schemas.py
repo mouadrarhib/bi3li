@@ -18,6 +18,10 @@ class ResourceRecommendation(BaseModel):
     human_assistance_required: bool
 
 
+class RecommendationProposal(ResourceRecommendation):
+    vehicle_evidence: str | None = Field(default=None, min_length=1, max_length=360)
+
+
 class RecommendationFeedback(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

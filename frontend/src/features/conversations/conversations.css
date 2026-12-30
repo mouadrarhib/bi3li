@@ -274,6 +274,7 @@
 }
 
 .inbox-chat-head .ui-icon-button { flex: 0 0 var(--touch-target); }
+.inbox-auto-stop-error { font-size: var(--text-xs); max-inline-size: 6rem; }
 .inbox-chat-title { flex: 1; min-inline-size: 0; }
 .inbox-chat-title :is(h2, p) {
   margin: 0;

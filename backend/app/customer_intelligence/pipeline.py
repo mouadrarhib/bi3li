@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from app.customer_intelligence.evidence import Review
+from app.customer_intelligence.local_references import Normalization
 from app.customer_intelligence.persistence import PersistentConversationAnalysis
 from app.customer_intelligence.provider import ContextualExtractor
 from app.customer_intelligence.views import persisted_state
@@ -15,6 +16,7 @@ class ValidationDecisions(BaseModel):
     accepted: dict[str, str]
     issues: tuple[str, ...]
     rejected_indices: list[int] | None = None
+    normalizations: tuple[Normalization, ...] = ()
 
 
 class AnalysisResult(BaseModel):
@@ -55,19 +57,27 @@ def analyze_message(
     else:
         proposal = provider.complete(source)
         receipt, created = store.submit_once(
-            source.message, proposal.raw_json, message_id=message_id
+            source.message,
+            proposal.raw_json,
+            compilation=proposal.adapted,
+            message_id=message_id,
+            offered_vehicles=source.vehicle_catalog,
         )
         # A concurrent writer's receipt cannot be attributed to this call's raw output.
         if created:
             completion = proposal
 
-    decisions = ValidationDecisions(accepted=receipt.keys, issues=receipt.issues)
+    decisions = ValidationDecisions(accepted=receipt.keys, issues=receipt.issues,
+                                    normalizations=receipt.normalizations)
     result = AnalysisResult(reused_receipt=completion is None, validation=decisions)
     if evaluate:
         if completion is not None:
             result.ai_input = completion.ai_input
             result.raw_json = completion.raw_json
-            result.validation.rejected_indices = _rejected_indices(completion.raw_json, receipt)
+            if completion.adapted is None:
+                result.validation.rejected_indices = _rejected_indices(completion.raw_json, receipt)
+            else:
+                result.validation.rejected_indices = completion.adapted.rejected(receipt.keys)
         # Read through a new session after commit, not the provider's preflight snapshot.
         result.persisted_state = persisted_state(store.state)
     return result

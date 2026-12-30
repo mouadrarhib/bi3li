@@ -1,7 +1,9 @@
 """Read-only V2 handles for extraction and a JSON view of the reloaded projection."""
 
 from datetime import UTC, datetime
+from uuid import UUID
 
+from app.customer_intelligence.contract import proposed_catalog_id
 from app.customer_intelligence.decisions import customer_summary, lead_score
 from app.customer_intelligence.evidence import Bound
 from app.customer_intelligence.state import CustomerState, ManualCity
@@ -19,6 +21,9 @@ def vehicle_context(state: CustomerState) -> dict[str, object]:
         }
         if facts:
             values = {name: item.value for name, item in facts.items()}
+            model = facts.get("model")
+            if model and (vehicle_id := proposed_catalog_id(model.operation)) is not None:
+                values["catalog_vehicle_id"] = str(vehicle_id)
             latest = max(
                 (item.inbox.timestamp for item in facts.values() if item.inbox is not None),
                 default=None,
@@ -31,6 +36,32 @@ def vehicle_context(state: CustomerState) -> dict[str, object]:
         "vehicles_of_interest": [values for _, values in vehicles[-8:]],
         "recent_signal_types": list(dict.fromkeys(item.kind for item in state.active_signals[-8:])),
     }
+
+
+def catalog_ids_for_message(state: CustomerState, message_id: UUID) -> frozenset[UUID]:
+    return frozenset(
+        vehicle_id
+        for fields in state.vehicles.values()
+        if (item := fields.get("model")) is not None
+        and item.inbox is not None
+        and item.inbox.message_id == message_id
+        and state.is_current(item)
+        and (vehicle_id := proposed_catalog_id(item.operation)) is not None
+    )
+
+
+def catalog_exclusions_for_message(state: CustomerState, message_id: UUID) -> frozenset[UUID]:
+    """Keep an explicit, vehicle-scoped rejection distinct from an ambiguous mention."""
+    return frozenset(
+        vehicle_id
+        for event in state.events.values()
+        if event.kind == "no_longer_interested"
+        and event.inbox is not None
+        and event.inbox.message_id == message_id
+        and event.vehicle_id is not None
+        and (model := state.vehicles.get(event.vehicle_id, {}).get("model")) is not None
+        and (vehicle_id := proposed_catalog_id(model.operation)) is not None
+    )
 
 
 def _reference(item: Bound) -> dict:

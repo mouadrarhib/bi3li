@@ -6,13 +6,22 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.customer_intelligence.persistence import PersistentConversationAnalysis
 from app.customer_intelligence.provider import Completion, ExtractionError
-from app.customer_intelligence.views import vehicle_context
-from app.resource_library.queries import owned_vehicle
+from app.customer_intelligence.views import (
+    catalog_exclusions_for_message,
+    catalog_ids_for_message,
+    vehicle_context,
+)
+from app.resource_library.queries import catalog_vehicles, owned_vehicle
 from app.resource_library.schemas import CatalogResource
 from app.resource_library.service import ResourceLibrary
+from app.resource_library.vehicle_resolution import reference_matches
 from app.resource_recommendations import queries
 from app.resource_recommendations.prompts import RECOMMEND_RESOURCES
-from app.resource_recommendations.schemas import MAX_RECOMMENDATIONS, ResourceRecommendation
+from app.resource_recommendations.schemas import (
+    MAX_RECOMMENDATIONS,
+    RecommendationProposal,
+    ResourceRecommendation,
+)
 from app.whatsapp.media import MediaStorage
 
 CATALOG_LIMIT = 60
@@ -37,11 +46,11 @@ def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def _parse(raw: str) -> ResourceRecommendation:
+def _parse(raw: str) -> RecommendationProposal:
     try:
         if len(raw.encode()) > MAX_OUTPUT_BYTES:
             raise ValueError("Oversized JSON.")
-        return ResourceRecommendation.model_validate(
+        return RecommendationProposal.model_validate(
             json.loads(raw, object_pairs_hook=_unique_keys)
         )
     except (ValueError, RecursionError):
@@ -65,21 +74,46 @@ def recommend_resources(
         context = queries.conversation_context(db, user_id, conversation_id, turn)
         state = intelligence.state_through(db, turn.timestamp, message_id)
         catalog = ResourceLibrary(db, user_id).recommendation_catalog(storage, limit=CATALOG_LIMIT)
+        vehicles = catalog_vehicles(db, user_id)
     context.update(
         customer_message={"source": turn.source, "text": turn.text},
         verified_intelligence=vehicle_context(state),
         resources=[entry.model_dump(mode="json") for entry in catalog],
+        vehicle_catalog=[entry.model_dump(mode="json") for entry in vehicles.values()],
     )
 
     completion = provider.complete_json(
         RECOMMEND_RESOURCES, context, max_tokens=512, thinking="disabled"
     )
-    result = _parse(completion.raw_json)
+    proposal = _parse(completion.raw_json)
+    result = ResourceRecommendation.model_validate(proposal.model_dump(exclude={"vehicle_evidence"}))
     offered = {entry.id: entry for entry in catalog}
-    offered_vehicles = {entry.vehicle_id for entry in catalog}
     vehicle_id = result.vehicle_id
-    if result.intent in {"ambiguous", "vehicle_comparison"} or vehicle_id not in offered_vehicles:
+    if result.intent in {"ambiguous", "vehicle_comparison"} or vehicle_id not in vehicles:
         result.vehicle_id = None
+    elif vehicle_id is not None:
+        quoted_names = {
+            entry["vehicle"] for entry in context.get("previously_sent", []) if entry.get("quoted")
+        }
+        verified = catalog_ids_for_message(state, message_id)
+        if not reference_matches(
+            vehicle_id,
+            proposal.vehicle_evidence,
+            turn.text,
+            vehicles,
+            verified=verified,
+            excluded=catalog_exclusions_for_message(state, message_id),
+            quoted=frozenset(entry.id for entry in vehicles.values() if entry.name in quoted_names),
+            allow_semantic=True,
+            allow_implicit=bool(
+                context.get("earlier_turns") or context.get("older_anchors") or quoted_names
+                or "vehicle_evidence" not in proposal.model_fields_set
+            ),
+        ):
+            result.vehicle_id = None
+            result.recommended_resource_ids = []
+            if result.intent != "human_assistance":
+                result.intent = "ambiguous"
 
     with sessions.begin() as db:
         if queries.customer_turn(db, user_id, conversation_id, message_id) != turn:

@@ -140,7 +140,7 @@ def ai():
         )
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        yield DeepSeekExtractor(client, model="mock"), calls, reply
+        yield DeepSeekExtractor(client, model="mock", extraction_version=2), calls, reply
 
 
 @pytest.fixture

@@ -1,8 +1,10 @@
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid4
 
+import httpx
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -10,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.contacts.models import Contact
 from app.conversations.models import Message, MessageAttachment
 from app.conversations.service import (
+    AutomaticDispatchBlocked,
     ConversationNotFound,
     IdempotencyConflict,
     MessagingWindowClosed,
@@ -391,6 +394,80 @@ def test_media_reservation_is_replayed_without_uploading_or_sending_again(
     assert result.status == status
     outgoing.client.upload_media.assert_called_once()
     assert outgoing.client.send_media.call_count == int(failure != "upload")
+
+
+@pytest.mark.parametrize(
+    ("scenario", "requests", "status"),
+    [
+        ("accepted", ["media", "messages"], "sent"),
+        ("upload_fails", ["media"], "failed"),
+        ("uncertain", ["media", "messages"], "pending"),
+        ("stopped_after_upload", ["media"], "failed"),
+    ],
+)
+def test_automatic_attachment_uses_real_pipeline_with_simulated_whatsapp(
+    outgoing,
+    tmp_path,
+    scenario,
+    requests,
+    status,
+):
+    storage = MediaStorage(tmp_path / "media")
+    item_id = uuid4()
+    args = {key: value for key, value in outgoing.args.items() if key != "content"}
+    calls = []
+    file = storage.path(item_id)
+    file.parent.mkdir()
+    file.write_bytes(b"already validated")
+    media = MediaFile(file, "image/png", 17, "file-digest", "a.png")
+
+    def guard(_db, dispatching):
+        if dispatching and scenario == "stopped_after_upload":
+            raise AutomaticDispatchBlocked("stopped")
+
+    def transport(request):
+        endpoint = request.url.path.rsplit("/", 1)[-1]
+        calls.append(endpoint)
+        if endpoint == "media":
+            if scenario == "upload_fails":
+                raise httpx.ReadTimeout("simulated upload failure")
+            return httpx.Response(200, json={"id": "123"})
+        payload = json.loads(request.content)
+        assert payload["to"] == outgoing.settings.authorized_recipient
+        assert payload["image"] == {"id": "123"}
+        if scenario == "uncertain":
+            raise httpx.ReadTimeout("simulated missing provider response")
+        return httpx.Response(200, json={"messages": [{"id": "wamid.simulated"}]})
+
+    with (
+        WhatsAppCloudClient(outgoing.settings, transport=httpx.MockTransport(transport)) as client,
+        patch("app.conversations.service.lock_shareable_file", return_value=media),
+        patch("app.conversations.service.owned_attachment", return_value=Mock()),
+    ):
+        if scenario == "stopped_after_upload":
+            with pytest.raises(AutomaticDispatchBlocked, match="stopped"):
+                send_resource_attachment(
+                    outgoing.db,
+                    client,
+                    outgoing.settings,
+                    storage,
+                    **args,
+                    item_id=item_id,
+                    dispatch_guard=guard,
+                )
+        else:
+            send_resource_attachment(
+                outgoing.db,
+                client,
+                outgoing.settings,
+                storage,
+                **args,
+                item_id=item_id,
+                dispatch_guard=guard,
+            )
+
+    assert calls == requests
+    assert outgoing.message.status == status
 
 
 def test_voice_retry_matches_original_recording_even_if_encoder_output_changes(outgoing, tmp_path):

@@ -67,7 +67,10 @@ def enqueue_preparation(db: Session, user_id: UUID, conversation_id: UUID) -> No
 
 
 def set_preparation_enabled(db: Session, user_id: UUID, enabled: bool) -> None:
-    db.execute(update(User).where(User.id == user_id).values(auto_prepare_replies=enabled))
+    values = {"auto_prepare_replies": enabled}
+    if not enabled:
+        values.update(auto_send_started_at=None, auto_send_recipient=None)
+    db.execute(update(User).where(User.id == user_id).values(**values))
     if not enabled:
         affected = db.scalars(
             update(ReplyPreparation)

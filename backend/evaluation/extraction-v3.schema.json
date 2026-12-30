@@ -1,0 +1,3774 @@
+{
+  "$defs": {
+    "ActionEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "event",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^e[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "action_requested",
+            "salesperson_commitment"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "call",
+            "message",
+            "email",
+            "meeting",
+            "test_drive",
+            "quotation",
+            "showroom_visit",
+            "financing_discussion",
+            "other"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "content": {
+          "maxLength": 500,
+          "minLength": 1,
+          "pattern": "^[^\\x00]+$",
+          "title": "Content",
+          "type": "string"
+        },
+        "suggested_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Suggested At"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "kind",
+        "action",
+        "content"
+      ],
+      "title": "ActionEvent",
+      "type": "object"
+    },
+    "AppointmentEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "event",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^e[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "appointment_proposed",
+            "agreed_appointment"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "appointment_action": {
+          "enum": [
+            "call",
+            "message",
+            "email",
+            "meeting",
+            "test_drive",
+            "quotation",
+            "showroom_visit",
+            "financing_discussion",
+            "other"
+          ],
+          "title": "Appointment Action",
+          "type": "string"
+        },
+        "appointment_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Appointment At"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "kind",
+        "appointment_action"
+      ],
+      "title": "AppointmentEvent",
+      "type": "object"
+    },
+    "CityFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "enum": [
+            "city",
+            "neighborhood"
+          ],
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 120,
+          "minLength": 1,
+          "pattern": "^[^\\x00]+$",
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "CityFact",
+      "type": "object"
+    },
+    "Clear": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "clear",
+          "title": "Type",
+          "type": "string"
+        },
+        "target": {
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "target"
+      ],
+      "title": "Clear",
+      "type": "object"
+    },
+    "ComparisonEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "event",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^e[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "kind": {
+          "const": "vehicle_comparison",
+          "title": "Kind",
+          "type": "string"
+        },
+        "vehicles": {
+          "items": {
+            "maxLength": 12,
+            "pattern": "^[ovn][1-9][0-9]*$",
+            "type": "string"
+          },
+          "maxItems": 8,
+          "minItems": 2,
+          "title": "Vehicles",
+          "type": "array"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "kind",
+        "vehicles"
+      ],
+      "title": "ComparisonEvent",
+      "type": "object"
+    },
+    "CompetitorFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "const": "is_competitor",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "boolean"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "CompetitorFact",
+      "type": "object"
+    },
+    "ContactDirective": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "event",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^e[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "kind": {
+          "const": "contact_directive",
+          "title": "Kind",
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "call",
+            "message",
+            "email",
+            "meeting",
+            "test_drive",
+            "quotation",
+            "showroom_visit",
+            "financing_discussion",
+            "other",
+            "all"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "allowed": {
+          "title": "Allowed",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "kind",
+        "action",
+        "allowed"
+      ],
+      "title": "ContactDirective",
+      "type": "object"
+    },
+    "ContactEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "event",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^e[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "call_requested",
+            "call_refused"
+          ],
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "kind"
+      ],
+      "title": "ContactEvent",
+      "type": "object"
+    },
+    "CustomerTypeFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "const": "customer_type",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "enum": [
+            "individual",
+            "business",
+            "other"
+          ],
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "CustomerTypeFact",
+      "type": "object"
+    },
+    "DetailEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "event",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^e[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "requirement",
+            "vehicle_preference",
+            "budget",
+            "financing",
+            "objection",
+            "buying_signal",
+            "unanswered_question",
+            "missing_information"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "content": {
+          "maxLength": 500,
+          "minLength": 1,
+          "pattern": "^[^\\x00]+$",
+          "title": "Content",
+          "type": "string"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "kind",
+        "content"
+      ],
+      "title": "DetailEvent",
+      "type": "object"
+    },
+    "EmailFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "const": "email",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "description": "Source-local email token.",
+          "pattern": "^\\[email_[1-9][0-9]{0,5}\\]$",
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "EmailFact",
+      "type": "object"
+    },
+    "FinancingDurationFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "const": "financing_duration",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "description": "Number of months.",
+          "exclusiveMinimum": 0,
+          "maximum": 2147483647,
+          "title": "Value",
+          "type": "integer"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "FinancingDurationFact",
+      "type": "object"
+    },
+    "FuelFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "const": "fuel_type",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "enum": [
+            "diesel",
+            "petrol",
+            "hybrid",
+            "plug_in_hybrid",
+            "electric",
+            "other"
+          ],
+          "title": "Value",
+          "type": "string"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "FuelFact",
+      "type": "object"
+    },
+    "InsightEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "event",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^e[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "kind": {
+          "const": "insight",
+          "title": "Kind",
+          "type": "string"
+        },
+        "category": {
+          "enum": [
+            "need",
+            "preference",
+            "objection",
+            "buying_signal",
+            "other"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "content": {
+          "maxLength": 500,
+          "minLength": 1,
+          "pattern": "^[^\\x00]+$",
+          "title": "Content",
+          "type": "string"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "kind",
+        "category",
+        "content"
+      ],
+      "title": "InsightEvent",
+      "type": "object"
+    },
+    "InterestFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "const": "interest_level",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Value",
+          "type": "string"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "InterestFact",
+      "type": "object"
+    },
+    "LanguageFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "const": "preferred_language",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 35,
+          "minLength": 1,
+          "pattern": "^[^\\x00]+$",
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "LanguageFact",
+      "type": "object"
+    },
+    "MoneyFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "enum": [
+            "budget_min",
+            "budget_max",
+            "down_payment",
+            "monthly_payment"
+          ],
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 1000000000000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "pattern": "^(?:0|[1-9][0-9]{0,11})(?:\\.[0-9]{1,2})?$",
+              "type": "string"
+            }
+          ],
+          "title": "Value"
+        },
+        "currency": {
+          "const": "MAD",
+          "title": "Currency",
+          "type": "string"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value",
+        "currency"
+      ],
+      "title": "MoneyFact",
+      "type": "object"
+    },
+    "Opportunity": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "opportunity",
+          "title": "Type",
+          "type": "string"
+        },
+        "start": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 8192,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Start"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type"
+      ],
+      "title": "Opportunity",
+      "type": "object"
+    },
+    "OpportunityEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "event",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^e[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "general_inquiry",
+            "pricing_request",
+            "financing_inquiry",
+            "financing_blocked",
+            "financing_approved",
+            "deferred",
+            "ready_to_purchase",
+            "test_drive_request",
+            "negotiation",
+            "no_longer_interested",
+            "within_7_days",
+            "within_30_days",
+            "within_90_days",
+            "over_90_days",
+            "funds_available",
+            "engaged",
+            "showroom_visit_request",
+            "financing_discussion_request"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "kind"
+      ],
+      "title": "OpportunityEvent",
+      "type": "object"
+    },
+    "OptionsFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "const": "desired_options",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "items": {
+            "maxLength": 500,
+            "minLength": 1,
+            "pattern": "^[^\\x00]+$",
+            "type": "string"
+          },
+          "maxItems": 12,
+          "minItems": 1,
+          "title": "Value",
+          "type": "array"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "OptionsFact",
+      "type": "object"
+    },
+    "Outcome": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "resolve",
+          "title": "Type",
+          "type": "string"
+        },
+        "target": {
+          "maxLength": 12,
+          "pattern": "^e[1-9][0-9]*$",
+          "title": "Target",
+          "type": "string"
+        },
+        "resolution": {
+          "enum": [
+            "answered",
+            "fulfilled",
+            "completed",
+            "cancelled",
+            "withdrawn",
+            "declined"
+          ],
+          "title": "Resolution",
+          "type": "string"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "target",
+        "resolution"
+      ],
+      "title": "Outcome",
+      "type": "object"
+    },
+    "PaymentMethodFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "const": "payment_method",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "enum": [
+            "cash",
+            "financing",
+            "leasing",
+            "other"
+          ],
+          "title": "Value",
+          "type": "string"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "PaymentMethodFact",
+      "type": "object"
+    },
+    "ProfileDetailFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "enum": [
+            "preferred_contact_time",
+            "current_vehicle",
+            "notes"
+          ],
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 500,
+          "minLength": 1,
+          "pattern": "^[^\\x00]+$",
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "ProfileDetailFact",
+      "type": "object"
+    },
+    "ProfileNameFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "enum": [
+            "first_name",
+            "last_name",
+            "profession",
+            "company_name"
+          ],
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 255,
+          "minLength": 1,
+          "pattern": "^[^\\x00]+$",
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "ProfileNameFact",
+      "type": "object"
+    },
+    "PurchaseDetailFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "enum": [
+            "purchase_timeline",
+            "purchase_motivation",
+            "intended_usage",
+            "decision_maker"
+          ],
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 500,
+          "minLength": 1,
+          "pattern": "^[^\\x00]+$",
+          "title": "Value",
+          "type": "string"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "PurchaseDetailFact",
+      "type": "object"
+    },
+    "QuotationEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "event",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^e[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "quotation_delivered",
+            "quotation_withdrawn"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        },
+        "quote": {
+          "maxLength": 12,
+          "pattern": "^[qn][1-9][0-9]*$",
+          "title": "Quote",
+          "type": "string"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "kind",
+        "quote"
+      ],
+      "title": "QuotationEvent",
+      "type": "object"
+    },
+    "QuotationRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "event",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^e[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "kind": {
+          "const": "quotation_request",
+          "title": "Kind",
+          "type": "string"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        },
+        "quote": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[qn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "const": "new",
+              "type": "string"
+            }
+          ],
+          "title": "Quote"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "kind",
+        "quote"
+      ],
+      "title": "QuotationRequest",
+      "type": "object"
+    },
+    "ReportedStageFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "const": "sales_stage",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "enum": [
+            "new",
+            "qualified",
+            "test_drive",
+            "proposal",
+            "negotiation",
+            "won",
+            "lost"
+          ],
+          "title": "Value",
+          "type": "string"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "ReportedStageFact",
+      "type": "object"
+    },
+    "Retract": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "retract",
+          "title": "Type",
+          "type": "string"
+        },
+        "target": {
+          "maxLength": 12,
+          "pattern": "^[feovr][1-9][0-9]*$",
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "target"
+      ],
+      "title": "Retract",
+      "type": "object"
+    },
+    "TradeInFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "const": "has_trade_in",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "boolean"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "TradeInFact",
+      "type": "object"
+    },
+    "TransmissionFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "const": "transmission",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "enum": [
+            "automatic",
+            "manual",
+            "other"
+          ],
+          "title": "Value",
+          "type": "string"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "TransmissionFact",
+      "type": "object"
+    },
+    "Vehicle": {
+      "additionalProperties": false,
+      "description": "The literal model is its own citation. An unnamed vehicle needs separate evidence.",
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "type": {
+          "const": "vehicle",
+          "title": "Type",
+          "type": "string"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "pattern": "^[^\\s\\x00](?:[^\\x00]*[^\\s\\x00])?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Model"
+        },
+        "q": {
+          "anyOf": [
+            {
+              "maxLength": 8192,
+              "minLength": 1,
+              "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Q"
+        },
+        "on": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^[ovn][1-9][0-9]*$",
+          "title": "On",
+          "type": "string"
+        },
+        "cat": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^c[1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cat"
+        },
+        "start": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 8192,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Start"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "type",
+        "model"
+      ],
+      "title": "Vehicle",
+      "type": "object"
+    },
+    "VehicleNameFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "enum": [
+            "brand",
+            "trim",
+            "color"
+          ],
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 120,
+          "minLength": 1,
+          "pattern": "^[^\\x00]+$",
+          "title": "Value",
+          "type": "string"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "VehicleNameFact",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 3,
+      "title": "V",
+      "type": "integer"
+    },
+    "items": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "clear": "#/$defs/Clear",
+            "event": {
+              "discriminator": {
+                "mapping": {
+                  "action_requested": "#/$defs/ActionEvent",
+                  "agreed_appointment": "#/$defs/AppointmentEvent",
+                  "appointment_proposed": "#/$defs/AppointmentEvent",
+                  "budget": "#/$defs/DetailEvent",
+                  "buying_signal": "#/$defs/DetailEvent",
+                  "call_refused": "#/$defs/ContactEvent",
+                  "call_requested": "#/$defs/ContactEvent",
+                  "contact_directive": "#/$defs/ContactDirective",
+                  "deferred": "#/$defs/OpportunityEvent",
+                  "engaged": "#/$defs/OpportunityEvent",
+                  "financing": "#/$defs/DetailEvent",
+                  "financing_approved": "#/$defs/OpportunityEvent",
+                  "financing_blocked": "#/$defs/OpportunityEvent",
+                  "financing_discussion_request": "#/$defs/OpportunityEvent",
+                  "financing_inquiry": "#/$defs/OpportunityEvent",
+                  "funds_available": "#/$defs/OpportunityEvent",
+                  "general_inquiry": "#/$defs/OpportunityEvent",
+                  "insight": "#/$defs/InsightEvent",
+                  "missing_information": "#/$defs/DetailEvent",
+                  "negotiation": "#/$defs/OpportunityEvent",
+                  "no_longer_interested": "#/$defs/OpportunityEvent",
+                  "objection": "#/$defs/DetailEvent",
+                  "over_90_days": "#/$defs/OpportunityEvent",
+                  "pricing_request": "#/$defs/OpportunityEvent",
+                  "quotation_delivered": "#/$defs/QuotationEvent",
+                  "quotation_request": "#/$defs/QuotationRequest",
+                  "quotation_withdrawn": "#/$defs/QuotationEvent",
+                  "ready_to_purchase": "#/$defs/OpportunityEvent",
+                  "requirement": "#/$defs/DetailEvent",
+                  "salesperson_commitment": "#/$defs/ActionEvent",
+                  "showroom_visit_request": "#/$defs/OpportunityEvent",
+                  "test_drive_request": "#/$defs/OpportunityEvent",
+                  "unanswered_question": "#/$defs/DetailEvent",
+                  "vehicle_comparison": "#/$defs/ComparisonEvent",
+                  "vehicle_preference": "#/$defs/DetailEvent",
+                  "within_30_days": "#/$defs/OpportunityEvent",
+                  "within_7_days": "#/$defs/OpportunityEvent",
+                  "within_90_days": "#/$defs/OpportunityEvent"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/ContactEvent"
+                },
+                {
+                  "$ref": "#/$defs/ContactDirective"
+                },
+                {
+                  "$ref": "#/$defs/OpportunityEvent"
+                },
+                {
+                  "$ref": "#/$defs/ComparisonEvent"
+                },
+                {
+                  "$ref": "#/$defs/QuotationRequest"
+                },
+                {
+                  "$ref": "#/$defs/QuotationEvent"
+                },
+                {
+                  "$ref": "#/$defs/InsightEvent"
+                },
+                {
+                  "$ref": "#/$defs/DetailEvent"
+                },
+                {
+                  "$ref": "#/$defs/ActionEvent"
+                },
+                {
+                  "$ref": "#/$defs/AppointmentEvent"
+                }
+              ]
+            },
+            "fact": {
+              "discriminator": {
+                "mapping": {
+                  "brand": "#/$defs/VehicleNameFact",
+                  "budget_max": "#/$defs/MoneyFact",
+                  "budget_min": "#/$defs/MoneyFact",
+                  "city": "#/$defs/CityFact",
+                  "color": "#/$defs/VehicleNameFact",
+                  "company_name": "#/$defs/ProfileNameFact",
+                  "current_vehicle": "#/$defs/ProfileDetailFact",
+                  "customer_type": "#/$defs/CustomerTypeFact",
+                  "decision_maker": "#/$defs/PurchaseDetailFact",
+                  "desired_options": "#/$defs/OptionsFact",
+                  "down_payment": "#/$defs/MoneyFact",
+                  "email": "#/$defs/EmailFact",
+                  "financing_duration": "#/$defs/FinancingDurationFact",
+                  "first_name": "#/$defs/ProfileNameFact",
+                  "fuel_type": "#/$defs/FuelFact",
+                  "has_trade_in": "#/$defs/TradeInFact",
+                  "intended_usage": "#/$defs/PurchaseDetailFact",
+                  "interest_level": "#/$defs/InterestFact",
+                  "is_competitor": "#/$defs/CompetitorFact",
+                  "last_name": "#/$defs/ProfileNameFact",
+                  "monthly_payment": "#/$defs/MoneyFact",
+                  "neighborhood": "#/$defs/CityFact",
+                  "notes": "#/$defs/ProfileDetailFact",
+                  "payment_method": "#/$defs/PaymentMethodFact",
+                  "preferred_contact_time": "#/$defs/ProfileDetailFact",
+                  "preferred_language": "#/$defs/LanguageFact",
+                  "profession": "#/$defs/ProfileNameFact",
+                  "purchase_motivation": "#/$defs/PurchaseDetailFact",
+                  "purchase_timeline": "#/$defs/PurchaseDetailFact",
+                  "sales_stage": "#/$defs/ReportedStageFact",
+                  "transmission": "#/$defs/TransmissionFact",
+                  "trim": "#/$defs/VehicleNameFact"
+                },
+                "propertyName": "field"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/ProfileNameFact"
+                },
+                {
+                  "$ref": "#/$defs/EmailFact"
+                },
+                {
+                  "$ref": "#/$defs/CityFact"
+                },
+                {
+                  "$ref": "#/$defs/CustomerTypeFact"
+                },
+                {
+                  "$ref": "#/$defs/LanguageFact"
+                },
+                {
+                  "$ref": "#/$defs/ProfileDetailFact"
+                },
+                {
+                  "$ref": "#/$defs/VehicleNameFact"
+                },
+                {
+                  "$ref": "#/$defs/OptionsFact"
+                },
+                {
+                  "$ref": "#/$defs/CompetitorFact"
+                },
+                {
+                  "$ref": "#/$defs/InterestFact"
+                },
+                {
+                  "$ref": "#/$defs/TransmissionFact"
+                },
+                {
+                  "$ref": "#/$defs/FuelFact"
+                },
+                {
+                  "$ref": "#/$defs/PaymentMethodFact"
+                },
+                {
+                  "$ref": "#/$defs/MoneyFact"
+                },
+                {
+                  "$ref": "#/$defs/FinancingDurationFact"
+                },
+                {
+                  "$ref": "#/$defs/TradeInFact"
+                },
+                {
+                  "$ref": "#/$defs/PurchaseDetailFact"
+                },
+                {
+                  "$ref": "#/$defs/ReportedStageFact"
+                }
+              ]
+            },
+            "opportunity": "#/$defs/Opportunity",
+            "resolve": "#/$defs/Outcome",
+            "retract": "#/$defs/Retract",
+            "vehicle": "#/$defs/Vehicle"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/Opportunity"
+          },
+          {
+            "$ref": "#/$defs/Vehicle"
+          },
+          {
+            "$ref": "#/$defs/Clear"
+          },
+          {
+            "$ref": "#/$defs/Retract"
+          },
+          {
+            "$ref": "#/$defs/Outcome"
+          },
+          {
+            "discriminator": {
+              "mapping": {
+                "brand": "#/$defs/VehicleNameFact",
+                "budget_max": "#/$defs/MoneyFact",
+                "budget_min": "#/$defs/MoneyFact",
+                "city": "#/$defs/CityFact",
+                "color": "#/$defs/VehicleNameFact",
+                "company_name": "#/$defs/ProfileNameFact",
+                "current_vehicle": "#/$defs/ProfileDetailFact",
+                "customer_type": "#/$defs/CustomerTypeFact",
+                "decision_maker": "#/$defs/PurchaseDetailFact",
+                "desired_options": "#/$defs/OptionsFact",
+                "down_payment": "#/$defs/MoneyFact",
+                "email": "#/$defs/EmailFact",
+                "financing_duration": "#/$defs/FinancingDurationFact",
+                "first_name": "#/$defs/ProfileNameFact",
+                "fuel_type": "#/$defs/FuelFact",
+                "has_trade_in": "#/$defs/TradeInFact",
+                "intended_usage": "#/$defs/PurchaseDetailFact",
+                "interest_level": "#/$defs/InterestFact",
+                "is_competitor": "#/$defs/CompetitorFact",
+                "last_name": "#/$defs/ProfileNameFact",
+                "monthly_payment": "#/$defs/MoneyFact",
+                "neighborhood": "#/$defs/CityFact",
+                "notes": "#/$defs/ProfileDetailFact",
+                "payment_method": "#/$defs/PaymentMethodFact",
+                "preferred_contact_time": "#/$defs/ProfileDetailFact",
+                "preferred_language": "#/$defs/LanguageFact",
+                "profession": "#/$defs/ProfileNameFact",
+                "purchase_motivation": "#/$defs/PurchaseDetailFact",
+                "purchase_timeline": "#/$defs/PurchaseDetailFact",
+                "sales_stage": "#/$defs/ReportedStageFact",
+                "transmission": "#/$defs/TransmissionFact",
+                "trim": "#/$defs/VehicleNameFact"
+              },
+              "propertyName": "field"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ProfileNameFact"
+              },
+              {
+                "$ref": "#/$defs/EmailFact"
+              },
+              {
+                "$ref": "#/$defs/CityFact"
+              },
+              {
+                "$ref": "#/$defs/CustomerTypeFact"
+              },
+              {
+                "$ref": "#/$defs/LanguageFact"
+              },
+              {
+                "$ref": "#/$defs/ProfileDetailFact"
+              },
+              {
+                "$ref": "#/$defs/VehicleNameFact"
+              },
+              {
+                "$ref": "#/$defs/OptionsFact"
+              },
+              {
+                "$ref": "#/$defs/CompetitorFact"
+              },
+              {
+                "$ref": "#/$defs/InterestFact"
+              },
+              {
+                "$ref": "#/$defs/TransmissionFact"
+              },
+              {
+                "$ref": "#/$defs/FuelFact"
+              },
+              {
+                "$ref": "#/$defs/PaymentMethodFact"
+              },
+              {
+                "$ref": "#/$defs/MoneyFact"
+              },
+              {
+                "$ref": "#/$defs/FinancingDurationFact"
+              },
+              {
+                "$ref": "#/$defs/TradeInFact"
+              },
+              {
+                "$ref": "#/$defs/PurchaseDetailFact"
+              },
+              {
+                "$ref": "#/$defs/ReportedStageFact"
+              }
+            ]
+          },
+          {
+            "discriminator": {
+              "mapping": {
+                "action_requested": "#/$defs/ActionEvent",
+                "agreed_appointment": "#/$defs/AppointmentEvent",
+                "appointment_proposed": "#/$defs/AppointmentEvent",
+                "budget": "#/$defs/DetailEvent",
+                "buying_signal": "#/$defs/DetailEvent",
+                "call_refused": "#/$defs/ContactEvent",
+                "call_requested": "#/$defs/ContactEvent",
+                "contact_directive": "#/$defs/ContactDirective",
+                "deferred": "#/$defs/OpportunityEvent",
+                "engaged": "#/$defs/OpportunityEvent",
+                "financing": "#/$defs/DetailEvent",
+                "financing_approved": "#/$defs/OpportunityEvent",
+                "financing_blocked": "#/$defs/OpportunityEvent",
+                "financing_discussion_request": "#/$defs/OpportunityEvent",
+                "financing_inquiry": "#/$defs/OpportunityEvent",
+                "funds_available": "#/$defs/OpportunityEvent",
+                "general_inquiry": "#/$defs/OpportunityEvent",
+                "insight": "#/$defs/InsightEvent",
+                "missing_information": "#/$defs/DetailEvent",
+                "negotiation": "#/$defs/OpportunityEvent",
+                "no_longer_interested": "#/$defs/OpportunityEvent",
+                "objection": "#/$defs/DetailEvent",
+                "over_90_days": "#/$defs/OpportunityEvent",
+                "pricing_request": "#/$defs/OpportunityEvent",
+                "quotation_delivered": "#/$defs/QuotationEvent",
+                "quotation_request": "#/$defs/QuotationRequest",
+                "quotation_withdrawn": "#/$defs/QuotationEvent",
+                "ready_to_purchase": "#/$defs/OpportunityEvent",
+                "requirement": "#/$defs/DetailEvent",
+                "salesperson_commitment": "#/$defs/ActionEvent",
+                "showroom_visit_request": "#/$defs/OpportunityEvent",
+                "test_drive_request": "#/$defs/OpportunityEvent",
+                "unanswered_question": "#/$defs/DetailEvent",
+                "vehicle_comparison": "#/$defs/ComparisonEvent",
+                "vehicle_preference": "#/$defs/DetailEvent",
+                "within_30_days": "#/$defs/OpportunityEvent",
+                "within_7_days": "#/$defs/OpportunityEvent",
+                "within_90_days": "#/$defs/OpportunityEvent"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ContactEvent"
+              },
+              {
+                "$ref": "#/$defs/ContactDirective"
+              },
+              {
+                "$ref": "#/$defs/OpportunityEvent"
+              },
+              {
+                "$ref": "#/$defs/ComparisonEvent"
+              },
+              {
+                "$ref": "#/$defs/QuotationRequest"
+              },
+              {
+                "$ref": "#/$defs/QuotationEvent"
+              },
+              {
+                "$ref": "#/$defs/InsightEvent"
+              },
+              {
+                "$ref": "#/$defs/DetailEvent"
+              },
+              {
+                "$ref": "#/$defs/ActionEvent"
+              },
+              {
+                "$ref": "#/$defs/AppointmentEvent"
+              }
+            ]
+          }
+        ]
+      },
+      "maxItems": 64,
+      "title": "Items",
+      "type": "array"
+    }
+  },
+  "required": [
+    "v",
+    "items"
+  ],
+  "title": "Extraction",
+  "type": "object"
+}

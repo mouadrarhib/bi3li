@@ -67,12 +67,14 @@ export function Pagination({ offset, more, change }: { offset: number; more: boo
   </div>;
 }
 
-export function ItemBadges({ kind, language, visibility }: {
+export function ItemBadges({ kind, language, visibility, automatic = false }: {
   kind: Kind; language: Language | null; visibility: keyof typeof visibilities;
+  automatic?: boolean;
 }) {
   return <span className="library-badges">
     <span>{kinds[kind]}</span>
     {language && <span>{languages[language]}</span>}
     <span data-customer={visibility === "customer_facing"}>{visibilities[visibility]}</span>
+    {automatic && <span data-customer="true">Auto-approved</span>}
   </span>;
 }

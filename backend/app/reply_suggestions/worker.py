@@ -1,20 +1,21 @@
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from logging import getLogger
 
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.core.config import DeepSeekSettings, MediaSettings, ReplyGuidanceSettings
+from app.core.config import DeepSeekSettings, MediaSettings, ReplyGuidanceSettings, WhatsAppSettings
 from app.customer_intelligence.provider import deepseek_client
 from app.db.session import get_session_factory
 from app.reply_suggestions.guidance import GuidanceUnavailable, load_guidance
 from app.reply_suggestions.preparation import process_next_preparation
+from app.whatsapp.client import WhatsAppCloudClient
 from app.whatsapp.media import MediaStorage
 
 WORKER_COUNT = 2
-logger = getLogger(__name__)
+logger = getLogger("uvicorn.error.bi3li.reply_worker")
 
 
 async def _run(
@@ -24,8 +25,13 @@ async def _run(
     guidance: dict[str, str],
     *,
     auto_transcribe: bool,
+    sending: WhatsAppSettings | None,
 ) -> None:
-    with deepseek_client(settings) as provider:
+    with ExitStack() as stack:
+        provider = stack.enter_context(deepseek_client(settings))
+        transport = None
+        if sending is not None:
+            transport = sending, stack.enter_context(WhatsAppCloudClient(sending))
         while not stop.is_set():
             try:
                 worked = await asyncio.to_thread(
@@ -35,6 +41,7 @@ async def _run(
                     storage,
                     guidance,
                     auto_transcribe=auto_transcribe,
+                    transport=transport,
                 )
             except (SQLAlchemyError, ValidationError):
                 logger.warning("Automatic reply preparation queue unavailable")
@@ -51,9 +58,11 @@ async def reply_preparation_lifespan(*, auto_transcribe: bool) -> AsyncIterator[
     try:
         settings = DeepSeekSettings()
     except ValidationError:
+        logger.info("reply_workers status=disabled reason=invalid_deepseek_configuration")
         yield False
         return
     if not settings.enabled:
+        logger.info("reply_workers status=disabled reason=deepseek_disabled")
         yield False
         return
     try:
@@ -68,9 +77,21 @@ async def reply_preparation_lifespan(*, auto_transcribe: bool) -> AsyncIterator[
         return
 
     stop = asyncio.Event()
+    try:
+        sending = WhatsAppSettings()
+        if sending.automatic_recipient is None:
+            sending = None
+    except ValidationError:
+        sending = None
+    logger.info(
+        "reply_workers status=ready count=%s test_target_configured=%s auto_transcribe=%s",
+        WORKER_COUNT, sending is not None, auto_transcribe,
+    )
     tasks = [
         asyncio.create_task(
-            _run(stop, settings, storage, guidance, auto_transcribe=auto_transcribe)
+            _run(
+                stop, settings, storage, guidance, auto_transcribe=auto_transcribe, sending=sending
+            )
         )
         for _ in range(WORKER_COUNT)
     ]

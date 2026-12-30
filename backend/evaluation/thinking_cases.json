@@ -1,0 +1,98 @@
+[
+  {
+    "name":"apport",
+    "catalog":["Ora Silène","Ora Verve"],
+    "turns":[
+      {
+        "text":"Pour la Silène je prévois un apport de 25 000 MAD.",
+        "expected":{"models":["Silène"],"down_payment":25000},
+        "sample":[
+          {"type":"opportunity"},
+          {"type":"model","q":"Silène","on":"n1","cat":"c1"},
+          {"type":"fact","field":"down_payment","on":"n1","currency":"MAD","value":25000}
+        ]
+      },
+      {
+        "text":"Je corrige : mon apport sera de 32 000 MAD. Wach possible crédit sur 48 mois ?",
+        "voice":true,
+        "expected":{"down_payment":32000,"events":["financing_inquiry"],"correct":"down_payment"},
+        "sample":[
+          {"type":"fact","field":"down_payment","correct":"f1","currency":"MAD","value":32000,"q":"Je corrige : mon apport sera de 32 000 MAD."},
+          {"type":"event","kind":"financing_inquiry","mode":"question","on":"o1","q":"Wach possible crédit sur 48 mois ?"}
+        ]
+      }
+    ]
+  },
+  {
+    "name":"delivery",
+    "catalog":["Renault Express Van","Renault Master"],
+    "turns":[
+      {
+        "text":"بغيت إكسبريس لشي خدمة ديال التوصيل.",
+        "expected":{"models":["إكسبريس"],"intended_usage":["خدمة ديال التوصيل","التوصيل","خدمة التوصيل"]},
+        "sample":[
+          {"type":"opportunity"},
+          {"type":"model","q":"إكسبريس","on":"n1","cat":"c1"},
+          {"type":"fact","field":"intended_usage","value":"خدمة ديال التوصيل","on":"n1"}
+        ]
+      },
+      {
+        "text":"عافاك صيفط ليا تصاور ديالها",
+        "expected":{"events":["general_inquiry"],"vehicle":"إكسبريس"},
+        "sample":[{"type":"event","kind":"general_inquiry","on":"v1","ctx":["h1"]}]
+      }
+    ]
+  },
+  {
+    "name":"channel",
+    "catalog":[],
+    "turns":[
+      {
+        "text":"Appelez-moi, mais pas de messages.",
+        "expected":{"events":["call_requested","contact_directive"],"call":true,"message":false},
+        "sample":[
+          {"type":"event","kind":"call_requested","q":"Appelez-moi"},
+          {"type":"event","kind":"contact_directive","action":"message","allowed":false,"q":"pas de messages"}
+        ]
+      },
+      {
+        "text":"J'ai fait une erreur : je voulais dire ne m'appelez pas.",
+        "expected":{"events":["call_refused"],"correct":"call_requested","call":false,"message":false},
+        "sample":[{"type":"event","kind":"call_refused","correct":"e2"}]
+      }
+    ]
+  },
+  {
+    "name":"switch",
+    "catalog":["Lero Pampa","Lero Solis 8","Lero Solis 6"],
+    "turns":[
+      {
+        "text":"J'hésitais sur la Pampa",
+        "expected":{"models":["Pampa"]},
+        "sample":[{"type":"opportunity"},{"type":"model","q":"Pampa","cat":"c1","on":"n1"}]
+      },
+      {
+        "text":"La, bddelt rayi. Sift li ghir tsawer Solis 8.",
+        "catalog_index":1,
+        "expected":{"models":["Solis 8"],"events":["general_inquiry"],"vehicle":"Solis 8","retain":"Pampa"},
+        "sample":[{"type":"model","q":"Solis 8","cat":"c2","on":"o1"},{"type":"event","kind":"general_inquiry","on":"n1"}]
+      }
+    ]
+  },
+  {
+    "name":"profile",
+    "catalog":[],
+    "turns":[
+      {
+        "text":"Ana smiti Ilyas, sakn f Fès.",
+        "expected":{"city":"Fès","first_name":"Ilyas"},
+        "sample":[{"type":"fact","field":"first_name","value":"Ilyas"},{"type":"fact","field":"city","value":"Fès"}]
+      },
+      {
+        "text":"غلطت، ساكن فمكناس ماشي ففاس",
+        "expected":{"city":"مكناس","first_name":"Ilyas","correct":"city"},
+        "sample":[{"type":"fact","field":"city","value":"مكناس","correct":"f1"}]
+      }
+    ]
+  }
+]

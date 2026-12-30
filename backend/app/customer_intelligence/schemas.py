@@ -3,6 +3,7 @@ import json
 from datetime import UTC
 from decimal import Decimal
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -170,6 +171,13 @@ class ProfileDetailFact(_ContractModel):
 class VehicleNameFact(_VehicleTarget):
     field: Literal["brand", "model", "trim", "color"]
     value: ShortText
+    catalog_vehicle_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def model_only_catalog_reference(self) -> "VehicleNameFact":
+        if self.catalog_vehicle_id is not None and self.field != "model":
+            raise ValueError("Only model evidence can resolve a catalog vehicle.")
+        return self
 
 
 class OptionsFact(_VehicleTarget):
@@ -447,11 +455,14 @@ class CorrectEvent(_Revision):
     event: EventPayload
 
 
+Resolution = Literal["answered", "fulfilled", "completed", "cancelled", "withdrawn", "declined"]
+
+
 class ResolveEvent(_Revision):
     """A new outcome for a real prior event, not a correction of the original evidence."""
 
     operation: Literal["resolve_event"]
-    resolution: Literal["answered", "fulfilled", "completed", "cancelled", "withdrawn", "declined"]
+    resolution: Resolution
 
 
 class Retract(_Revision):

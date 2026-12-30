@@ -1,8 +1,18 @@
 from datetime import datetime
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKeyConstraint, Index, String
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    String,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import text
@@ -47,3 +57,18 @@ class ReplyPreparation(Base):
     message_id: Mapped[UUID | None]
     read_version: Mapped[int | None] = mapped_column(BigInteger)
     suggestion: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
+
+
+class AutomaticSendActivity(Base):
+    __tablename__ = "automatic_send_activity"
+    __table_args__ = (
+        UniqueConstraint("user_id", "source_message_id", name="uq_auto_send_source"),
+        Index("ix_auto_send_activity_owner", "user_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    conversation_id: Mapped[UUID | None]
+    source_message_id: Mapped[UUID | None]
+    outcome: Mapped[str] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -40,6 +40,8 @@ class IntelligenceEntry(Base):
     source_text: Mapped[str | None] = mapped_column(Text)
     reply_to: Mapped[str | None] = mapped_column(String(64))
     issues: Mapped[list[str]] = mapped_column(ARRAY(Text))
+    automatic_review_safe: Mapped[bool | None]
+    reference_audit: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     # Earlier sends that could not fulfill quotations when this receipt was admitted.
     failed_delivery_ids: Mapped[list[UUID]] = mapped_column(ARRAY(Uuid), server_default="{}")
     operation_count: Mapped[int] = mapped_column(SmallInteger)

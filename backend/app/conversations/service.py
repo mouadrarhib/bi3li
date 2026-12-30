@@ -1,11 +1,14 @@
+from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy.orm import Session
 
 from app.conversations.models import Message, MessageAttachment, MessageStatus
 from app.conversations.queries import (
+    CUSTOMER_SERVICE_WINDOW,
     get_outgoing_by_key,
     get_outgoing_target,
     insert_pending_message,
@@ -26,6 +29,7 @@ from app.realtime.schemas import (
     MessageEventData,
 )
 from app.realtime.service import EventBatch, event_transaction
+from app.reply_suggestions.automatic_queries import stop_for_failed_delivery
 from app.resource_library.models import MessageResourceItem
 from app.resource_library.service import lock_shareable_file, verify_shareable_text
 from app.whatsapp.client import WhatsAppAPIError, WhatsAppCloudClient
@@ -57,6 +61,24 @@ class OutdatedReply(Exception):
     pass
 
 
+class AutomaticDispatchBlocked(Exception):
+    pass
+
+
+type DispatchGuard = Callable[[Session, bool], None]
+
+
+@contextmanager
+def _dispatch(db: Session, guard: DispatchGuard | None):
+    if guard is None:
+        yield
+    else:
+        # Hold the authorization and inbox locks through the bounded provider request.
+        with db.begin():
+            guard(db, True)
+            yield
+
+
 def _replay(
     message: Message,
     content: str | None,
@@ -83,6 +105,7 @@ def send_text(
     content: str,
     resource_item_ids: tuple[UUID, ...] = (),
     expected_read_version: int | None = None,
+    dispatch_guard: DispatchGuard | None = None,
 ) -> tuple[OutgoingMessage, bool]:
     return _send_outgoing(
         db,
@@ -94,6 +117,7 @@ def send_text(
         content=content,
         resource_text_ids=tuple(sorted(set(resource_item_ids))),
         expected_read_version=expected_read_version,
+        dispatch_guard=dispatch_guard,
     )
 
 
@@ -133,6 +157,8 @@ def send_resource_attachment(
     key: UUID,
     item_id: UUID,
     expected_read_version: int | None = None,
+    dispatch_guard: DispatchGuard | None = None,
+    automatic_send_id: UUID | None = None,
 ) -> tuple[OutgoingMessage, bool]:
     return _send_outgoing(
         db,
@@ -145,6 +171,8 @@ def send_resource_attachment(
         storage=storage,
         resource_item_id=item_id,
         expected_read_version=expected_read_version,
+        dispatch_guard=dispatch_guard,
+        automatic_send_id=automatic_send_id,
     )
 
 
@@ -162,6 +190,8 @@ def _send_outgoing(
     resource_item_id: UUID | None = None,
     resource_text_ids: tuple[UUID, ...] = (),
     expected_read_version: int | None = None,
+    dispatch_guard: DispatchGuard | None = None,
+    automatic_send_id: UUID | None = None,
 ) -> tuple[OutgoingMessage, bool]:
     message_type = media.type if media else "text"
     signature = None
@@ -179,12 +209,15 @@ def _send_outgoing(
     attachment_id = None
     scope = {"user_id": user_id, "conversation_id": conversation_id}
     with event_transaction(db) as events:
+        if dispatch_guard is not None:
+            dispatch_guard(db, False)
+            current_version = expected_read_version
+        else:
+            # Manual reservations and automatic dispatch share the same inbox lock.
+            current_version = lock_inbound_version(db, **scope)
         target = get_outgoing_target(db, **scope)
         if target is None:
             raise ConversationNotFound
-        current_version = (
-            lock_inbound_version(db, **scope) if expected_read_version is not None else None
-        )
         existing = get_outgoing_by_key(db, **scope, key=key)
         if existing is not None:
             replay_type = None if resource_item_id is not None else message_type
@@ -198,11 +231,11 @@ def _send_outgoing(
             or contact.whatsapp_id != settings.authorized_recipient
         ):
             raise OutgoingMessageForbidden
-        if current_version != expected_read_version:
+        if expected_read_version is not None and current_version != expected_read_version:
             raise OutdatedReply
         now = datetime.now(UTC)
         inbound_at = latest_inbound_at(db, **scope)
-        if inbound_at is None or not now - timedelta(hours=24) < inbound_at <= now:
+        if inbound_at is None or not now - CUSTOMER_SERVICE_WINDOW < inbound_at <= now:
             raise MessagingWindowClosed
 
         if resource_item_id is not None:
@@ -220,6 +253,7 @@ def _send_outgoing(
             timestamp=now,
             message_type=message_type,
             provider_metadata={"upload": signature} if signature else None,
+            automatic_send_id=automatic_send_id,
         )
         if message is None:
             # A concurrent request reserved the key and committed before this insert returned.
@@ -303,18 +337,25 @@ def _send_outgoing(
                     raise OSError("Stored attachment is no longer available.")
                 attachment.media_id = media_id
             uploading = False
-            provider_id = client.send_media(
-                stored, media_id, caption=content, message_id=message_id
-            )
+            with _dispatch(db, dispatch_guard):
+                provider_id = client.send_media(
+                    stored, media_id, caption=content, message_id=message_id
+                )
         else:
-            provider_id = client.send_text(content or "", message_id=message_id)
-    except (WhatsAppAPIError, OSError) as error:
+            with _dispatch(db, dispatch_guard):
+                provider_id = client.send_text(content or "", message_id=message_id)
+    except (WhatsAppAPIError, OSError, AutomaticDispatchBlocked) as error:
+        cancelled = isinstance(error, AutomaticDispatchBlocked)
         with event_transaction(db) as events:
             message = lock_outgoing_message(db, **scope, message_id=message_id)
             if message.status == "pending" and (
-                uploading or (isinstance(error, WhatsAppAPIError) and _is_definite_rejection(error))
+                cancelled
+                or uploading
+                or (isinstance(error, WhatsAppAPIError) and _is_definite_rejection(error))
             ):
                 details: dict[str, object] = {"stage": "upload"} if uploading else {}
+                if cancelled:
+                    details = {"stage": "automatic_dispatch_cancelled"}
                 if isinstance(error, WhatsAppAPIError):
                     details.update(
                         {
@@ -333,7 +374,10 @@ def _send_outgoing(
                 )
             # No resend after a timeout, transport error or uncertain response. A
             # signed delivery event can recover the provider ID using the callback ID.
-            return OutgoingMessage.model_validate(message), True
+            result = OutgoingMessage.model_validate(message)
+        if cancelled:
+            raise
+        return result, True
 
     with event_transaction(db) as events:
         message = lock_outgoing_message(db, **scope, message_id=message_id)
@@ -385,7 +429,10 @@ def apply_delivery_status(
     ):
         return
     details = {"meta_codes": [error.code for error in event.errors]} if event.errors else None
+    previous = message.status
     _record_status(db, message, event.status, event.timestamp, details, events=events)
+    if previous != "failed" and message.status == "failed":
+        stop_for_failed_delivery(db, message)
 
 
 def _bind_provider_id(db: Session, message: Message, provider_id: str) -> None:

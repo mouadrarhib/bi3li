@@ -10,7 +10,10 @@ from app.customer_intelligence.provider import ExtractionError
 from app.customer_intelligence.schemas import Message
 from app.customer_intelligence.service import ConversationAnalysis
 from app.customer_intelligence.views import vehicle_context
-from evaluation.recommendations import CASES, CLIO, CLIO_PDF, NOT_OFFERED, output, run_case
+from app.resource_library.schemas import CatalogVehicle
+from evaluation.recommendations import (
+    CASES, CLIO, CLIO_PDF, EXPRESS, EXPRESS_PHOTOS, NOT_OFFERED, output, run_case,
+)
 from tests.unit.customer_intelligence.wire import CAR, car, encode, fact, plan
 
 
@@ -63,6 +66,41 @@ def test_archived_vehicle_after_provider_cannot_be_returned():
         archived_vehicles=(CLIO,),
     )
     assert run_case(case).model_dump(mode="json") == output("resource_request")
+
+
+@pytest.mark.parametrize("mention", ["Express", "إكسبريس"])
+def test_recommendations_resolve_short_and_arabic_vehicle_mentions(mention):
+    case = replace(
+        CASES[0],
+        text=f"Sift lia tswira dyal {mention}",
+        catalog=(EXPRESS_PHOTOS,),
+        proposal=output("resource_request", EXPRESS, EXPRESS_PHOTOS.id) | {"vehicle_evidence": mention},
+    )
+    assert run_case(case).model_dump(mode="json") == output(
+        "resource_request", EXPRESS, EXPRESS_PHOTOS.id
+    )
+
+
+def test_recommendations_do_not_choose_between_two_matching_catalog_models():
+    case = replace(
+        CASES[0],
+        text="Sift lia tswira dyal Express",
+        catalog=(EXPRESS_PHOTOS,),
+        vehicles=(CatalogVehicle(id=uuid4(), make="Example", model="Express Cargo"),),
+        proposal=output("resource_request", EXPRESS, EXPRESS_PHOTOS.id) | {"vehicle_evidence": "Express"},
+    )
+    assert run_case(case).model_dump(mode="json") == output("ambiguous", human=True)
+
+
+def test_recommendations_can_resolve_active_vehicle_without_a_saved_resource():
+    case = replace(
+        CASES[0],
+        text="Sift lia tswira dyal Express",
+        catalog=(),
+        vehicles=(CatalogVehicle(id=EXPRESS, make="Renault", model="Express Van"),),
+        proposal=output("resource_request", EXPRESS) | {"vehicle_evidence": "Express"},
+    )
+    assert run_case(case).model_dump(mode="json") == output("resource_request", EXPRESS)
 
 
 def test_verified_intelligence_only_includes_relevant_facts_through_the_target():

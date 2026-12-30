@@ -1,0 +1,28 @@
+{
+  "apport/1": {
+    "sample": [
+      {"type":"opportunity"},
+      {"type":"vehicle","model":"Silène","on":"n1","cat":"c1"},
+      {"type":"fact","field":"down_payment","on":"n1","currency":"MAD","value":25000}
+    ]
+  },
+  "delivery/1": {
+    "labels":{"usage_core":[27,34],"usage_spans":[[13,34],[17,34],[27,34]]},
+    "sample":[
+      {"type":"vehicle","model":"إكسبريس","cat":"c1"},
+      {"type":"fact","field":"intended_usage","value":"خدمة ديال التوصيل","on":"n1"}
+    ]
+  },
+  "channel/2": {
+    "labels":{"refusal_span":[39,55]}
+  },
+  "switch/1": {
+    "sample":[{"type":"vehicle","model":"Pampa","cat":"c1"}]
+  },
+  "switch/2": {
+    "sample":[
+      {"type":"vehicle","model":"Solis 8","cat":"c2","on":"o1"},
+      {"type":"event","kind":"general_inquiry","on":"n1"}
+    ]
+  }
+}

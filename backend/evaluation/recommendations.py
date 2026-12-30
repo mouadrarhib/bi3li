@@ -12,7 +12,7 @@ import httpx
 
 from app.customer_intelligence.provider import DeepSeekExtractor, ExtractionError
 from app.customer_intelligence.state import CustomerState
-from app.resource_library.schemas import CatalogResource
+from app.resource_library.schemas import CatalogResource, CatalogVehicle
 from app.resource_recommendations.queries import CustomerTurn
 from app.resource_recommendations.schemas import ResourceRecommendation
 from app.resource_recommendations.service import recommend_resources
@@ -107,6 +107,7 @@ class Case:
     archived_vehicles: tuple[UUID, ...] = ()
     older_anchors: tuple[dict[str, str], ...] = ()
     previously_sent: tuple[dict[str, str], ...] = ()
+    vehicles: tuple[CatalogVehicle, ...] = ()
 
 
 CASES = (
@@ -225,6 +226,13 @@ def run_case(case: Case, *, raw: str | None = None) -> ResourceRecommendation:
     if case.previously_sent:
         history_context["previously_sent"] = list(case.previously_sent)
     calls = []
+    vehicles = {row.id: row for row in case.vehicles}
+    for entry in case.catalog:
+        if entry.vehicle_id is not None and entry.vehicle:
+            make, model = entry.vehicle.split(" ", 1)
+            vehicles.setdefault(
+                entry.vehicle_id, CatalogVehicle(id=entry.vehicle_id, make=make, model=model)
+            )
 
     def catalog(_storage, *, limit, ids=None):
         if ids is None:
@@ -240,6 +248,7 @@ def run_case(case: Case, *, raw: str | None = None) -> ResourceRecommendation:
         for key, value in history_context.items():
             assert context[key] == value
         assert context["resources"] == [item.model_dump(mode="json") for item in case.catalog]
+        assert context["vehicle_catalog"] == [item.model_dump(mode="json") for item in vehicles.values()]
         assert payload["thinking"] == {"type": "disabled"}
         assert payload["max_tokens"] == 512
         content = json.dumps(case.proposal) if raw is None else raw
@@ -257,6 +266,7 @@ def run_case(case: Case, *, raw: str | None = None) -> ResourceRecommendation:
         ),
         patch(f"{path}.PersistentConversationAnalysis") as store,
         patch(f"{path}.ResourceLibrary") as library,
+        patch(f"{path}.catalog_vehicles", return_value=vehicles),
         patch(
             f"{path}.owned_vehicle",
             side_effect=lambda _db, _user, vehicle_id: Mock(

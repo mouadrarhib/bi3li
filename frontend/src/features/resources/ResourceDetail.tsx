@@ -1,4 +1,4 @@
-import { ArchiveBoxIcon, ArrowLeftIcon, CaretRightIcon, MicrophoneIcon, PaperclipIcon,
+import { ArchiveBoxIcon, ArrowLeftIcon, CaretRightIcon, CheckCircleIcon, MicrophoneIcon, PaperclipIcon,
   PencilSimpleIcon, PlusIcon, StarIcon, TrashIcon } from "@phosphor-icons/react";
 import { useCallback, useState } from "react";
 import { Link, useNavigate } from "react-router";
@@ -6,6 +6,7 @@ import { Button } from "../../components/ui/Button";
 import { Alert } from "../../components/ui/Feedback";
 import { ApiError } from "../../lib/api";
 import {
+  approveVehiclePhotos,
   deleteItem, deleteResource, loadItems, loadResource, pageSize, thumbnailUrl, updateItem, updateResourceFlags,
   type Item, type ItemFilters, type Vehicle,
 } from "./api";
@@ -43,7 +44,8 @@ function ResourceItemCard({ item, act }: { item: Item; act: (action: ExistingIte
         <strong dir="auto" title={photo ? label : undefined}>{label}</strong>
         {item.text && <small className="library-text-snippet" lang={contentLanguage(item.language)}
           dir={item.language === "darija" ? "rtl" : "auto"}>{item.text}</small>}
-        <ItemBadges kind={item.kind} language={item.language} visibility={item.visibility} />
+        <ItemBadges kind={item.kind} language={item.language} visibility={item.visibility}
+          automatic={item.automatic_use != null} />
       </span>
       {!photo && <CaretRightIcon className="library-directional" size={16} aria-hidden="true" />}
     </button>
@@ -73,6 +75,8 @@ export function ResourceDetail({ id, vehicles, vehicleReady, onExpired }: {
   const [favoriteError, setFavoriteError] = useState("");
   const [itemAction, setItemAction] = useState<ItemAction>();
   const [photosToShare, setPhotosToShare] = useState<string[]>();
+  const [confirmPhotoApproval, setConfirmPhotoApproval] = useState(false);
+  const [approvedCount, setApprovedCount] = useState<number>();
   const loadHeader = useCallback((signal: AbortSignal) => loadResource(id, signal), [id]);
   const loadContent = useCallback((signal: AbortSignal) => loadItems(id, filters, offset, signal), [id, filters, offset]);
   const header = useLibraryQuery(loadHeader, onExpired);
@@ -153,6 +157,18 @@ export function ResourceDetail({ id, vehicles, vehicleReady, onExpired }: {
               </Button>
             </div>
           </header>
+          {resource.vehicle_model_id && !resource.archived && !model?.archived && <div className="library-toolbar">
+            <div className="library-grow">
+              <p>Approve customer-facing photos for automatic replies.</p>
+              {approvedCount !== undefined && <p role="status">
+                {approvedCount === 0 ? "No new photos to approve."
+                  : approvedCount === 1 ? "1 photo approved." : `${approvedCount} photos approved.`}
+              </p>}
+            </div>
+            <Button variant="secondary" onClick={() => setConfirmPhotoApproval(true)}>
+              <CheckCircleIcon size={18} aria-hidden="true" /> Approve all photos
+            </Button>
+          </div>}
           <div className="library-item-filters">
             <ItemFilterFields filters={filters} change={(next) => { setFilters(next); setOffset(0); }} />
           </div>
@@ -176,6 +192,19 @@ export function ResourceDetail({ id, vehicles, vehicleReady, onExpired }: {
             <Pagination offset={offset} more={(items.data?.length ?? 0) > pageSize} change={setOffset} />
           </LibraryState>
         </section>
+        {confirmPhotoApproval && <LibraryForm title="Approve all customer-facing photos?"
+          action="Approve photos" close={() => setConfirmPhotoApproval(false)}
+          submit={async (_fields, signal) => {
+            const count = await approveVehiclePhotos(resource.id, signal);
+            if (!signal.aborted) {
+              setApprovedCount(count);
+              items.reload();
+            }
+          }}>
+          <p>All customer-facing photos in <bdi>{resource.title}</bdi> will be approved for automatic replies,
+            including photos on other pages or hidden by filters. Internal photos stay private.</p>
+          <p>Approval does not send photos now. Automatic replies can select one approved photo at a time.</p>
+        </LibraryForm>}
         {photosToShare && <LibraryForm title="Make photos customer-facing?" action="Confirm visibility"
           close={() => setPhotosToShare(undefined)}
           submit={async (_fields, signal) => {

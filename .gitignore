@@ -13,6 +13,36 @@ dist/
 *.tsbuildinfo
 /backend/.media/
 
+# Local credentials, private exports, media and database backups.
+*.pem
+*.key
+*.p12
+*.pfx
+*.dump
+*.sql.gz
+*.sqlite*
+.secrets/
+.private/
+/backend/private/
+/backend/uploads/
+/backend/exports/
+/backend/backups/
+
+# Keep raw model responses, run manifests and reports outside source control.
+# Reviewed synthetic regression fixtures and schemas are tracked explicitly.
+*.jsonl
+*.jsonl.gz
+*.log
+*-frozen.json
+*-first-live.json
+/backend/evaluation/artifacts/
+/backend/evaluation/recordings/
+/backend/evaluation/reports/
+/backend/evaluation/runs/
+/backend/evaluation/tmp/
+/frontend/playwright-report/
+/frontend/test-results/
+
 # Local ASR assets and llama.cpp runtime.
 /.local/fihria-asr/
 *.gguf

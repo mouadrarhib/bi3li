@@ -1,11 +1,13 @@
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
+from dataclasses import replace
 from datetime import datetime
 from uuid import UUID, uuid4
 
 from pydantic import TypeAdapter
 
-from app.customer_intelligence.contract import Proposals, parse_output
+from app.customer_intelligence.automatic_review import safe_for_automatic_review
+from app.customer_intelligence.contract import Proposals, parse_output, validate_catalog_resolutions
 from app.customer_intelligence.evidence import InboxSource, Review, review
 from app.customer_intelligence.provider import (
     ContextualExtractor,
@@ -15,6 +17,7 @@ from app.customer_intelligence.provider import (
 )
 from app.customer_intelligence.schemas import Identifier, Message
 from app.customer_intelligence.state import CustomerState, ManualCity, admit, project
+from app.resource_library.schemas import CatalogVehicle
 
 
 class ConversationAnalysis:
@@ -64,16 +67,26 @@ class ConversationAnalysis:
             return source
         try:
             if isinstance(provider, ContextualExtractor):
-                raw = provider.complete(source).raw_json
+                completion = provider.complete(source)
+                raw = completion.adapted.proposals if completion.adapted else completion.raw_json
             else:
                 raw = provider.extract(message, source.history)
         except ExtractionError:
             return self._accept(message, Proposals(issues=("provider_unavailable",)))
-        return self.submit(message, raw)
+        return self.submit(message, raw, catalog={entry.id: entry for entry in source.vehicle_catalog})
 
-    def submit(self, message: Message, raw: str) -> Review:
+    def submit(
+        self,
+        message: Message,
+        raw: str | Proposals,
+        *,
+        catalog: Mapping[UUID, CatalogVehicle] | None = None,
+    ) -> Review:
         """Apply an untrusted completion through exactly the same boundary as live extraction."""
-        return self._previous(message) or self._accept(message, parse_output(raw, message))
+        if previous := self._previous(message):
+            return previous
+        proposals = parse_output(raw, message) if isinstance(raw, str) else raw
+        return self._accept(message, validate_catalog_resolutions(proposals, catalog or {}))
 
     def _time(self, record: Message | Review | ManualCity) -> tuple[datetime, int, str]:
         if isinstance(record, ManualCity):
@@ -144,12 +157,23 @@ class ConversationAnalysis:
         output: Proposals,
         *,
         current: CustomerState | None = None,
+        classify_automatic_review: bool = False,
     ) -> Review:
         before = project(prefix)
         history = [record.message for record in prefix if isinstance(record, Review)]
         catalog = before.catalog(self._conversation_id, message, history)
         bound = review(message, output, catalog, self._inbox.get(message.source_message_id))
-        return admit(prefix, before, bound, output.referenced, current=current)
+        referenced = output.referenced.union(change.alias for change in bound.normalizations)
+        result = admit(prefix, before, bound, referenced, current=current)
+        result = replace(result, normalizations=bound.normalizations)
+        if classify_automatic_review:
+            result = replace(
+                result,
+                automatic_review_safe=safe_for_automatic_review(
+                    output, result, catalog, before.history
+                ),
+            )
+        return result
 
     def _accept(self, message: Message, output: Proposals) -> Review:
         index = self._index(message)
@@ -159,7 +183,13 @@ class ConversationAnalysis:
         # not displace a newer committed edit of that same target.
         delayed = not replacing and index < len(self._records)
         current = project(self._records) if delayed else None
-        result = self._validate(records, message, output, current=current)
+        result = self._validate(
+            records,
+            message,
+            output,
+            current=current,
+            classify_automatic_review=True,
+        )
         self._receipts[message.key] = result
         records.append(result)
         suffix_start = index + 1 if replacing else index

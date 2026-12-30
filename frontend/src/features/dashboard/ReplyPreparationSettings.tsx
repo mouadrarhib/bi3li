@@ -4,6 +4,7 @@ import { Card } from "../../components/ui/Feedback";
 import { ApiContractError, ApiError, isRecord, requestJson } from "../../lib/api";
 import { useAuth } from "../auth/hooks/authContext";
 import { useLibraryQuery } from "../resources/useLibraryQuery";
+import { AutomaticSendingSettings } from "./AutomaticSendingSettings";
 
 const path = "/api/v1/account/reply-preparation";
 
@@ -49,32 +50,35 @@ export function ReplyPreparationSettings() {
   return <section className="dashboard-section" aria-labelledby="dashboard-reply-preparation">
     <header className="dashboard-section-heading">
       <h2 id="dashboard-reply-preparation">Reply assistance</h2>
-      <p>Choose how reply drafts are prepared.</p>
+      <p>Manage reply drafts and sending for the authorized test number.</p>
     </header>
-    <Card className="dashboard-card">
-      <div className="dashboard-feedback-body">
-        {data ? <label className="dashboard-switch">
-          <span>
-            <strong id="dashboard-automatic-replies">Automatically prepare replies</strong>
-            <span id="dashboard-automatic-replies-description">
-              Prepare drafts and resources for new messages. You still choose what to send.
+    <div className="dashboard-section-content">
+      <Card className="dashboard-card">
+        <div className="dashboard-feedback-body">
+          {data ? <label className="dashboard-switch">
+            <span>
+              <strong id="dashboard-automatic-replies">Automatically prepare replies</strong>
+              <span id="dashboard-automatic-replies-description" className="dashboard-switch-description">
+                Prepare drafts and suggest resources for new messages.
+              </span>
             </span>
-          </span>
-          <span className="dashboard-switch-control">
-            <input className="ui-visually-hidden" type="checkbox" role="switch"
-              aria-labelledby="dashboard-automatic-replies" aria-describedby="dashboard-automatic-replies-description"
-              checked={saved ?? data.enabled} disabled={saving}
-              onChange={(event) => void save(event.target.checked)} />
-            <span className="dashboard-switch-track" aria-hidden="true" />
-          </span>
-        </label>
-          : error ? <div className="dashboard-feedback-error">
-            <p role="alert">{error}</p>
-            <Button variant="secondary" onClick={reload}>Retry</Button>
-          </div> : <p role="status">Loading reply preferences…</p>}
-        {saving && <p role="status">Saving preference…</p>}
-        {saveError && <p role="alert">Couldn’t save your preference. Try again.</p>}
-      </div>
-    </Card>
+            <span className="dashboard-switch-control">
+              <input className="ui-visually-hidden" type="checkbox" role="switch"
+                aria-labelledby="dashboard-automatic-replies" aria-describedby="dashboard-automatic-replies-description"
+                checked={saved ?? data.enabled} disabled={saving}
+                onChange={(event) => void save(event.target.checked)} />
+              <span className="dashboard-switch-track" aria-hidden="true" />
+            </span>
+          </label>
+            : error ? <div className="dashboard-feedback-error">
+              <p role="alert">{error}</p>
+              <Button variant="secondary" onClick={reload}>Retry</Button>
+            </div> : <p role="status">Loading reply preferences…</p>}
+          {saving && <p role="status">Saving preference…</p>}
+          {saveError && <p role="alert">Couldn’t save your preference. Try again.</p>}
+        </div>
+      </Card>
+      <AutomaticSendingSettings preparationEnabled={(saved ?? data?.enabled) === true} />
+    </div>
   </section>;
 }

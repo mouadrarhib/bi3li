@@ -14,7 +14,7 @@ import pytest
 from alembic import command
 from PIL import Image
 from pypdf import PdfWriter
-from sqlalchemy import select, text
+from sqlalchemy import MetaData, Table, select, text
 from sqlalchemy.orm import sessionmaker
 
 from app.auth.dependencies import get_auth_settings
@@ -474,34 +474,79 @@ async def test_failure_retry_concurrency_and_archive_guards(api):
 
 def test_upgrade_backfills_existing_resource_sends_without_changing_messages(postgres_at):
     item_id, message_id, resource_id = uuid4(), uuid4(), uuid4()
+    owner, account, contact, thread, inbound = (uuid4() for _ in range(5))
     with postgres_at("ac1f83b702df") as (engine, config):
-        sessions = sessionmaker(bind=engine)
-        actor = seed_inbox(sessions)
-        with sessions.begin() as db:
-            db.execute(
-                text(
-                    "INSERT INTO resources (id, user_id, title, category) VALUES (:id, :owner, 'Before', 'Specs')"
-                ),
-                {"id": resource_id, "owner": actor.user},
+        metadata = MetaData()
+        with engine.begin() as connection:
+
+            def insert_historical(table_name, **values):
+                table = Table(table_name, metadata, autoload_with=connection)
+                connection.execute(table.insert().values(**values))
+
+            insert_historical(
+                "users",
+                id=owner,
+                email="historical@example.test",
+                full_name="Resource fixture",
+                hashed_password="!",
             )
-            db.add(
-                Message(
-                    id=message_id,
-                    user_id=actor.user,
-                    conversation_id=actor.thread,
-                    direction="outbound",
-                    message_type="image",
-                    status="sent",
-                    message_timestamp=datetime.now(UTC),
-                    whatsapp_message_id="wamid.before",
-                    provider_metadata={"upload": {"resource_item_id": str(item_id)}},
-                )
+            insert_historical(
+                "whatsapp_accounts",
+                id=account,
+                user_id=owner,
+                phone_number="12025550198",
+                phone_number_id="1",
+                waba_id="2",
+            )
+            insert_historical(
+                "contacts",
+                id=contact,
+                user_id=owner,
+                whatsapp_id="12025550100",
+                phone_number="12025550100",
+            )
+            insert_historical(
+                "conversations",
+                id=thread,
+                user_id=owner,
+                whatsapp_account_id=account,
+                contact_id=contact,
+            )
+            insert_historical(
+                "resources",
+                id=resource_id,
+                user_id=owner,
+                title="Before",
+                category="Specs",
+            )
+            insert_historical(
+                "messages",
+                id=inbound,
+                user_id=owner,
+                conversation_id=thread,
+                direction="inbound",
+                message_type="text",
+                status="received",
+                message_timestamp=datetime.now(UTC),
+                content="Existing customer message",
+            )
+            insert_historical(
+                "messages",
+                id=message_id,
+                user_id=owner,
+                conversation_id=thread,
+                direction="outbound",
+                message_type="image",
+                status="sent",
+                message_timestamp=datetime.now(UTC),
+                whatsapp_message_id="wamid.before",
+                provider_metadata={"upload": {"resource_item_id": str(item_id)}},
             )
         with engine.begin() as connection:
             config.attributes["connection"] = connection
             command.upgrade(config, "head")
             command.check(config)
-        with sessions() as db:
+        with sessionmaker(bind=engine)() as db:
             message = db.scalar(select(Message).where(Message.id == message_id))
             assert message.whatsapp_message_id == "wamid.before" and message.status == "sent"
             assert (
@@ -513,7 +558,7 @@ def test_upgrade_backfills_existing_resource_sends_without_changing_messages(pos
                 )
                 == item_id
             )
-            assert db.get(Message, actor.inbound).content == "Existing customer message"
+            assert db.get(Message, inbound).content == "Existing customer message"
             assert db.execute(
                 text("SELECT title, archived, favorite FROM resources WHERE id=:id"),
                 {"id": resource_id},

@@ -1,0 +1,146 @@
+{
+  "manual": [
+    {
+      "message": {
+        "source_message_id": "81213271-1541-5b55-91a5-ce5601d3aef0",
+        "source_part": "text",
+        "revision": 1,
+        "speaker": "customer",
+        "text": "Bonjour",
+        "reply_to": null
+      },
+      "catalog": [
+        {
+          "id": "5babf243-b223-581a-b713-247c1a9f43b1",
+          "make": "Renault",
+          "model": "Express Van"
+        },
+        {
+          "id": "8cefc6c7-8644-527a-bfb9-1b67006dc8e2",
+          "make": "Renault",
+          "model": "Master"
+        }
+      ],
+      "raw": "{\"schema_version\":\"2\",\"operations\":[]}"
+    },
+    {
+      "message": {
+        "source_message_id": "6753fac3-a40e-541a-b9f2-13ba89890823",
+        "source_part": "text",
+        "revision": 1,
+        "speaker": "customer",
+        "text": "Où se trouve votre showroom ?",
+        "reply_to": null
+      },
+      "catalog": [
+        {
+          "id": "5babf243-b223-581a-b713-247c1a9f43b1",
+          "make": "Renault",
+          "model": "Express Van"
+        },
+        {
+          "id": "8cefc6c7-8644-527a-bfb9-1b67006dc8e2",
+          "make": "Renault",
+          "model": "Master"
+        }
+      ],
+      "raw": "{\n  \"schema_version\": \"2\",\n  \"operations\": [\n    {\n      \"operation\": \"create_opportunity\",\n      \"operation_id\": \"p1\",\n      \"source_message_id\": \"6753fac3-a40e-541a-b9f2-13ba89890823\",\n      \"source_part\": \"text\",\n      \"revision\": 1,\n      \"evidence\": \"Où se trouve votre showroom ?\",\n      \"subject\": \"customer\",\n      \"modality\": \"asserted\",\n      \"basis\": \"confirmed\",\n      \"confidence_score\": 0.95\n    },\n    {\n      \"operation\": \"record_event\",\n      \"operation_id\": \"e1\",\n      \"event\": {\n        \"kind\": \"general_inquiry\",\n        \"opportunity_id\": \"p1\"\n      },\n      \"source_message_id\": \"6753fac3-a40e-541a-b9f2-13ba89890823\",\n      \"source_part\": \"text\",\n      \"revision\": 1,\n      \"evidence\": \"Où se trouve votre showroom ?\",\n      \"subject\": \"customer\",\n      \"modality\": \"question\",\n      \"basis\": \"confirmed\",\n      \"confidence_score\": 0.95\n    }\n  ]\n}"
+    }
+  ],
+  "information": [
+    {
+      "message": {
+        "source_message_id": "8d96e4cf-6d16-5035-a086-a6767bcf9f1a",
+        "source_part": "text",
+        "revision": 1,
+        "speaker": "customer",
+        "text": "Bonjour",
+        "reply_to": null
+      },
+      "catalog": [
+        {
+          "id": "3382e158-003d-53ae-83ba-555a21a3ec72",
+          "make": "Renault",
+          "model": "Express Van"
+        },
+        {
+          "id": "584321da-d666-53ca-b582-5f4fd04dcde6",
+          "make": "Renault",
+          "model": "Master"
+        }
+      ],
+      "raw": "{\"schema_version\":\"2\",\"operations\":[]}"
+    },
+    {
+      "message": {
+        "source_message_id": "984faaf3-643f-5e36-9af4-10d56d31ae32",
+        "source_part": "text",
+        "revision": 1,
+        "speaker": "customer",
+        "text": "Où se trouve votre showroom ?",
+        "reply_to": null
+      },
+      "catalog": [
+        {
+          "id": "3382e158-003d-53ae-83ba-555a21a3ec72",
+          "make": "Renault",
+          "model": "Express Van"
+        },
+        {
+          "id": "584321da-d666-53ca-b582-5f4fd04dcde6",
+          "make": "Renault",
+          "model": "Master"
+        }
+      ],
+      "raw": "{\"schema_version\":\"2\",\"operations\":[{\"operation\":\"create_opportunity\",\"operation_id\":\"p1\",\"source_message_id\":\"984faaf3-643f-5e36-9af4-10d56d31ae32\",\"source_part\":\"text\",\"revision\":1,\"evidence\":\"Où se trouve votre showroom ?\",\"subject\":\"customer\",\"modality\":\"asserted\",\"basis\":\"confirmed\",\"confidence_score\":0.95},{\"operation\":\"record_event\",\"operation_id\":\"e1\",\"event\":{\"kind\":\"general_inquiry\",\"opportunity_id\":\"p1\"},\"source_message_id\":\"984faaf3-643f-5e36-9af4-10d56d31ae32\",\"source_part\":\"text\",\"revision\":1,\"evidence\":\"Où se trouve votre showroom ?\",\"subject\":\"customer\",\"modality\":\"question\",\"basis\":\"confirmed\",\"confidence_score\":0.95}]}"
+    }
+  ],
+  "lumen": [
+    {
+      "message": {
+        "source_message_id": "e10e22b9-2e2f-5cd1-9c1d-b8a0b9145a5d",
+        "source_part": "text",
+        "revision": 1,
+        "speaker": "customer",
+        "text": "Au début je voulais la Vela",
+        "reply_to": null
+      },
+      "catalog": [
+        {
+          "id": "47c5d074-f67b-5cc8-a653-6b3f5d1d12e0",
+          "make": "Nima",
+          "model": "Vela"
+        },
+        {
+          "id": "e9933861-d92f-51d7-96d9-018b4091f8f8",
+          "make": "Onda",
+          "model": "Lumen"
+        }
+      ],
+      "raw": "{\"schema_version\":\"2\",\"operations\":[]}"
+    },
+    {
+      "message": {
+        "source_message_id": "4bcc071d-89bd-549d-b4b8-cacc8833657f",
+        "source_part": "text",
+        "revision": 1,
+        "speaker": "customer",
+        "text": "Finalement juste les photos de Lumen",
+        "reply_to": null
+      },
+      "catalog": [
+        {
+          "id": "47c5d074-f67b-5cc8-a653-6b3f5d1d12e0",
+          "make": "Nima",
+          "model": "Vela"
+        },
+        {
+          "id": "e9933861-d92f-51d7-96d9-018b4091f8f8",
+          "make": "Onda",
+          "model": "Lumen"
+        }
+      ],
+      "raw": "{\"schema_version\":\"2\",\"operations\":[{\"operation\":\"create_opportunity\",\"operation_id\":\"p\",\"source_message_id\":\"4bcc071d-89bd-549d-b4b8-cacc8833657f\",\"source_part\":\"text\",\"revision\":1,\"evidence\":\"Finalement juste les photos de Lumen\",\"subject\":\"customer\",\"modality\":\"asserted\",\"basis\":\"confirmed\",\"confidence_score\":0.95},{\"operation\":\"create_vehicle\",\"operation_id\":\"v\",\"opportunity_id\":{\"local\":\"p\"},\"source_message_id\":\"4bcc071d-89bd-549d-b4b8-cacc8833657f\",\"source_part\":\"text\",\"revision\":1,\"evidence\":\"Finalement juste les photos de Lumen\",\"subject\":\"customer\",\"modality\":\"asserted\",\"basis\":\"confirmed\",\"confidence_score\":0.95,\"context_sources\":[{\"source_message_id\":\"e10e22b9-2e2f-5cd1-9c1d-b8a0b9145a5d\",\"source_part\":\"text\",\"revision\":1}]},{\"operation\":\"set_fact\",\"operation_id\":\"f\",\"fact\":{\"field\":\"model\",\"value\":\"Lumen\",\"opportunity_id\":{\"local\":\"p\"},\"vehicle_id\":{\"local\":\"v\"},\"catalog_vehicle_id\":\"e9933861-d92f-51d7-96d9-018b4091f8f8\"},\"source_message_id\":\"4bcc071d-89bd-549d-b4b8-cacc8833657f\",\"source_part\":\"text\",\"revision\":1,\"evidence\":\"Finalement juste les photos de Lumen\",\"subject\":\"customer\",\"modality\":\"asserted\",\"basis\":\"confirmed\",\"confidence_score\":0.95},{\"operation\":\"record_event\",\"operation_id\":\"e\",\"event\":{\"kind\":\"general_inquiry\",\"opportunity_id\":\"p\",\"vehicle_id\":\"v\"},\"source_message_id\":\"4bcc071d-89bd-549d-b4b8-cacc8833657f\",\"source_part\":\"text\",\"revision\":1,\"evidence\":\"Finalement juste les photos de Lumen\",\"subject\":\"customer\",\"modality\":\"asserted\",\"basis\":\"confirmed\",\"confidence_score\":0.95}]}"
+    }
+  ]
+}

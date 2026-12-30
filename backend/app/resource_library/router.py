@@ -26,6 +26,9 @@ from app.auth.dependencies import get_current_user
 from app.auth.schemas import UserProfile
 from app.db.session import get_db
 from app.resource_library.schemas import (
+    ApprovalGroup,
+    BulkApproval,
+    BulkApprovalResult,
     ItemFilters,
     ItemMetadata,
     ItemUpdate,
@@ -225,6 +228,16 @@ def save_picker_vehicle(
     return payload
 
 
+@router.get("/resources/automatic-approval")
+def list_approval_groups(library: Library) -> list[ApprovalGroup]:
+    return library.approval_groups()
+
+
+@router.post("/resources/automatic-approval")
+def approve_items(payload: BulkApproval, library: Library) -> BulkApprovalResult:
+    return BulkApprovalResult(approved_count=library.approve_items(payload.choices))
+
+
 @router.get("/resources/{resource_id}")
 def get_resource(resource_id: UUID, library: Library) -> ResourceView:
     return library.get_resource(resource_id)
@@ -250,6 +263,11 @@ def list_items(
 @router.post("/resources/{resource_id}/items", status_code=201)
 def create_text_item(resource_id: UUID, payload: TextItemCreate, library: Library) -> ItemView:
     return library.create_text(resource_id, payload)
+
+
+@router.post("/resources/{resource_id}/items/approve-photos")
+def approve_vehicle_photos(resource_id: UUID, library: Library) -> BulkApprovalResult:
+    return BulkApprovalResult(approved_count=library.approve_vehicle_photos(resource_id))
 
 
 @router.post("/resources/{resource_id}/items/upload", status_code=201)

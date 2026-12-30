@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Sequence
+from dataclasses import asdict, replace
 from datetime import datetime
 from uuid import UUID
 
@@ -9,12 +10,17 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.conversations.models import Message as InboxMessage
 from app.customer_intelligence import queries
+from app.customer_intelligence.contract import parse_output, proposed_catalog_id
 from app.customer_intelligence.evidence import InboxSource, Review, bind_receipt, receipt_catalog
+from app.customer_intelligence.local_references import Normalization
 from app.customer_intelligence.models import IntelligenceEntry, IntelligenceOperation
 from app.customer_intelligence.provider import ExtractionInput
 from app.customer_intelligence.schemas import CustomerIntelligenceV2, Message
 from app.customer_intelligence.service import ConversationAnalysis
 from app.customer_intelligence.state import CustomerState, ManualCity
+from app.customer_intelligence.v3 import Compilation
+from app.resource_library.queries import catalog_vehicles
+from app.resource_library.schemas import CatalogVehicle
 
 _SENT = {"sent", "delivered", "read"}
 
@@ -72,6 +78,10 @@ def _restore(
         )
         if [op.key for op in review.operations] != [op.operation_key for op in entry.operations]:
             raise ValueError("Stored intelligence operations failed verification.")
+        if entry.reference_audit:
+            review = replace(review, normalizations=tuple(
+                Normalization(**change) for change in entry.reference_audit["changes"]
+            ))
         if entry.inbox.direction == "outbound" and entry.inbox.status not in _SENT:
             failed.add(entry.inbox.id)
         receipts.append(review)
@@ -110,6 +120,13 @@ class PersistentConversationAnalysis:
     def state_through(self, db: Session, timestamp: datetime, message_id: UUID) -> CustomerState:
         analysis, _ = _restore(self._conversation_id, self._entries(db))
         return analysis.state_through(timestamp, message_id)
+
+    def message_permission(self, db: Session) -> bool | None:
+        return self.state_in_transaction(db).permission("message")
+
+    def state_in_transaction(self, db: Session) -> CustomerState:
+        analysis, _ = _restore(self._conversation_id, self._entries(db))
+        return analysis.state
 
     def _transcript(
         self, db: Session, entries: Sequence[IntelligenceEntry], message_id: UUID
@@ -165,7 +182,12 @@ class PersistentConversationAnalysis:
             analysis, _ = _restore(
                 self._conversation_id, entries, incoming=(message.source_message_id, source)
             )
-            return analysis.prepare_extraction(message)
+            prepared = analysis.prepare_extraction(message)
+            if isinstance(prepared, Review):
+                return prepared
+            return replace(
+                prepared, vehicle_catalog=tuple(catalog_vehicles(db, self._user_id).values())
+            )
 
     def _check_source(
         self, db: Session, entries: Sequence[IntelligenceEntry], message_id: UUID, message: Message
@@ -200,7 +222,15 @@ class PersistentConversationAnalysis:
         result, _ = self.submit_once(message, raw, message_id=message_id)
         return result
 
-    def submit_once(self, message: Message, raw: str, *, message_id: UUID) -> tuple[Review, bool]:
+    def submit_once(
+        self,
+        message: Message,
+        raw: str,
+        *,
+        message_id: UUID,
+        offered_vehicles: tuple[CatalogVehicle, ...] | None = None,
+        compilation: Compilation | None = None,
+    ) -> tuple[Review, bool]:
         """Report whether this completion won the existing transactional idempotency check."""
         with self._sessions.begin() as db:
             entries = self._entries(db, write=True)
@@ -218,7 +248,26 @@ class PersistentConversationAnalysis:
             analysis, _ = _restore(
                 self._conversation_id, entries, incoming=(message.source_message_id, source)
             )
-            result = analysis.submit(message, raw)
+            proposals = compilation.proposals if compilation else parse_output(raw,message)
+            catalog = {}
+            if not duplicate and (ids := {
+                vehicle_id
+                for operation in proposals.operations
+                if (vehicle_id := proposed_catalog_id(operation)) is not None
+            }):
+                catalog = catalog_vehicles(db, self._user_id)
+                locked = catalog_vehicles(db, self._user_id, ids=tuple(ids))
+                offered = (
+                    {row.id: row for row in offered_vehicles}
+                    if offered_vehicles is not None
+                    else catalog
+                )
+                for vehicle_id in ids:
+                    if locked.get(vehicle_id) != catalog.get(vehicle_id) or (
+                        locked.get(vehicle_id) != offered.get(vehicle_id)
+                    ):
+                        catalog.pop(vehicle_id, None)
+            result = analysis.submit(message, proposals, catalog=catalog)
             # submit enforces conflicting/stale delivery rules before the idempotent return.
             if duplicate:
                 return result, False
@@ -235,6 +284,14 @@ class PersistentConversationAnalysis:
                     source_text=message.text,
                     reply_to=message.reply_to,
                     issues=list(result.issues),
+                    automatic_review_safe=result.automatic_review_safe,
+                    reference_audit={
+                        **({"raw_json":raw} if "\x00" not in raw else {"escaped_json":json.dumps(raw)}),
+                        **({"version":3,"origins":compilation.origins} if compilation else {}),
+                        **({"variant":"grouped","paths":compilation.paths}
+                           if compilation and compilation.paths is not None else {}),
+                        "changes": [asdict(change) for change in result.normalizations],
+                    } if result.normalizations or compilation else None,
                     failed_delivery_ids=sorted(analysis.failed_delivery_ids),
                     operation_count=len(result.operations),
                     operations=[

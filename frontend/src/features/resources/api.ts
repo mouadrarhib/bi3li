@@ -3,6 +3,11 @@ import { ApiContractError, isRecord, requestJson, requestNoContent, uploadMultip
 export const languages = { darija: "Arabic Darija", arabizi: "Arabizi", fr: "French" } as const;
 export const kinds = { text: "Text", audio: "Audio", photo: "Photo", video: "Video", document: "PDF" } as const;
 export const visibilities = { internal: "Internal", customer_facing: "Customer-facing" } as const;
+export const automaticUses = {
+  greeting: "Greeting", vehicle_photo: "Vehicle photo",
+  presentation_audio: "Presentation audio", information: "Informational resource",
+} as const;
+export type AutomaticUse = keyof typeof automaticUses;
 export type Language = keyof typeof languages;
 export type Kind = keyof typeof kinds;
 export type Visibility = keyof typeof visibilities;
@@ -15,6 +20,7 @@ export type ItemFields = { title: string | null; language: Language | null; visi
 export type Item = ItemFields & {
   id: string; resource_id: string; kind: Kind; text: string | null;
   mime_type: string | null; filename: string | null; size_bytes: number | null;
+  automatic_use?: AutomaticUse | null;
 };
 export type ResourceMedia = Item & { kind: Exclude<Kind, "text"> };
 export type PickerItem = { resource: Resource; item: Item; last_sent_at: string | null };
@@ -25,6 +31,10 @@ export type SearchFilters = ItemFilters & {
   favorites_only?: string; archived?: string;
 };
 export type PickerFilters = SearchFilters & { conversation_id: string; recent_only?: string; resource_id?: string };
+export type ApprovalChoice = { resource_id: string; kind: Kind; use: AutomaticUse };
+export type ApprovalGroup = Omit<ApprovalChoice, "use"> & {
+  title: string; item_count: number; uses: AutomaticUse[];
+};
 
 const vehiclesPath = "/api/v1/vehicle-models";
 const resourcesPath = "/api/v1/resources";
@@ -68,11 +78,13 @@ function item(value: unknown): Item {
     || !isOption(value.visibility, visibilities) || typeof value.position !== "number"
     || !Number.isInteger(value.position) || value.position < 0
     || !isNullableString(value.mime_type) || !isNullableString(value.filename)
+    || (value.automatic_use != null && !isOption(value.automatic_use, automaticUses))
     || (value.size_bytes !== null && typeof value.size_bytes !== "number")) throw new ApiContractError();
   return {
     id: value.id, resource_id: value.resource_id, kind: value.kind, title: value.title,
     text: value.text, language: value.language, visibility: value.visibility, position: value.position,
     mime_type: value.mime_type, filename: value.filename, size_bytes: value.size_bytes,
+    ...(isOption(value.automatic_use, automaticUses) ? { automatic_use: value.automatic_use } : {}),
   };
 }
 
@@ -193,7 +205,43 @@ export function saveText(id: string, body: ItemFields & { text: string }, signal
   return requestJson(`${resourcesPath}/${id}/items`, item, { method: "POST", body, signal });
 }
 
-export function updateItem(id: string, itemId: string, body: Partial<ItemFields> & { text?: string }, signal: AbortSignal) {
+function approvalCount(value: unknown) {
+  if (!isRecord(value) || typeof value.approved_count !== "number"
+    || !Number.isSafeInteger(value.approved_count) || value.approved_count < 0) {
+    throw new ApiContractError();
+  }
+  return value.approved_count;
+}
+
+export function approveVehiclePhotos(id: string, signal: AbortSignal) {
+  return requestJson(`${resourcesPath}/${id}/items/approve-photos`, approvalCount, { method: "POST", signal });
+}
+
+function approvalGroup(value: unknown): ApprovalGroup {
+  if (!isRecord(value) || !isId(value.resource_id) || !isOption(value.kind, kinds)
+    || typeof value.title !== "string" || typeof value.item_count !== "number"
+    || !Number.isSafeInteger(value.item_count) || value.item_count < 1
+    || !Array.isArray(value.uses) || !value.uses.length
+    || !value.uses.every((use) => isOption(use, automaticUses))) throw new ApiContractError();
+  return {
+    resource_id: value.resource_id, kind: value.kind, title: value.title,
+    item_count: value.item_count, uses: value.uses,
+  };
+}
+
+export function loadApprovalGroups(signal: AbortSignal) {
+  return requestJson(`${resourcesPath}/automatic-approval`, list(approvalGroup), { signal });
+}
+
+export function approveLibraryItems(choices: ApprovalChoice[], signal: AbortSignal) {
+  return requestJson(`${resourcesPath}/automatic-approval`, approvalCount, {
+    method: "POST", body: { choices }, signal,
+  });
+}
+
+export function updateItem(id: string, itemId: string, body: Partial<ItemFields> & {
+  text?: string; automatic_use?: AutomaticUse | null;
+}, signal: AbortSignal) {
   return requestJson(`${resourcesPath}/${id}/items/${itemId}`, item, { method: "PATCH", body, signal });
 }
 

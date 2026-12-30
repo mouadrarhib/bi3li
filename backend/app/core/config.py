@@ -120,6 +120,7 @@ class DeepSeekSettings(BaseSettings):
     )
 
     enabled: bool = False
+    extraction_version: int = Field(default=3, ge=2, le=3)
     model: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9._-]+$")
     api_key: SecretStr
 
@@ -169,6 +170,7 @@ class WhatsAppSettings(WhatsAppWebhookSettings):
     phone_number_id: str = Field(pattern=r"^[0-9]+$", max_length=255)
     display_number: str
     authorized_recipient: str
+    auto_send_test_recipient: str | None = None
     api_version: str = Field(pattern=r"^v[0-9]+\.[0-9]+$")
 
     @field_validator("access_token")
@@ -182,3 +184,17 @@ class WhatsAppSettings(WhatsAppWebhookSettings):
     @classmethod
     def validate_number(cls, value: str) -> str:
         return normalize_international_number(value)
+
+    @field_validator("auto_send_test_recipient", mode="before")
+    @classmethod
+    def validate_test_number(cls, value: str | None) -> str | None:
+        try:
+            return normalize_international_number(value) if value else None
+        except ValueError:
+            return None
+
+    @property
+    def automatic_recipient(self) -> str | None:
+        if self.auto_send_test_recipient == self.authorized_recipient:
+            return self.auto_send_test_recipient
+        return None

@@ -1,3 +1,4 @@
+from logging import getLogger
 from typing import Annotated
 from uuid import UUID
 
@@ -8,13 +9,18 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.dependencies import get_current_user
 from app.auth.schemas import UserProfile
-from app.core.config import ReplyGuidanceSettings
+from app.core.config import ReplyGuidanceSettings, WhatsAppSettings
 from app.customer_intelligence.provider import DeepSeekExtractor, ExtractionError
 from app.customer_intelligence.router import get_deepseek
 from app.db.session import get_db, get_session_factory
-from app.reply_suggestions import queries
+from app.reply_suggestions import automatic_queries, queries
 from app.reply_suggestions.guidance import GuidanceUnavailable, load_guidance
-from app.reply_suggestions.schemas import PreparationSettings, PreparedReply, SuggestedReply
+from app.reply_suggestions.schemas import (
+    AutomaticSendingStatus,
+    PreparationSettings,
+    PreparedReply,
+    SuggestedReply,
+)
 from app.reply_suggestions.service import suggest_reply
 from app.resource_recommendations.queries import MessageUnavailable
 from app.whatsapp.media import MediaStorage
@@ -23,6 +29,7 @@ from app.whatsapp.media_dependencies import get_media_storage
 router = APIRouter(prefix="/api/v1/conversations", tags=["reply suggestions"])
 settings_router = APIRouter(prefix="/api/v1/account", tags=["reply suggestions"])
 NO_STORE = {"Cache-Control": "no-store"}
+logger = getLogger("uvicorn.error.bi3li.automatic_sending")
 
 
 @settings_router.get("/reply-preparation")
@@ -46,6 +53,59 @@ def update_preparation_settings(
     with db.begin():
         queries.set_preparation_enabled(db, user.id, settings.enabled)
     return settings
+
+
+def automatic_transport_settings() -> WhatsAppSettings | None:
+    try:
+        return WhatsAppSettings()
+    except ValidationError:
+        return None
+
+
+@settings_router.get("/automatic-sending")
+def get_automatic_sending(
+    response: Response,
+    user: Annotated[UserProfile, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    settings: Annotated[WhatsAppSettings | None, Depends(automatic_transport_settings)],
+) -> AutomaticSendingStatus:
+    response.headers.update(NO_STORE)
+    return automatic_queries.status(db, user.id, settings)
+
+
+@settings_router.patch("/automatic-sending")
+def update_automatic_sending(
+    preference: PreparationSettings,
+    response: Response,
+    user: Annotated[UserProfile, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    settings: Annotated[WhatsAppSettings | None, Depends(automatic_transport_settings)],
+) -> AutomaticSendingStatus:
+    response.headers.update(NO_STORE)
+    recipient = settings.automatic_recipient if preference.enabled and settings else None
+    if preference.enabled and recipient is None:
+        raise HTTPException(409, "Configure an authorized test recipient first", headers=NO_STORE)
+    with db.begin():
+        if not automatic_queries.set_enabled(db, user.id, recipient):
+            raise HTTPException(409, "Enable automatic reply preparation first", headers=NO_STORE)
+        status = automatic_queries.status(db, user.id, settings)
+    logger.info("automatic_send_control user_id=%s enabled=%s", user.id, status.enabled)
+    return status
+
+
+@settings_router.post("/automatic-sending/stop")
+def stop_automatic_sending(
+    response: Response,
+    user: Annotated[UserProfile, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    settings: Annotated[WhatsAppSettings | None, Depends(automatic_transport_settings)],
+) -> AutomaticSendingStatus:
+    response.headers.update(NO_STORE)
+    with db.begin():
+        automatic_queries.set_enabled(db, user.id, None, emergency=True)
+        status = automatic_queries.status(db, user.id, settings)
+    logger.info("automatic_send_control user_id=%s outcome=emergency_stop", user.id)
+    return status
 
 
 @router.get("/{conversation_id}/prepared-reply")

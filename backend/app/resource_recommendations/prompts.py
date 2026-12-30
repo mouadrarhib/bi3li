@@ -11,18 +11,20 @@ If several vehicles still fit equally, mark ambiguous. Never infer the vehicle f
 availability alone or attach a vehicle to a general request. The current request takes priority
 over historical requests.
 
-Return only a JSON object with these four required keys:
+Return only a JSON object with these required keys:
 {{"intent":"resource_request","vehicle_id":null,"recommended_resource_ids":[],
-"human_assistance_required":false}}
+"human_assistance_required":false,"vehicle_evidence":null}}
 Choose one intent in this order:
 - human_assistance if there is an explicit staff action, even alongside a resource request.
 - ambiguous if unresolved ambiguity prevents selecting material.
 - vehicle_comparison for material requested for multiple identified vehicles.
 - resource_request for a clear request for material, whether or not it is available.
 - other if there is no current resource or staff need.
-If a single catalog vehicle is clearly identified, copy its vehicle_id even for a callback,
-quote, or appointment with an empty resource list. Otherwise use null. A similarly named
-entry for a different model or variant is not a match.
+If a single active vehicle is clearly identified, copy its ID from vehicle_catalog even with no
+saved resources. Resolve shortened and multilingual names using that catalog and verified
+catalog_vehicle_id values. Preserve the literal current mention in vehicle_evidence; use null
+for an implicit reference resolved from prior context. Choose ambiguous if multiple models
+still fit or evidence conflicts. A similar name for a different variant is not a match.
 Only vehicle_comparison can return vehicle-specific resources for multiple identified vehicles.
 
 Identify each requested deliverable separately from any staff action. Select the smallest set

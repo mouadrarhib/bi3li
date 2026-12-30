@@ -58,6 +58,14 @@
 
 .library-section-head h2 { font-size: var(--text-lg); letter-spacing: -.025em; }
 .library-toolbar > .library-grow { flex: 1 1 15rem; }
+.library-approval-groups {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
 .library-actions, .library-switch, .library-badges {
   display: flex;
   flex-wrap: wrap;

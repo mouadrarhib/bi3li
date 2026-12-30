@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import Select, and_, func, or_, select, true, tuple_, update
@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session, aliased
 from app.contacts.models import Contact
 from app.conversations.models import Conversation, Message, MessageAttachment, MessageStatus
 from app.whatsapp.models import WhatsAppAccount
+
+CUSTOMER_SERVICE_WINDOW = timedelta(hours=24)
 
 
 def get_or_create_conversation(
@@ -171,6 +173,7 @@ def insert_pending_message(
     timestamp: datetime,
     message_type: str = "text",
     provider_metadata: dict[str, object] | None = None,
+    automatic_send_id: UUID | None = None,
 ) -> Message | None:
     return db.scalar(
         insert(Message)
@@ -182,6 +185,7 @@ def insert_pending_message(
             message_type=message_type,
             content=content,
             provider_metadata=provider_metadata,
+            automatic_send_id=automatic_send_id,
             status="pending",
             message_timestamp=timestamp,
         )

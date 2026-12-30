@@ -73,7 +73,7 @@ def city(value):
 async def api(analysis):
     user = UserProfile(id=analysis.user_id, email="user@example.org", full_name="Test")
     key = uuid4().hex
-    settings = DeepSeekSettings(_env_file=None, enabled=True, api_key=key, model="mock-model")
+    settings = DeepSeekSettings(_env_file=None, enabled=True, api_key=key, model="mock-model", extraction_version=2)
     calls, replies = [], []
 
     def respond(request):

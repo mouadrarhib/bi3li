@@ -1171,6 +1171,9 @@ The offline gate uses the Milestone 4.17 development conversations, reviewed
 atomic outputs and deliberately faulty variants. It needs no database, credentials
 or network. A failed backend check stops replay. Model label matches and replay
 state checks are reported separately. Live evaluation requires separate approval.
+For full PostgreSQL worker and simulated delivery checks, run
+`python -m evaluation.reliability --offline --output /tmp/bi3li-offline.jsonl`
+from `backend/` with the test dependencies and PostgreSQL tools installed.
 See [the evaluation guide](backend/evaluation/README.md) for the contract,
 recording formats and interpretation.
 
@@ -1192,7 +1195,15 @@ rebuilds the current projection from committed evidence; `history()` includes
 superseded revisions and manual changes in commit order. Outbound evidence
 requires a `sent`, `delivered` or `read` message. A subsequent failure removes
 that message's effects and rechecks dependent operations without rewriting the
-receipts. The offline evaluator stays in memory.
+receipts. Revision `a367c8f53d12` follows `ce8fb5bf7a31` and adds the nullable
+`customer_intelligence_entries.reference_audit` JSONB column. Before starting
+the API or workers, run `python -m alembic upgrade head` from `backend/`, then
+`python -m alembic current --check-heads` and `python -m alembic check`.
+When a local reference is normalized, `reference_audit`
+stores the unmodified assistant content and the operation, path and original
+alias for each change in the same transaction. Treat this field as private
+customer data. It is not used as evidence on reload. The lightweight
+`evaluation.run` stays in memory; `evaluation.reliability` uses isolated PostgreSQL.
 
 To rerun the shared acceptance cases and persistence tests, put `initdb` and
 `pg_ctl` on `PATH` and run as a non-root user with the virtual environment active:
@@ -1211,25 +1222,48 @@ export PATH="$pg/usr/bin:$PATH"
 export LD_LIBRARY_PATH="$pg/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ```
 
-### On-demand DeepSeek V2 analysis
+### On-demand DeepSeek analysis
 
 `POST /api/v1/conversations/{conversation_id}/messages/{message_id}/analyze`
 uses the authenticated owner's inbox text or completed audio transcript. It
 requires the normal session cookie and trusted `Origin`. The backend supplies
-source metadata and chronological context and commits the response through V2.
+chronological context and binds source metadata locally. The default
+[V3 extraction contract](backend/evaluation/extraction-v3.md) compiles into the
+same V2 evidence checks and ledger. V3 receipts store the raw assistant response
+and item-to-operation mapping in the private `reference_audit` column.
 Add `?evaluate=true` for the [request, completion, validation and reloaded state](backend/evaluation/README.md#inspecting-an-application-extraction).
 
 Extraction is disabled by default. The server settings are `DEEPSEEK_ENABLED`,
 `DEEPSEEK_MODEL` and `DEEPSEEK_API_KEY` in `backend/.env`. The API uses these
 settings for both on-demand requests and opt-in automatic reply preparation.
+**Working contract for Milestone 9: flat V3 with thinking enabled.**
+`DEEPSEEK_EXTRACTION_VERSION=3` selects flat V3; `2` is an explicit legacy
+option. The application client sets `thinking.type` to `enabled`. Grouped V3
+is experimental and has no application configuration switch. There is no
+fallback request on invalid output.
+
+Use the [architecture decision and automotive sales rules](backend/evaluation/v3-ownership-audit.md)
+when consuming customer state. Use the validated projection, never raw model
+output. A model change does not by itself end a purchase. A payment tied to
+one model does not automatically transfer to another. Questions are not
+commercial commitments. A callback request is not general contact permission.
+
+**Offline verified; live reliability gate not met.** The six matched extraction
+retests produced four clean semantic successes per contract. An opportunity-only
+payment expectation also caused a misleading currency failure. The grouped
+candidate's extra semantic pass involved a quarantined branch that blocked
+automatic review. Preserve the [original results and limitations](backend/evaluation/v3-ownership-audit.md#method-and-original-scores);
+neither these extraction retests nor simulated sends establish delivery.
 To check the application
 path offline, use the PostgreSQL setup above and run from `backend/`:
 
 ```bash
-python -m pytest -q tests/integration/customer_intelligence/test_deepseek_pipeline.py
+python -m pytest -q tests/unit/customer_intelligence/test_v3.py
+python -m evaluation.reliability --offline --output /tmp/bi3li-v3-offline.jsonl
 ```
 
 For separate thinking-mode comparisons, see the [isolated evaluation commands](backend/evaluation/README.md#thinking-mode-comparison).
+The [grouped V3 candidate](backend/evaluation/README.md#grouped-v3-candidate) is evaluation-only. Normal extraction still uses the configured flat contract.
 
 ## Vehicle resource library (Milestone 5.1)
 
@@ -1513,12 +1547,61 @@ made duplicate AI calls, and reading prepared drafts made no AI calls.
 The inbox reads the saved draft, resource IDs, and assistance flag from
 PostgreSQL, and refreshes them over the existing WebSocket. Choose **Review
 prepared reply** to edit the draft and preview resources without an AI call.
-**Suggest reply** and **Regenerate** still request a new draft. Sending still
+**Suggest reply** and **Regenerate** still request a new draft. By default sending
 requires salesperson approval. Live validation found that a draft can imply
 photos or documents are included even when they have only been recommended.
 Salespeople should check and edit the wording against the attachments they
-actually select. The workflow is suitable for human-reviewed preparation;
-automatic sending has not been validated.
+actually select.
+
+#### Test-only automatic sending
+
+1. From `backend/`, run `python -m alembic upgrade head` and
+   `python -m alembic current --check-heads` with the virtual environment active.
+   In `backend/.env`, set `META_AUTO_SEND_TEST_RECIPIENT` to the existing
+   `META_AUTHORIZED_RECIPIENT`. Use the Meta-authorized test number with its
+   country code. Confirm that `python -m app.cli check-whatsapp` succeeds;
+   it checks the configured sender using read-only Meta requests.
+2. Restart the existing API process with INFO logging. The two preparation
+   workers run inside the API process when `DEEPSEEK_ENABLED=true` and
+   guidance and media configuration are valid. For example, run
+   `python -m uvicorn app.main:app --host 127.0.0.1 --port 8002 --workers 1 --no-proxy-headers --no-access-log --log-level info`.
+   Check for `reply_workers status=ready` and `test_target_configured=True`.
+   Use the existing transcription worker too if the pilot will handle voice notes.
+3. With sending still off, edit one verified **Customer-facing** library item.
+   Under **Approve for automatic sending**, select the intended use and save.
+   Start with a greeting, a verified vehicle photo, presentation audio, or a
+   standalone informational item. A resource reply sends only one approved item.
+4. Enable **Account → Reply assistance → Automatically prepare replies**.
+   Customer-initiated replies inside the WhatsApp service window do not need a
+   separate opt-in. Explicit opt-outs and unresolved evidence block automatic
+   replies. Proactive outreach still requires opt-in and is not part of this pilot.
+5. Turn on **Automatically send approved replies** in **Reply assistance**
+   only when ready. It applies to new messages on the matching sender and
+   test recipient, within the WhatsApp messaging window. Prices, negotiation,
+   personalized financing, callbacks, and unclear requests stay manual.
+
+For general model inquiries, the same reply request can list active models
+from the salesperson’s vehicle catalog or ask a simple model-selection question.
+The backend renders the response from catalog make/model fields and rechecks
+the referenced models before dispatch. A catalog entry does not imply stock
+availability. Commercial details still require an applicable approved item
+or salesperson review.
+
+The dashboard shows the latest 20 automatic sending events and their WhatsApp
+statuses. A submitted item must be confirmed delivered before another automatic
+send can proceed. Failures and uncertain submissions are not retried. Use
+**Emergency stop** in Reply assistance or the stop button in the inbox to pause
+automation and continue manually. A WhatsApp request that has already started
+cannot be recalled.
+
+In the API's existing INFO logs, `automatic_reply` shows the model decision,
+`automatic_send` shows the dispatch outcome or rejection reason, and
+`reply_preparation` shows attempt number and processing duration. Look for
+`extraction_review` for evidence issue codes and `automatic_send_control` for
+operator changes. `deepseek_call` records elapsed time and provider-reported
+input, output, and cache token counts per request. Missing usage is logged as
+`None`; it does not imply zero consumption. `submitted` means WhatsApp accepted
+the request; delivery status arrives separately in the dashboard.
 
 To verify the worker with mocked AI and isolated PostgreSQL, use the same
 PostgreSQL test setup described above and run from `backend/`:

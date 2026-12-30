@@ -36,7 +36,7 @@ def test_deepseek_sends_separate_history_and_new_evidence_and_returns_only_conte
         )
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
-        assert DeepSeekExtractor(client, model="test").extract(MESSAGE, (history,)) == content
+        assert DeepSeekExtractor(client, model="test", extraction_version=2).extract(MESSAGE, (history,)) == content
 
 
 @pytest.mark.parametrize(

@@ -1,23 +1,34 @@
 from dataclasses import dataclass
 from datetime import timedelta
+from logging import getLogger
+from time import perf_counter
 from uuid import UUID, uuid4
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.config import WhatsAppSettings
 from app.customer_intelligence.persistence import PersistentConversationAnalysis
 from app.customer_intelligence.pipeline import analyze_message
 from app.customer_intelligence.provider import DeepSeekExtractor, ExtractionError
 from app.reply_suggestions import queries
+from app.reply_suggestions.automatic import (
+    AutomaticCandidate,
+    prepared_activation,
+    record_withdrawal,
+    send_prepared,
+)
 from app.reply_suggestions.models import JobStatus, ReplyPreparation
 from app.reply_suggestions.schemas import SuggestedReply
 from app.reply_suggestions.service import suggest_reply
 from app.resource_recommendations.queries import MessageUnavailable
+from app.whatsapp.client import WhatsAppCloudClient
 from app.whatsapp.media import MediaStorage
 
 LEASE = timedelta(seconds=120)
 MAX_ATTEMPTS = 3
 TRANSCRIPTION_CHECK = timedelta(seconds=5)
+logger = getLogger("uvicorn.error.bi3li.reply_preparation")
 
 
 @dataclass(frozen=True)
@@ -75,6 +86,12 @@ def _claim(db: Session, *, auto_transcribe: bool) -> tuple[bool, Claim | None]:
         else:
             job.available_at = func.clock_timestamp() + TRANSCRIPTION_CHECK
     elif burst.missing_audio or burst.too_large:
+        logger.info(
+            "reply_preparation conversation_id=%s source_message_id=%s outcome=human_review "
+            "reason=%s",
+            job.conversation_id, burst.latest_id,
+            "missing_transcript" if burst.missing_audio else "burst_too_large",
+        )
         _transition(
             db,
             job,
@@ -142,21 +159,35 @@ def process_next_preparation(
     guidance: dict[str, str],
     *,
     auto_transcribe: bool,
+    transport: tuple[WhatsAppSettings, WhatsAppCloudClient] | None = None,
 ) -> bool:
     with sessions.begin() as db:
         worked, claim = _claim(db, auto_transcribe=auto_transcribe)
     if claim is None:
         return worked
 
+    clock_started = perf_counter()
     owner = {"user_id": claim.user_id, "conversation_id": claim.conversation_id}
     intelligence = PersistentConversationAnalysis(sessions, **owner)
+    started = prepared_activation(sessions, transport[0], **owner) if transport else None
+    failure = None
     try:
         # Receipts are reused across bursts, retries, and restarts. Reply generation runs once
         # for the newest message, using the existing prompt and earlier turns as context.
         for message_id in claim.messages:
             if not _renew(sessions, claim):
                 return True
-            analyze_message(intelligence, message_id, provider)
+            analysis = analyze_message(intelligence, message_id, provider)
+            if started is not None and analysis.validation.issues:
+                logger.info(
+                    "extraction_review source_message_id=%s reused_receipt=%s issue_codes=%s",
+                    message_id, analysis.reused_receipt, ",".join(analysis.validation.issues),
+                )
+            if started is not None:
+                with sessions.begin() as db:
+                    refused = intelligence.message_permission(db) is False
+                if refused:
+                    record_withdrawal(sessions, **owner)
         if not _renew(sessions, claim):
             return True
         result = suggest_reply(
@@ -167,8 +198,12 @@ def process_next_preparation(
             **owner,
             message_id=claim.message_id,
             burst_message_ids=claim.messages[:-1],
+            **({"automatic": True} if started is not None else {}),
         )
-    except (LookupError, ValueError, MessageUnavailable, ExtractionError, OSError):
+        if started is not None and result._withdrawn:
+            record_withdrawal(sessions, **owner)
+    except (LookupError, ValueError, MessageUnavailable, ExtractionError, OSError) as error:
+        failure = type(error).__name__
         result = None
 
     with sessions.begin() as db:
@@ -182,4 +217,27 @@ def process_next_preparation(
             _transition(db, job, "queued", delay=timedelta(seconds=10 * 2 ** (job.attempts - 1)))
         else:
             _transition(db, job, "failed")
+        status, attempt = job.status, job.attempts
+    logger.info(
+        "reply_preparation conversation_id=%s source_message_id=%s automatic_candidate=%s "
+        "outcome=%s attempt=%s error_type=%s duration_ms=%.0f",
+        claim.conversation_id, claim.message_id, started is not None, status, attempt, failure,
+        (perf_counter() - clock_started) * 1000,
+    )
+    if started is not None and transport is not None and result is not None:
+        settings, client = transport
+        send_prepared(
+            sessions,
+            client,
+            settings,
+            storage,
+            AutomaticCandidate(
+                **owner,
+                messages=claim.messages,
+                generation=claim.generation,
+                read_version=claim.read_version,
+                started=started,
+            ),
+            result,
+        )
     return True

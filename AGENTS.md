@@ -50,6 +50,26 @@ Apply these instructions to all development tasks in this repository.
 - Run relevant tests after changes. Add or run integration and end-to-end tests only when explicitly requested.
 - Never weaken production logic to pass tests.
 
+## Mandatory AI reliability validation
+
+Report the highest **verified** status and the scope of evidence:
+
+- **Implemented**: the change exists; no reliability claim.
+- **Offline verified**: relevant unit tests and isolated PostgreSQL workflow regressions pass with reconstructed or replayed responses and simulated WhatsApp.
+- **Live AI verified**: relevant offline gates pass and an explicitly authorized end-to-end DeepSeek evaluation passes with real completions and simulated dispatch.
+- **Real WhatsApp verified**: separately approved delivery test, restricted to the authorized test number, with observed delivery evidence. Simulated submissions never count as delivery.
+
+Every feature affecting DeepSeek, customer intelligence, conversation context, catalog
+resolution, resources or AI-controlled sending must pass both relevant offline tests
+and authorized live end-to-end evaluation before being declared AI-validated.
+Unit-test counts and valid JSON alone are insufficient. Follow `backend/evaluation/README.md`;
+never start paid calls automatically. Freeze expectations before testing, keep unseen
+cases out of prompt development, and report first attempts separately from retests.
+Require at least 95% eligible response success and correct resource selection on the
+relevant unseen live suite, with zero ineligible/unauthorized dispatches, duplicates,
+invented commercial claims or previously fixed regressions. Fail closed on unresolved
+safety issues. Report counts, denominators, failures, limits and incomplete coverage.
+
 ## Security
 
 - Never hardcode, log, or commit secrets.

@@ -5,6 +5,7 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     DateTime,
+    ForeignKey,
     ForeignKeyConstraint,
     Index,
     String,
@@ -82,6 +83,12 @@ class Message(Base):
     status: Mapped[str] = mapped_column(String(32))
     message_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     provider_metadata: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
+    automatic_send_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey(
+            "automatic_send_activity.id", name="fk_messages_automatic_send_id", ondelete="SET NULL"
+        ),
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (

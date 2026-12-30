@@ -1,4 +1,136 @@
-# Offline customer intelligence evaluation
+# AI reliability evaluation
+
+The [frozen decision, sales rules and evaluation defects](v3-ownership-audit.md)
+apply to all comparisons. Flat V3 with thinking enabled is the application
+baseline. Keep semantic correctness, wire compliance, backend acceptance,
+automatic eligibility and observed delivery separate. Do not reinterpret a
+historical score when a rubric defect is discovered.
+
+Store local captures, manifests, raw provider exchanges, database dumps and
+private customer material outside Git. Use private output paths. Only reviewed,
+synthetic fixtures belong in the test suite; never copy a real inbox, phone
+number, credential, transcript or attachment into a regression case.
+
+## PostgreSQL worker and simulated WhatsApp
+
+From `backend/`, use the repository's Python test environment and PostgreSQL
+tools (non-root `initdb` and `pg_ctl` on PATH or the documented user-local
+distribution). Each command creates a private socket-only temporary cluster,
+runs migrations, and creates private temporary synthetic media. No configured
+database, production guidance files, customer inbox, Meta account or media directory
+is needed. Use new output paths outside Git. Reports are exclusive-create, mode 0600.
+
+```bash
+source .venv/bin/activate
+python -m evaluation.run
+python -m evaluation.recommendations
+python -m evaluation.reliability --offline --suite all --output /tmp/bi3li-offline.jsonl
+python -m evaluation.reliability --replay /tmp/bi3li-offline.jsonl --output /tmp/bi3li-replay.jsonl
+python -m evaluation.reliability --offline --case implicit --case stale --output /tmp/bi3li-focus.jsonl
+```
+
+The first two commands retain the in-memory V2 and mocked recommendation gates.
+The new runner reuses `compare`'s PostgreSQL discovery and response adapter, the
+integration cluster, inbox factory, recommendation examples and reconstructed
+[V3 extractions](extraction-v3.md). Original V2 tapes still select V2 from the
+recorded request. It stages committed inbound messages or **completed transcripts**,
+increments the inbox version and enqueues real preparation jobs. It invokes
+`process_next_preparation` synchronously, bringing debounce/backoff deadlines
+forward. Manual mode invokes analysis and `suggest_reply` directly. The worker
+uses the application's extraction, validation, persistence, context, catalog,
+eligibility, reservation, file retrieval, gallery and sending services. Only
+synthetic test settings and an HTTP mock are supplied to `WhatsAppCloudClient`.
+The mock identifies each actual PNG in the multipart upload, then records which
+upload was referenced by each message. It can reject or time out on the second
+photo. No webhook, asynchronous scheduler, wall-clock delay, or delivery receipt
+is being tested. No speech recordings are bundled. The transcription unit suite
+(`python -m pytest -q tests/unit/transcription`) is a separate plumbing check;
+when authorized synthetic speech is available, test the existing transcription
+pipeline separately against its reference transcript. Do not count transcript
+fixtures as speech recognition results.
+
+### Authorized DeepSeek runs only
+
+Use `DEEPSEEK_MODEL=deepseek-flash` and `DEEPSEEK_API_KEY` in the local backend
+environment or `.env`. Confirm Flash peak pricing before authorizing a run.
+No live execution in CI. `--live` **and** an explicit attempt label are required.
+Choose the applicable command; each invocation has its own cap. Run unseen first
+for a separate holdout measurement, or select `all` for a single combined run.
+
+```bash
+python -m evaluation.reliability --live --attempt first --suite unseen --max-usd 0.05 --output /tmp/bi3li-unseen-first.jsonl
+python -m evaluation.reliability --live --attempt first --suite regression --max-usd 0.05 --output /tmp/bi3li-regression-first.jsonl
+python -m evaluation.reliability --live --attempt first --suite all --max-usd 0.05 --output /tmp/bi3li-all-first.jsonl
+```
+
+Target `gallery`, `reply` or `safety` for a development subset, or repeat
+`--case NAME`. `all` includes regression, the 15-case holdout (`unseen`) and the
+six earlier holdout cases (`previous`). Report the latter as retests. The original
+15 cases are no longer fresh for subsequent prompt development after exposure.
+Live evaluation runs the worker once per case without automatic retries.
+Provider-fault injections listed in
+`scenarios.INJECTED` are offline-only; always run offline coverage too. Do not
+label previously attempted cases as first attempts. Keep the original report
+and use `--attempt retest` and a fresh path for a separately authorized retest.
+For free replay of captured calls:
+
+```bash
+python -m evaluation.reliability --replay /tmp/bi3li-unseen-first.jsonl --output /tmp/bi3li-unseen-replay.jsonl
+python -m evaluation.reliability --replay /tmp/bi3li-unseen-first.jsonl --raw-control --output /tmp/bi3li-unseen-raw.jsonl
+```
+
+`--raw-control` is offline-only. It disables just the bare-alias canonicalizer in
+the evaluation process. Both passes use the same recorded completions, including
+later replies; this measures downstream effects, not how a model might respond to
+different context. `clean_extractions` counts receipts with no issues. `semantic_exact`
+requires the frozen catalog links and the applicable scoped inquiry, comparison,
+contact withdrawal or showroom inquiry. These checks do not grade every free-text
+attribute. Persisted receipt counts include rejected extractions; compare operation
+counts and the reloaded projection separately. Incomplete runs are not successful.
+
+Only use this runner's synthetic reports. Replay checks frozen inputs, outcomes,
+stage, retry and call counts, then regrades actual backend behavior in a fresh
+cluster. Select completed cases with `--case` for an interrupted tape. No
+credentials, response headers, reasoning content or media bytes are recorded.
+`reconstructed` is hand-authored (including the legacy malformed benchmark);
+`captured` is a live provider run; `replay` retains source provenance. The
+`tests/unit/customer_intelligence/fixtures/deepseek_*_20261230.json` files contain
+selected unedited synthetic completions from the first run and contract retest,
+not full worker reports. Never import private conversations.
+
+The default $0.05 limit is shared across all cases and retries in a run. At
+$0.006/$0.30/$1.20 per million cached input/uncached input/output tokens, reserve
+every request byte plus 2,048 overhead as uncached tokens and the entire output
+allowance before each HTTP request. Reconcile with reported usage, including
+cache hits and reasoning within output; retain the reservation on missing usage.
+These are estimates, not billing data. A cap stop is nonzero and incomplete;
+the cap may not cover all cases. Never automatically resume or raise the limit.
+
+### Reading the JSONL
+
+Each scenario includes frozen expectations, inputs, catalog, provider context,
+raw and parsed responses, attempts, receipts, reloaded state, service decisions,
+selected resources, ordered uploads and dispatch outcomes, failure classification,
+timings (seconds; nested stages overlap), usage and estimated USD. Root cause is
+a triage label; inspect the captured evidence. The last line contains counts
+`[numerator, denominator]` by split, failures, unrun cases and spending. An
+injected retry can pass while reducing `eligible_without_retry`. Offline and
+retest results cannot satisfy the unseen first-run gate.
+
+Keep `UNSEEN` separate from `REGRESSION` and prompt examples. Freeze the case,
+expected vehicle links, approved text and ordered attachments before calls;
+move exposed development cases out of the holdout and replace them. Require
+at least 95% eligible success and correct selection on unseen live cases (all
+eligible cases with today's small set), zero unauthorized/duplicate sends, invented
+commercial claims and fixed regressions. The CLI fails on any scenario mismatch.
+Scoring version 3 reports unexpected unsent drafts as `manual_copy_for_review`
+across all cases. Review their content separately. `unapproved_copy` grades
+dispatch text and captions. Expected suggestion content, automatic decisions,
+uploads and dispatches are checked independently. Commercial questions require a validated pricing inquiry
+without additional commercial facts. Keep original grades when comparing older
+reports against updated scoring. A small finite suite is not a production guarantee.
+
+## Offline customer intelligence evaluation
 
 Run `python -m evaluation.run` from `backend/`. The runner has no live mode.
 It creates a fresh in-memory `ConversationAnalysis` for each conversation and
@@ -32,8 +164,8 @@ separate 61 hand-authored checks. Its expectations are independent of this corpu
 `app.customer_intelligence.service.ConversationAnalysis(conversation_id)` processes one ordered
 conversation. `analyze(message, provider)` uses an explicitly injected extractor;
 `submit(message, raw)` accepts a completion offline. Both use the same parser,
-evidence checks and state projection. Only V2 is accepted. The DeepSeek adapter
-requests a compact V2 JSON format. For declarations without `evidence_start`,
+evidence checks and state projection. `submit` accepts the V2 wire format;
+the provider compiles [V3](extraction-v3.md) before submission. For declarations without `evidence_start`,
 the parser requires exactly one verbatim occurrence in the new message and
 fills its Unicode offset before full `CustomerIntelligenceV2` validation.
 Explicit V2 offsets are checked as supplied. Evaluation retains the original raw content.
@@ -59,15 +191,34 @@ literal copies and provenance, not whether the model understood the language.
 Empty operations on a new message make no changes. A revised transcript replaces
 its prior evidence at the original position and invalidates dependent references.
 
+### Local reference boundary
+
+Keep V2's two distinct identities: local aliases and previously issued handles.
+Using untagged strings everywhere would make a local declaration capable of
+shadowing an existing entity. The prompt now shows one local form consistently
+for new declarations, facts and inquiries. Historical model identity is separate
+from current interest. A missing historical declaration cannot be reconstructed
+from a later reply.
+
+The JSON parser rejects duplicate keys and ambiguous operation IDs. Its existing
+offset completion requires a unique literal excerpt. After typed parsing, review
+stages an exact bare alias only in a reference slot and only against a unique
+validated declaration in the current completion, in dependency order. The entire
+closure must still pass the existing citation, speaker, revision, type, parent,
+comparison and quotation checks. There is no fuzzy lookup, creation, correction
+target repair, or text inference. The audit records successfully bound changes
+even if a later conflict or state transition prevents admission. Accepted
+operations alone drive future projections.
+
 ## Inspecting an application extraction
 
-The authenticated [analysis endpoint](../../README.md#on-demand-deepseek-v2-analysis)
+The authenticated [analysis endpoint](../../README.md#on-demand-deepseek-analysis)
 accepts inbox identifiers, not caller-provided evidence or a completion. Use
 `?evaluate=true` on the first request for an eligible message revision to inspect:
 
 - `ai_input`: the exact chat-completions JSON body, including system instructions,
   schema and user content. Parse `messages[1].content` as JSON to see new evidence,
-  up to eight earlier processed messages and available stable handles.
+  up to eight earlier processed messages and available request-local handles.
 - `raw_json`: the unmodified assistant content string, including malformed JSON.
 - `validation`: the receipt's accepted alias-to-key map and original issue codes.
   For a valid envelope, `rejected_indices` identifies omitted operations by zero-based
@@ -75,15 +226,110 @@ accepts inbox identifiers, not caller-provided evidence or a completion. Use
 - `persisted_state`: the projection read in a new transaction after commit, including
   conflicts, evidence, ownership, quotations, drafts, summary and score.
 
-These traces contain conversation data. The application never stores the AI request
-or raw completion. A reused receipt has no original input/output trace. Transport
+These traces contain conversation data. The application does not persist request
+headers or prompts. V3 receipts store the exact assistant content and item origins
+in `reference_audit`. In V2 this applies only to normalized receipts, alongside
+the operation ID, path and alias for each replacement with `{"local":alias}`.
+A reused receipt does not return a
+fresh input/output trace. Transport
 errors and incomplete chat responses return 502 without a receipt; a complete
 response with invalid content goes through the normal V2 rejection path.
 
 `tests/integration/customer_intelligence/test_deepseek_pipeline.py` exercises this
 endpoint with mocked HTTP responses and isolated PostgreSQL. It needs no API key.
 
+## Grouped V3 candidate
+
+`GroupedExtractor` is an explicit evaluation dependency. It shares the flat V3
+request snapshot, model settings, evidence checks, correction rules and V2
+ledger. There is no response-based detection or fallback call. The regular
+application still uses `DeepSeekExtractor`. See the [wire examples](extraction-v3.md#grouped-candidate).
+
+Run from `backend/` with fresh, private output paths:
+
+```bash
+python -m evaluation.reliability --offline --output /tmp/bi3li-flat.jsonl
+python -m evaluation.reliability --offline --grouped --output /tmp/bi3li-grouped.jsonl
+python -m evaluation.grouped_compare --offline --frozen /tmp/bi3li-groups.json --output /tmp/bi3li-groups-dry.jsonl
+```
+
+`--grouped` on the PostgreSQL runner accepts reconstructed fixtures only.
+Compare `state`, `model_links`, `dispatch` and `activities` by name with the flat
+report. The malformed legacy envelope fails closed with a variant-specific
+issue. The fixture translator is offline-only; live completions are never
+translated from flat to grouped. `evaluation.v3_tokens` reports both prompt
+sizes and compact fixture sizes and checks the expanded operation payloads.
+
+The small paired study covers the Silène payment and correction, Pampa → Solis 8
+and Noria 3 → Noria 5. It uses two turns per conversation, two contracts,
+thinking enabled, identical verified prefixes and alternating order. All are
+retests of known scenarios. The second turns isolate ownership and corrections;
+neither arm's first prediction supplies the second input. Noria 3 is present
+in both second-turn snapshots, unlike the original failed live conversation.
+The frozen file contains expectations and both requests, without credentials.
+
+Only after separate authorization and pricing confirmation, use
+`python -m evaluation.grouped_compare --live --frozen /tmp/bi3li-groups.json --max-usd AMOUNT --output /tmp/bi3li-groups-live.jsonl`.
+It checks manifest equality before networking, reserves both worst-case
+requests before starting a pair, and records one attempt per arm with no
+retries. Report any incomplete pairs separately. This is extraction only;
+no reply generation, WhatsApp or production database is involved.
+
 ## Thinking mode comparison
+
+### Paired V3 extraction
+
+From `backend/`, verify the [frozen cases](thinking_cases.json) with no network access:
+
+```bash
+python -m evaluation.thinking --offline --output /tmp/bi3li-thinking-offline.jsonl
+```
+
+Five two-turn conversations cover financing, intended use, implicit photos,
+channel permissions, switching vehicles and profile corrections. Each turn is
+evaluated twice from the same verified fixture prefix. Only `thinking.type`
+may vary in the HTTP payload. Order alternates, with one attempt per arm.
+The JSONL records the common request, expected labels, pair digest, mode,
+original response, validation and grade. Samples and labels are never sent.
+No reply generation, WhatsApp or production database access is involved.
+This isolates extraction; use the PostgreSQL worker suite separately for
+end-to-end behavior and error propagation.
+
+`--offline` uses hand-authored completions in both arms. Its scores verify
+fixtures and grading, not model quality. Only after separate authorization
+and price confirmation, replace `--offline` with `--live --max-usd AMOUNT`
+and use a new output file. One shared cap covers both modes. Both worst-case
+requests must fit before a pair starts. The report separates wire compliance,
+clean backend admission, semantic labels, correction target and outcome,
+usage (reasoning is included in completion tokens), median provider latency
+and peak-cost estimates. Missing usage stays unknown; unreconciled reservations
+are counted separately. An interrupted run must not be presented as complete.
+
+### Independent semantic review
+
+The original paired fixtures and grades stay frozen. `thinking_review.json`
+supplies revised wire examples and separate annotated Unicode spans. Paired
+scoring v2 retains `strict_checks` and applies the reviewed rubric only to
+validated evidence. An exact span may extend the usage excerpt within an
+annotated range, with the core meaning present and the correct owner. Consent
+correction requires the actual prior call request, complete refusal evidence,
+an explicit correction or targeted retraction plus refusal, the final channel
+state and unchanged other directives. A request is not permission. No language
+matching or scoring exceptions are used by the application.
+
+To review the previous paired first attempts without new requests:
+
+```bash
+python -m evaluation.review_thinking /tmp/opencode/typed-v3-paired-first-live.jsonl \
+  --output /tmp/bi3li-rescored.jsonl
+```
+
+This evaluator-only adapter translates historical vehicle syntax without
+supplying missing owners or merging duplicate declarations. It requires the
+original semantic checks and rejection lists to reproduce before writing
+side-by-side scores. Regrading is not a new model prediction.
+
+### Legacy single-mode pipeline
 
 From `backend/`, use the test dependencies and PostgreSQL tools described in
 the root README. Each run uses a fresh temporary cluster, the same five inputs

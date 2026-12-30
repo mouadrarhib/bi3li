@@ -109,6 +109,7 @@ class ResourceItem(Base):
     title: Mapped[str | None] = mapped_column(String(200))
     language: Mapped[str | None] = mapped_column(String(16))
     visibility: Mapped[str] = mapped_column(String(16))
+    automatic_use: Mapped[str | None] = mapped_column(String(24))
     position: Mapped[int]
     text: Mapped[str | None] = mapped_column(Text)
     mime_type: Mapped[str | None] = mapped_column(String(64))

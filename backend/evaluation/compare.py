@@ -16,7 +16,8 @@ from app.customer_intelligence.pipeline import analyze_message
 from app.customer_intelligence.provider import DeepSeekExtractor, ExtractionError
 from app.customer_intelligence.schemas import Message
 from app.customer_intelligence.views import persisted_state
-from tests.integration.customer_intelligence.conftest import inbox_factory, isolated_postgres
+from tests.integration.conftest import isolated_postgres
+from tests.integration.customer_intelligence.conftest import inbox_factory
 
 TURNS = Path(__file__).with_name("five_turns.json")
 
@@ -105,7 +106,7 @@ def run(args: argparse.Namespace) -> None:
     started = 0.0
     with (
         args.output.open("x", encoding="utf-8") as output,
-        isolated_postgres() as engine,
+        isolated_postgres() as (engine, _),
         httpx.Client(
             headers=headers,
             transport=transport,
@@ -115,13 +116,17 @@ def run(args: argparse.Namespace) -> None:
     ):
         # A stable namespace gives identical source IDs and operation keys across fresh clusters.
         box = inbox_factory(sessionmaker(bind=engine))(conversation_id=UUID(int=1))
-        provider = DeepSeekExtractor(client, model="deepseek-flash", thinking=args.thinking)
+        version = rows[0].get("extraction_version", 2) if rows else settings.extraction_version
+        provider = DeepSeekExtractor(
+            client, model="deepseek-flash", thinking=args.thinking, extraction_version=version
+        )
         for index, (message, expected) in enumerate(turns):
             record = {
                 "turn": index + 1,
                 "customer": message,
                 "expected": expected,
                 "thinking": args.thinking,
+                "extraction_version": version,
                 "replay": bool(rows),
             }
             mid = box.stage(

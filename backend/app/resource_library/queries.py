@@ -2,7 +2,17 @@ from collections.abc import Iterator
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Select, SQLColumnExpression, and_, delete, func, or_, select
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    SQLColumnExpression,
+    and_,
+    delete,
+    func,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, aliased
 
@@ -15,6 +25,11 @@ from app.resource_library.models import (
     VehicleModel,
 )
 from app.resource_library.schemas import (
+    AUTOMATIC_KINDS,
+    MAX_AUTOMATIC_TEXT_CHARS,
+    ApprovalChoice,
+    CatalogVehicle,
+    AutomaticUse,
     ItemFilters,
     ItemKind,
     PickerFilters,
@@ -31,6 +46,24 @@ def owned_vehicle(
         VehicleModel.user_id == user_id, VehicleModel.id == vehicle_id
     )
     return db.scalar(stmt.with_for_update() if lock else stmt)
+
+
+def catalog_vehicles(
+    db: Session, user_id: UUID, *, ids: tuple[UUID, ...] | None = None
+) -> dict[UUID, CatalogVehicle]:
+    statement = select(VehicleModel).where(
+        VehicleModel.user_id == user_id,
+        VehicleModel.archived.is_(False),
+    )
+    if ids is None:
+        statement = statement.order_by(VehicleModel.make, VehicleModel.model, VehicleModel.id)
+    else:
+        statement = (
+            statement.where(VehicleModel.id.in_(ids))
+            .order_by(VehicleModel.id)
+            .with_for_update(read=True)
+        )
+    return {row.id: CatalogVehicle.model_validate(row) for row in db.scalars(statement)}
 
 
 def list_vehicles(
@@ -225,6 +258,117 @@ def approved_text_items(
         .limit(limit)
     )
     return list(db.scalars(stmt))
+
+
+def automatically_approved_items(
+    db: Session, user_id: UUID, resource_ids: set[UUID], *, limit: int,
+) -> list[ResourceItem]:
+    return list(
+        db.scalars(
+            select(ResourceItem)
+            .where(
+                ResourceItem.user_id == user_id,
+                ResourceItem.resource_id.in_(resource_ids),
+                ResourceItem.automatic_use.is_not(None),
+                ResourceItem.kind != ItemKind.PHOTO,
+                ResourceItem.visibility == Visibility.CUSTOMER_FACING,
+            )
+            .order_by(ResourceItem.position, ResourceItem.id)
+            .limit(limit)
+        )
+    )
+
+
+def non_photo_resource_ids(db: Session, user_id: UUID, resource_ids: set[UUID]) -> set[UUID]:
+    return set(db.scalars(
+        _picker_matches(user_id, PickerFilters())
+        .with_only_columns(Resource.id)
+        .where(Resource.id.in_(resource_ids), ResourceItem.kind != ItemKind.PHOTO)
+        .distinct()
+    ))
+
+
+def _automatic_vehicle_photos(user_id: UUID) -> Select:
+    return _picker_matches(user_id, PickerFilters(kind=ItemKind.PHOTO)).where(
+        Resource.vehicle_model_id.is_not(None),
+        ResourceItem.automatic_use == AutomaticUse.VEHICLE_PHOTO,
+    )
+
+
+def vehicles_with_automatic_photos(db: Session, user_id: UUID) -> set[UUID]:
+    return set(db.scalars(
+        _automatic_vehicle_photos(user_id)
+        .with_only_columns(Resource.vehicle_model_id)
+        .distinct()
+    ))
+
+
+def automatic_vehicle_photos(
+    db: Session, user_id: UUID, vehicle_id: UUID,
+) -> list[ResourceItem]:
+    return list(db.scalars(
+        _automatic_vehicle_photos(user_id)
+        .with_only_columns(ResourceItem)
+        .where(Resource.vehicle_model_id == vehicle_id)
+        .order_by(Resource.created_at.desc(), Resource.id.desc(), ResourceItem.position, ResourceItem.id)
+    ))
+
+
+def revoke_automatic_items(db: Session, user_id: UUID, resource_id: UUID) -> None:
+    db.execute(
+        update(ResourceItem)
+        .where(
+            ResourceItem.user_id == user_id,
+            ResourceItem.resource_id == resource_id,
+            ResourceItem.automatic_use.is_not(None),
+        )
+        .values(automatic_use=None)
+    )
+
+
+def _approvable_text() -> ColumnElement[bool]:
+    return and_(
+        ResourceItem.language.is_not(None),
+        func.length(ResourceItem.text).between(1, MAX_AUTOMATIC_TEXT_CHARS),
+    )
+
+
+def approval_groups(db: Session, user_id: UUID) -> list[tuple[UUID, str, ItemKind, int]]:
+    supported_kinds = {kind for kinds in AUTOMATIC_KINDS.values() for kind in kinds}
+    stmt = (
+        _picker_matches(user_id, PickerFilters())
+        .where(
+            ResourceItem.automatic_use.is_(None),
+            ResourceItem.kind.in_(supported_kinds),
+            or_(ResourceItem.kind != ItemKind.PHOTO, Resource.vehicle_model_id.is_not(None)),
+            or_(ResourceItem.kind != ItemKind.TEXT, _approvable_text()),
+        )
+        .with_only_columns(Resource.id, Resource.title, ResourceItem.kind, func.count())
+        .group_by(Resource.id, Resource.title, ResourceItem.kind)
+        .order_by(Resource.title, Resource.id, ResourceItem.kind)
+    )
+    return [
+        (resource_id, title, ItemKind(kind), count)
+        for resource_id, title, kind, count in db.execute(stmt)
+    ]
+
+
+def approve_items(db: Session, user_id: UUID, choice: ApprovalChoice) -> int:
+    stmt = (
+        update(ResourceItem)
+        .where(
+            ResourceItem.user_id == user_id,
+            ResourceItem.resource_id == choice.resource_id,
+            ResourceItem.kind == choice.kind,
+            ResourceItem.visibility == Visibility.CUSTOMER_FACING,
+            ResourceItem.automatic_use.is_(None),
+        )
+        .values(automatic_use=choice.use)
+        .returning(ResourceItem.id)
+    )
+    if choice.kind == ItemKind.TEXT:
+        stmt = stmt.where(_approvable_text())
+    return len(db.scalars(stmt).all())
 
 
 def recommendation_items(

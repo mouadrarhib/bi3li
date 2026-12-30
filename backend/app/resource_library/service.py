@@ -11,6 +11,11 @@ from sqlalchemy.orm import Session
 from app.resource_library import queries
 from app.resource_library.models import Resource, ResourceItem, VehicleModel
 from app.resource_library.schemas import (
+    AUTOMATIC_KINDS,
+    MAX_AUTOMATIC_TEXT_CHARS,
+    ApprovalChoice,
+    ApprovalGroup,
+    AutomaticUse,
     CatalogResource,
     ItemFilters,
     ItemKind,
@@ -29,6 +34,7 @@ from app.resource_library.schemas import (
     VehicleFilters,
     VehicleUpdate,
     VehicleView,
+    Visibility,
 )
 from app.whatsapp.media import (
     InvalidMedia,
@@ -218,6 +224,7 @@ class ResourceLibrary:
                 description=resource.description or resource.category,
                 vehicle_id=resource.vehicle_model_id,
                 vehicle=f"{make} {model}" if make is not None and model is not None else None,
+                vehicle_model=model,
             )
         return list(entries.values())
 
@@ -289,7 +296,13 @@ class ResourceLibrary:
             resource = self._resource(resource_id, lock=True)
             if payload.vehicle_model_id is not None:
                 self._vehicle(payload.vehicle_model_id)
-            for field, value in payload.model_dump(exclude_unset=True).items():
+            changes = payload.model_dump(exclude_unset=True)
+            if (
+                changes.get("vehicle_model_id", resource.vehicle_model_id)
+                != resource.vehicle_model_id
+            ):
+                queries.revoke_automatic_items(self.db, self.user_id, resource_id)
+            for field, value in changes.items():
                 setattr(resource, field, value)
             self.db.flush()
             return ResourceView.model_validate(resource)
@@ -306,6 +319,45 @@ class ResourceLibrary:
         self._resource(resource_id)
         items = queries.list_items(self.db, self.user_id, resource_id, filters)
         return [ItemView.model_validate(item) for item in items]
+
+    def approve_vehicle_photos(self, resource_id: UUID) -> int:
+        return self.approve_items([
+            ApprovalChoice(
+                resource_id=resource_id, kind=ItemKind.PHOTO, use=AutomaticUse.VEHICLE_PHOTO
+            )
+        ])
+
+    def approval_groups(self) -> list[ApprovalGroup]:
+        return [
+            ApprovalGroup(
+                resource_id=resource_id,
+                title=title,
+                kind=kind,
+                item_count=count,
+                uses=[use for use, kinds in AUTOMATIC_KINDS.items() if kind in kinds],
+            )
+            for resource_id, title, kind, count in queries.approval_groups(self.db, self.user_id)
+        ]
+
+    def approve_items(self, choices: list[ApprovalChoice]) -> int:
+        with self.db.begin():
+            # Lock all parent resources before vehicles/items, in dispatch order.
+            resources = {
+                resource_id: self._resource(resource_id, lock=True)
+                for resource_id in sorted({choice.resource_id for choice in choices})
+            }
+            vehicles = {r.vehicle_model_id for r in resources.values() if r.vehicle_model_id}
+            if any(r.archived for r in resources.values()) or (
+                vehicles and queries.active_vehicles(self.db, self.user_id, vehicles) != vehicles
+            ):
+                raise InvalidItemUpdate("Only active resources and vehicles can be approved.")
+            if any(
+                choice.kind == ItemKind.PHOTO
+                and resources[choice.resource_id].vehicle_model_id is None
+                for choice in choices
+            ):
+                raise InvalidItemUpdate("Photos need an active vehicle to be approved.")
+            return sum(queries.approve_items(self.db, self.user_id, choice) for choice in choices)
 
     def _item(self, resource_id: UUID, item_id: UUID) -> ResourceItem:
         item = queries.owned_item(self.db, self.user_id, resource_id, item_id)
@@ -386,11 +438,34 @@ class ResourceLibrary:
 
     def update_item(self, resource_id: UUID, item_id: UUID, payload: ItemUpdate) -> ItemView:
         with self.db.begin():
-            self._resource(resource_id, lock=True)
+            resource = self._resource(resource_id, lock=True)
             item = self._item(resource_id, item_id)
             changes = payload.model_dump(exclude_unset=True)
             if "text" in changes and item.kind != ItemKind.TEXT:
                 raise InvalidItemUpdate("Only text items can change their text")
+            if "automatic_use" not in changes and (
+                changes.get("text", item.text) != item.text
+                or changes.get("language", item.language) != item.language
+                or changes.get("visibility", item.visibility) == Visibility.INTERNAL
+            ):
+                changes["automatic_use"] = None
+            use = changes.get("automatic_use")
+            if use is not None and (
+                changes.get("visibility", item.visibility) != Visibility.CUSTOMER_FACING
+                or item.kind not in AUTOMATIC_KINDS[use]
+                or (use == AutomaticUse.VEHICLE_PHOTO and resource.vehicle_model_id is None)
+                or (
+                    item.kind == ItemKind.TEXT
+                    and (
+                        not changes.get("language", item.language)
+                        or len(changes.get("text", item.text) or "") > MAX_AUTOMATIC_TEXT_CHARS
+                    )
+                )
+            ):
+                raise InvalidItemUpdate(
+                    "Automatic sending requires a matching customer-facing item. "
+                    "Photos need a vehicle; text needs a language and at most 800 characters."
+                )
             for field, value in changes.items():
                 setattr(item, field, value)
             self.db.flush()

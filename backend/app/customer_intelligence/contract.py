@@ -2,11 +2,22 @@
 
 import json
 from collections import Counter
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
 
-from app.customer_intelligence.schemas import MAX_OPERATIONS, Message, Operation
+from app.customer_intelligence.schemas import (
+    MAX_OPERATIONS,
+    CorrectFact,
+    Message,
+    Operation,
+    SetFact,
+    VehicleNameFact,
+)
+from app.resource_library.schemas import CatalogVehicle
+from app.resource_library.vehicle_resolution import catalog_matches
 
 MAX_COMPLETION_BYTES = 64 * 1024
 _OPERATION = TypeAdapter(Operation)
@@ -17,6 +28,34 @@ class Proposals:
     operations: tuple[Operation, ...] = ()
     issues: tuple[str, ...] = ()
     referenced: frozenset[str] = frozenset()
+
+
+def proposed_catalog_id(operation: Operation) -> UUID | None:
+    if isinstance(operation, (SetFact, CorrectFact)) and isinstance(operation.fact, VehicleNameFact):
+        return operation.fact.catalog_vehicle_id
+    return None
+
+
+def validate_catalog_resolutions(
+    proposals: Proposals, catalog: Mapping[UUID, CatalogVehicle]
+) -> Proposals:
+    operations = []
+    issues = list(proposals.issues)
+    for operation in proposals.operations:
+        if isinstance(operation, (SetFact, CorrectFact)) and isinstance(operation.fact, VehicleNameFact):
+            fact = operation.fact
+            if (vehicle_id := fact.catalog_vehicle_id) is not None:
+                matches = catalog_matches(operation.evidence, catalog) or catalog_matches(
+                    fact.value, catalog
+                )
+                if vehicle_id not in catalog or (matches and matches != {vehicle_id}):
+                    issues.append("invalid_catalog_vehicle_resolution")
+                    # Keep the customer's literal observation independent of the proposed ID.
+                    operation = operation.model_copy(
+                        update={"fact": fact.model_copy(update={"catalog_vehicle_id": None})}
+                    )
+        operations.append(operation)
+    return replace(proposals, operations=tuple(operations), issues=tuple(issues))
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:

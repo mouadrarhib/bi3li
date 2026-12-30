@@ -1,8 +1,9 @@
-import { BooksIcon, CaretRightIcon, FunnelSimpleIcon, MagnifyingGlassIcon, PlusIcon } from "@phosphor-icons/react";
+import { BooksIcon, CaretRightIcon, CheckCircleIcon, FunnelSimpleIcon, MagnifyingGlassIcon, PlusIcon } from "@phosphor-icons/react";
 import { useCallback, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { Button } from "../../components/ui/Button";
 import { loadResources, pageSize, type Resource, type SearchFilters, type Vehicle } from "./api";
+import { BulkApprovalDialog } from "./BulkApprovalDialog";
 import { EmptyLibrary, ItemFilterFields, LibraryState, Pagination } from "./LibraryControls";
 import { ResourceEditor } from "./ResourceEditor";
 import { useLibraryQuery } from "./useLibraryQuery";
@@ -15,6 +16,8 @@ export function ResourceDirectory({ vehicles, vehicleReady, selection, onExpired
 }) {
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [approvedCount, setApprovedCount] = useState<number>();
   const [filters, setFilters] = useState(() => initialFilters(selection));
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
@@ -48,10 +51,20 @@ export function ResourceDirectory({ vehicles, vehicleReady, selection, onExpired
   return <section className="library-section" aria-labelledby="resource-directory-heading">
     <header className="library-section-head">
       <div><h2 id="resource-directory-heading">Library</h2><p>Find general resources or browse by vehicle model.</p></div>
-      <Button disabled={!vehicleReady} onClick={() => setEditing(true)}>
-        <PlusIcon size={18} aria-hidden="true" /> New resource
-      </Button>
+      <div className="library-actions">
+        <Button variant="secondary" onClick={() => setApproving(true)}>
+          <CheckCircleIcon size={18} aria-hidden="true" /> Bulk approve
+        </Button>
+        <Button disabled={!vehicleReady} onClick={() => setEditing(true)}>
+          <PlusIcon size={18} aria-hidden="true" /> New resource
+        </Button>
+      </div>
     </header>
+    {approvedCount !== undefined && <p role="status">
+      {approvedCount === 0 ? "No new items approved."
+        : approvedCount === 1 ? "1 item approved for automatic replies."
+          : `${approvedCount} items approved for automatic replies.`}
+    </p>}
     <div className="library-directory">
       <form className="library-filter-panel" onSubmit={searchResources}>
         <label className="library-field">Search resources
@@ -130,5 +143,7 @@ export function ResourceDirectory({ vehicles, vehicleReady, selection, onExpired
         setEditing(false);
         void navigate(`/resources/${resource.id}`);
       }} />}
+    {approving && <BulkApprovalDialog close={() => setApproving(false)} onExpired={onExpired}
+      approved={setApprovedCount} />}
   </section>;
 }
