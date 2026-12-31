@@ -1,12 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { CaretDownIcon, ChatsCircleIcon, CheckIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
-import { Link } from "react-router";
+import { CaretDownIcon, ChatsCircleIcon, CheckIcon, MagnifyingGlassIcon, TagIcon } from "@phosphor-icons/react";
+import { Link, useLocation } from "react-router";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Spinner } from "../../components/ui/Spinner";
-import type { Account, Conversation, Filters } from "./api";
+import { assistanceLabelId, type Account, type Conversation, type Filters } from "./api";
 import { accountName, activityLabel, contactName, errorText } from "./presentation";
 import { ContactAvatar } from "./ContactAvatar";
+import { CustomChips, LabelChip, type CatalogView } from "./labels/LabelUI";
 import { useScrollSentinel } from "./useScrollSentinel";
 
 type ListProps = {
@@ -16,6 +17,7 @@ type ListProps = {
   search: string; activeId?: string; error: unknown; hasMore: boolean; loadingMore: boolean;
   onSearch: (search: string) => void; onFilters: (patch: Partial<Filters>) => void;
   loadMore: () => void; retry: () => void;
+  catalog: CatalogView; onLabelFilter: (id: string) => void; onManageLabels: () => void;
 };
 
 const unreadOptions: { label: string; value: Filters["unread"] }[] = [
@@ -77,8 +79,10 @@ export function ConversationList(props: ListProps) {
   const {
     conversations, search, filters, accounts, connected, activeId, error, hasMore, loadingMore,
     onSearch, onFilters, loadMore, retry, accountsError, retryAccounts,
+    catalog, onLabelFilter, onManageLabels,
   } = props;
   const scroll = useRef<HTMLDivElement>(null);
+  const location = useLocation();
   const position = useRef(0);
   const filterKey = JSON.stringify(filters);
   const previousFilter = useRef(filterKey);
@@ -90,7 +94,8 @@ export function ConversationList(props: ListProps) {
     if (scroll.current?.clientHeight) scroll.current.scrollTop = position.current;
   }, [activeId, filterKey]);
   const sentinel = useScrollSentinel(scroll, hasMore && !loadingMore && !error, loadMore);
-  const filtered = Boolean(filters.search || filters.unread || filters.account);
+  const filtered = Boolean(filters.search || filters.unread || filters.account || filters.label);
+  const system = catalog.data?.find(({ id }) => id === assistanceLabelId);
 
   return (
     <section className="inbox-list" aria-labelledby="inbox-heading">
@@ -121,6 +126,23 @@ export function ConversationList(props: ListProps) {
           </div>
           <AccountFilter accounts={accounts} value={filters.account} onChange={(account) => onFilters({ account })} />
         </div>
+        <div className="inbox-label-filter" lang="fr">
+          <label>
+            <TagIcon size={17} aria-hidden="true" />
+            <span className="ui-visually-hidden">Filtrer par étiquette</span>
+            <select value={filters.label ?? ""} onChange={(event) => onLabelFilter(event.target.value)}>
+              <option value="">Toutes les étiquettes</option>
+              <option value={assistanceLabelId}>
+                Assistance humaine{system ? ` (${system.customerCount})` : ""}
+              </option>
+              {filters.label && filters.label !== assistanceLabelId && !catalog.data?.some(({ id }) => id === filters.label) &&
+                <option value={filters.label}>Étiquette sélectionnée</option>}
+              {catalog.data?.filter(({ kind }) => kind === "custom").map((label) =>
+                <option key={label.id} value={label.id}>{label.name} ({label.customerCount})</option>)}
+            </select>
+          </label>
+          <Button variant="secondary" aria-label="Gérer les étiquettes" aria-haspopup="dialog" onClick={onManageLabels}>Gérer</Button>
+        </div>
         {accountsError && (
           <div className="inbox-feedback">
             <p role="alert">Couldn’t load WhatsApp accounts.</p>
@@ -148,7 +170,8 @@ export function ConversationList(props: ListProps) {
         <ul className="inbox-threads">
           {conversations?.map((item) => (
             <li key={item.id}>
-              <Link className="inbox-thread" to={`/conversations/${item.id}`} data-unread={item.unread > 0}
+              <Link className="inbox-thread" to={{ pathname: `/conversations/${item.id}`, search: location.search }}
+                data-unread={item.unread > 0}
                 aria-current={item.id === activeId ? "page" : undefined}>
                 <ContactAvatar name={item.contact.name} />
                 <span className="inbox-thread-copy">
@@ -161,6 +184,10 @@ export function ConversationList(props: ListProps) {
                   {item.activity && <time dateTime={item.activity}>{activityLabel(item.activity)}</time>}
                   {item.unread > 0 && <span className="inbox-unread" aria-label={`${item.unread} unread`}>{item.unread > 99 ? "99+" : item.unread}</span>}
                 </span>
+                {item.labels.length > 0 && <span className="inbox-thread-labels" lang="fr">
+                  {item.labels.filter(({ kind }) => kind === "system").map((label) => <LabelChip key={label.id} label={label} />)}
+                  <CustomChips labels={item.labels} limit={2} />
+                </span>}
               </Link>
             </li>
           ))}

@@ -16,7 +16,11 @@ from app.customer_intelligence.state import CustomerState
 from app.customer_intelligence.views import vehicle_context
 from app.reply_suggestions.prompts import AUTOMATIC_REPLY, SUGGEST_REPLY
 from app.reply_suggestions.schemas import AutomaticAction, CatalogAction, CatalogVehicle
-from app.reply_suggestions.service import _select_automatic_item, _select_catalog_reply, suggest_reply
+from app.reply_suggestions.service import (
+    _select_automatic_item,
+    _select_catalog_reply,
+    suggest_reply,
+)
 from app.resource_library.models import ResourceItem
 from app.resource_library.schemas import CatalogResource, ItemView
 from app.resource_recommendations.queries import CustomerTurn, MessageUnavailable
@@ -200,6 +204,8 @@ def run():
                 intelligence.return_value.state_through.return_value = Mock(
                     spec=CustomerState,
                     history=history or {},
+                    events={},
+                    quotations={},
                     active_signals=[],
                     vehicles={},
                     permission=Mock(return_value=consent),

@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints, field_validator
 
+from app.assistance.schemas import AssistanceDetails
+from app.labels.schemas import LabelDetails, LabelID
 from app.transcription.schemas import AttachmentTranscription
 from app.whatsapp.schemas import WhatsAppAccountDetails
 
@@ -54,6 +56,7 @@ class HistoryPagination(BaseModel):
 
 class ConversationFilters(HistoryPagination):
     account_id: UUID | None = None
+    label_id: LabelID | None = None
     unread: bool | None = None
     search: (
         Annotated[
@@ -98,6 +101,8 @@ class ConversationDetails(BaseModel):
     contact: ContactDetails
     whatsapp_account: WhatsAppAccountDetails
     last_message: MessagePreview | None
+    labels: list[LabelDetails]
+    assistance: AssistanceDetails | None = None
 
 
 class AttachmentMetadata(BaseModel):

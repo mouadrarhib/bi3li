@@ -65,6 +65,7 @@ async def endpoint():
                     "user_id": user.id,
                     "conversation_id": conversation_id,
                     "message_id": message_id,
+                    "on_demand": True,
                 },
             )
 

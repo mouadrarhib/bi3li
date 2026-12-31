@@ -6,8 +6,9 @@ import { ApiError } from "../../lib/api";
 import { useAuth } from "../auth/hooks/authContext";
 import { libraryError } from "./useLibraryQuery";
 
-export function LibraryDialog({ title, close, children, busy = false, className }: {
+export function LibraryDialog({ title, close, children, busy = false, className, closeLabel = "Close dialog", lang }: {
   title: string; close: () => void; children: ReactNode; busy?: boolean; className?: string;
+  closeLabel?: string; lang?: string;
 }) {
   const heading = useId();
   const ref = useRef<HTMLDialogElement>(null);
@@ -16,7 +17,7 @@ export function LibraryDialog({ title, close, children, busy = false, className 
     if (dialog && !dialog.open) dialog.showModal();
   }, []);
   return (
-    <dialog ref={ref} className={className ? `library-dialog ${className}` : "library-dialog"} aria-labelledby={heading}
+    <dialog ref={ref} className={className ? `library-dialog ${className}` : "library-dialog"} aria-labelledby={heading} lang={lang}
       onClose={(event) => {
         // React also delivers nested dialogs' native close events to this handler.
         if (event.target === event.currentTarget) close();
@@ -27,7 +28,7 @@ export function LibraryDialog({ title, close, children, busy = false, className 
       <header className="library-dialog-head">
         <h2 id={heading} tabIndex={-1}>{title}</h2>
         <button type="button" className="ui-icon-button library-icon" disabled={busy}
-          aria-label="Close dialog" onClick={() => ref.current?.close()}>
+          aria-label={closeLabel} onClick={() => ref.current?.close()}>
           <XIcon size={21} aria-hidden="true" />
         </button>
       </header>

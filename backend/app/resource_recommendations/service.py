@@ -4,6 +4,10 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.assistance.queries import inbox_version
+from app.assistance.schemas import AssistanceReason
+from app.assistance.service import record_locked
+from app.customer_intelligence.assistance import request_signals
 from app.customer_intelligence.persistence import PersistentConversationAnalysis
 from app.customer_intelligence.provider import Completion, ExtractionError
 from app.customer_intelligence.views import (
@@ -65,11 +69,14 @@ def recommend_resources(
     user_id: UUID,
     conversation_id: UUID,
     message_id: UUID,
+    on_demand: bool = False,
 ) -> ResourceRecommendation:
+    scope = {"user_id": user_id, "conversation_id": conversation_id}
     intelligence = PersistentConversationAnalysis(
         sessions, user_id=user_id, conversation_id=conversation_id
     )
     with sessions.begin() as db:
+        version = inbox_version(db, **scope) if on_demand else None
         turn = queries.customer_turn(db, user_id, conversation_id, message_id)
         context = queries.conversation_context(db, user_id, conversation_id, turn)
         state = intelligence.state_through(db, turn.timestamp, message_id)
@@ -116,6 +123,10 @@ def recommend_resources(
                 result.intent = "ambiguous"
 
     with sessions.begin() as db:
+        fresh = (
+            result.intent == "human_assistance" and version is not None
+            and inbox_version(db, **scope, lock=True) == version
+        )
         if queries.customer_turn(db, user_id, conversation_id, message_id) != turn:
             raise queries.MessageUnavailable
         if result.vehicle_id is not None:
@@ -139,6 +150,12 @@ def recommend_resources(
             if selected
             else set()
         )
+        if fresh:
+            record_locked(
+                db, **scope, signals=request_signals(state, {message_id}) or {
+                    (message_id, AssistanceReason.SALESPERSON_REVIEW)
+                }, latest=True,
+            )
     result.recommended_resource_ids = [
         resource_id for resource_id in selected if resource_id in available
     ]

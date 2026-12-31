@@ -3,6 +3,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.assistance.schemas import AssistanceDetails
 from app.conversations.pagination import InvalidCursor, cursor_scope, decode_cursor, encode_cursor
 from app.conversations.queries import (
     ConversationRow,
@@ -25,6 +26,8 @@ from app.conversations.schemas import (
     MessagePreview,
 )
 from app.conversations.service import ConversationNotFound
+from app.labels.schemas import LabelDetails
+from app.labels.service import HUMAN_ASSISTANCE
 from app.realtime.schemas import ConversationEvent, ConversationEventData
 from app.realtime.service import event_transaction
 from app.transcription.queries import list_attachment_transcriptions
@@ -37,7 +40,11 @@ class StaleReadVersion(Exception):
 
 
 def _details(row: ConversationRow) -> ConversationDetails:
-    conversation, contact, account, preview = row
+    conversation, contact, account, preview, labels, assistance = row
+    details = AssistanceDetails.model_validate(assistance) if assistance else None
+    summaries = [LabelDetails.model_validate(label) for label in labels or ()]
+    if details and details.status == "active":
+        summaries.insert(0, HUMAN_ASSISTANCE)
     return ConversationDetails(
         id=conversation.id,
         status=conversation.status,
@@ -47,15 +54,24 @@ def _details(row: ConversationRow) -> ConversationDetails:
         contact=ContactDetails.model_validate(contact),
         whatsapp_account=WhatsAppAccountDetails.model_validate(account),
         last_message=MessagePreview.model_validate(preview) if preview is not None else None,
+        labels=summaries,
+        assistance=details,
     )
 
 
 def get_conversation_history(
     db: Session, *, user_id: UUID, filters: ConversationFilters
 ) -> HistoryPage[ConversationDetails]:
-    scope = cursor_scope(
-        "conversations", user_id, filters.account_id, filters.unread, filters.search
+    scope_parts: tuple[str | UUID | bool | None, ...] = (
+        "conversations",
+        user_id,
+        filters.account_id,
+        filters.unread,
+        filters.search,
     )
+    if filters.label_id is not None:
+        scope_parts = (*scope_parts, filters.label_id)
+    scope = cursor_scope(*scope_parts)
     before = None
     if filters.cursor is not None:
         position = decode_cursor(filters.cursor, scope)
@@ -68,6 +84,7 @@ def get_conversation_history(
         search=filters.search,
         before=before,
         limit=filters.limit,
+        label_id=filters.label_id,
     )
     items = [_details(row) for row in rows[: filters.limit]]
     has_more = len(rows) > filters.limit

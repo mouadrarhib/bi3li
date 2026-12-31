@@ -13,6 +13,7 @@ from fastapi import HTTPException, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.assistance.models import ConversationAssistance
 from app.auth.models import User
 from app.auth.schemas import UserProfile
 from app.conversations.models import Conversation, Message, MessageAttachment
@@ -565,6 +566,7 @@ def test_waits_for_delayed_transcription_then_uses_it(sessions, inbox_factory, r
     assert not ai[1]
 
     with sessions.begin() as db:
+        assert db.get(ConversationAssistance, (inbox.user.id, conversation)) is None
         attachment = db.scalar(
             select(MessageAttachment).where(MessageAttachment.user_id == inbox.user.id)
         )

@@ -717,11 +717,23 @@ an `event_id` (UUID), `type`, UTC `timestamp`, and `data`. For example:
 | `conversation.created` | An inbound message created a conversation. |
 | `conversation.updated` | Inbound or outgoing activity changed an existing conversation. |
 | `conversation.read` | An explicit mark-as-read request succeeded. |
+| `label.created`, `label.updated`, `label.deleted` | A custom label definition changed. |
+| `contact.labels_updated` | A custom label was assigned to or removed from a contact. |
+| `assistance.updated` | A conversation's human-assistance request opened, changed, or was resolved. |
 
 Message events carry `conversation_id`, `message_id`, `status`, and
 `idempotency_key` (null for inbound and older messages without a key).
 Conversation events carry `conversation_id`. Fetch details and message text
 through the existing authenticated REST endpoints.
+
+Label events carry `label_id`; assignment events also carry `contact_id`.
+Refetch the label catalog and, for definition edits, deletions, and assignment
+changes, the conversation summaries. These events do not invalidate the
+message history or Client Fiche. Refetch current label data on reconnect;
+missed events are not replayed.
+
+Assistance events carry `conversation_id` and `revision`. Refetch the conversation
+summary, filtered list and label counts, without reloading its message history.
 
 ### Manual WebSocket test
 
@@ -1766,3 +1778,80 @@ DEEPSEEK_ENABLED=false python -m pytest -q tests/integration/test_reply_preparat
 Run the mocked reply preview browser tests from `frontend/` with
 `npx playwright-core install chromium --only-shell` once, then
 `npm run test:browser`.
+
+### Customer labels
+
+See the [Milestone 10.6 reliability report](docs/ai/customer-labels-and-assistance.md)
+for verification results, the recorded Lumen failure and remaining limits.
+
+From `backend/`, run `python -m alembic upgrade head` to apply revision
+`ab867c9431df`. Custom labels belong to the signed-in Bi3Li user. Assignments
+are stored on the contact and shared across that contact's WhatsApp threads.
+
+Under `/api/v1`, `GET /labels` lists `{id, name, color, kind, customer_count}`
+records, including the immutable amber `system:human_assistance` label named
+**Assistance humaine**. Pass `?account_id=…` to count customers in one WhatsApp
+account, or omit it to count each customer once across all owned conversations.
+Counts are independent of conversation search, unread, and pagination. Accounts
+with no matching owned conversations show zero counts. The system label counts
+distinct customers with active assistance in that account scope.
+
+Conversation list and detail responses include `labels` with assigned label
+definitions. `GET /conversations?label_id=…` combines the label with `account_id`,
+`search`, and `unread` before pagination. Changing any filter requires a fresh
+cursor. Deleted and foreign label IDs return an empty page.
+
+In Conversations, use the label filter alongside the account and unread filters.
+Open **Gérer** to edit the catalog, or **Étiquettes du client** in the selected
+conversation to change its contact assignments. The **Assistance humaine** badge
+opens the reasons, source messages, and explicit resolution action.
+
+`POST /labels` takes `name` and `color` and returns the created record.
+`PATCH /labels/{label_id}` updates either or both fields, keeping the same ID.
+Names preserve accents and are unique per owner after Unicode normalization,
+case folding, and whitespace normalization. Colors are `slate`, `red`,
+`orange`, `amber`, `green`, `teal`, and `blue`.
+
+`PUT` and `DELETE /contacts/{contact_id}/labels/{label_id}` add or remove one
+custom assignment idempotently. `DELETE /labels/{label_id}` deletes a custom
+label and its assignments. Both operations return `204` on success.
+
+With PostgreSQL tools on `PATH`, verify the API and migration against a private
+test cluster from `backend/`:
+
+```bash
+python -m pytest -q tests/integration/test_customer_labels.py
+python -m pytest -qs tests/integration/test_customer_labels.py -k large_synthetic_inbox
+```
+
+### Human assistance
+
+Revision `f18dc86a502e` adds conversation-level assistance state, triggers and
+resolution history. Run `python -m alembic upgrade head` from `backend/`.
+The migration does not infer assistance from old conversations.
+
+The conversation list and detail responses include `assistance`, either `null`
+or an object with `status`, `revision`, opening and resolution timestamps,
+resolving actor, and the current or latest episode's typed triggers and message
+IDs. Active conversations display `system:human_assistance` in `labels` and match
+that label filter. Custom contact assignments are stored separately.
+
+Send `POST /api/v1/conversations/{conversation_id}/assistance/resolve` with
+`{"revision": 1}`, substituting the revision reviewed by the salesperson. A
+successful resolution or an immediate retry returns the resolved state.
+If another request changed the revision, the endpoint returns `409`; nonexistent
+or unowned assistance returns `404`. Reading or sending a message does not resolve
+assistance. Resolving does not send or retry anything and grants no contact consent.
+
+Run the isolated lifecycle and sending regressions with:
+
+```bash
+python -m pytest -q tests/integration/test_conversation_assistance.py
+```
+
+To capture desktop and mobile screenshots using only synthetic browser data,
+run from `frontend/` with Chromium installed for Playwright:
+
+```bash
+BI3LI_LABEL_SCREENSHOTS=/tmp/opencode/bi3li-label-screenshots npm run test:browser
+```

@@ -128,7 +128,8 @@ async function inbox(t, { width = 1440, theme = "light", fail = false, delayFirs
   page.setDefaultTimeout(6000);
   const records = new Map([[first, fixture(first)], [second, fixture(second, false)]]);
   let socket, connections = 0;
-  const sends = [], forbidden = [], reads = [], chatReads = [], updates = [], search = [];
+  const sends = [], forbidden = [], reads = [], chatReads = [], messageReads = [], updates = [], search = [];
+  let assistance = null;
   let release;
   const hold = new Promise((resolve) => { release = resolve; });
   t.after(release);
@@ -145,11 +146,16 @@ async function inbox(t, { width = 1440, theme = "light", fail = false, delayFirs
       id: conversation, status: "open", read_version: 3, unread_count: 0, last_message: null,
       last_message_at: at, whatsapp_account: account,
       contact: { profile_name: conversation === first ? "Sara E." : "Amine", phone_number: "+12025550101" },
+      assistance: conversation === first ? assistance : null,
     });
     const message = (message_id, content) => ({ id: message_id, direction: "inbound", message_type: "text", content,
       attachments: [], status: "received", idempotency_key: null, message_timestamp: at, reply_to: null, reply_to_id: null });
     if (path === "/api/v1/auth/me") return json({ id: id(100), email: "ventes@example.test", full_name: "Conseiller Bi3Li" });
     if (path === "/api/v1/whatsapp/accounts") return json([account]);
+    if (path === "/api/v1/labels") return json([{
+      id: "system:human_assistance", name: "Assistance humaine", color: "amber", kind: "system",
+      customer_count: assistance ? 1 : 0,
+    }]);
     if (path === "/api/v1/account/automatic-sending") return json({ enabled: false, test_recipient_configured: false, activity: [] });
     if (path === "/api/v1/conversations") return list([details(first), details(second)]);
     if (path === "/api/v1/vehicles") return json([]);
@@ -167,6 +173,7 @@ async function inbox(t, { width = 1440, theme = "light", fail = false, delayFirs
       if (suffix === "/prepared-reply") return json({ status: "idle" });
       if (suffix === "") { chatReads.push(conversation); return json(details(conversation)); }
       if (suffix === "/messages" && req.method() === "GET") {
+        messageReads.push(conversation);
         if (url.searchParams.get("cursor")) return list([message(sourceId, "J’habite à Rabat.")]);
         return list([message(id(138), "Bonjour, je souhaite un devis.")], conversation === first ? "older" : null);
       }
@@ -227,11 +234,21 @@ async function inbox(t, { width = 1440, theme = "light", fail = false, delayFirs
   await page.goto(`${origin}/conversations/${first}`);
   const dialog = page.getByRole("dialog", { name: "Dossier de conversation" });
   return {
-    page, dialog, open, records, sends, forbidden, reads, chatReads, updates, search, release,
+    page, dialog, open, records, sends, forbidden, reads, chatReads, messageReads, updates, search, release,
     event(conversation = first) {
       socket.send(JSON.stringify({
         type: "fiche.updated", event_id: id(150 + records.get(conversation).revision),
         timestamp: at, data: { conversation_id: conversation, revision: records.get(conversation).revision },
+      }));
+    },
+    assist() {
+      assistance = {
+        status: "active", revision: 1, opened_at: at,
+        triggers: [{ message_id: sourceId, reason: "callback_requested", revision: 1, created_at: at }],
+      };
+      socket.send(JSON.stringify({
+        type: "assistance.updated", event_id: id(170), timestamp: at,
+        data: { conversation_id: first, revision: 1 },
       }));
     },
     reconnect() { socket.close(); },
@@ -423,6 +440,26 @@ test("recovers a missed WebSocket revision after reconnecting", async (t) => {
   reconnect();
   await dialog.getByText("Fès", { exact: true }).waitFor();
   assert.ok(connections() > 1);
+});
+
+test("assistance updates preserve a pending Client Fiche edit and do not reload message history", async (t) => {
+  const { page, dialog, open, assist, reads, messageReads, forbidden } = await inbox(t);
+  await open();
+  await dialog.getByRole("button", { name: "Modifier : Ville", exact: true }).click();
+  const form = dialog.getByRole("form", { name: "Modifier : Ville" });
+  const input = form.getByRole("textbox", { name: "Ville", exact: true });
+  await input.fill("Meknès");
+  const before = { fiche: reads.length, messages: messageReads.length };
+  const updated = page.waitForResponse((response) =>
+    response.url().endsWith(`/conversations/${first}`));
+  assist();
+  await updated;
+  await page.locator(".chat-assistance-trigger").waitFor();
+  assert.equal(await input.evaluate((element) => element === element.ownerDocument.activeElement), true);
+  assert.equal(await input.inputValue(), "Meknès");
+  assert.equal(reads.length, before.fiche);
+  assert.equal(messageReads.length, before.messages);
+  assert.deepEqual(forbidden, []);
 });
 
 test("uses typed controls for quantity, currency, dates and stages, and summarizes current values", async (t) => {

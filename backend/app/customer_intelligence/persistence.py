@@ -11,9 +11,11 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.assistance.service import record_locked
 from app.conversations.models import Conversation
 from app.conversations.models import Message as InboxMessage
 from app.customer_intelligence import queries
+from app.customer_intelligence.assistance import request_signals
 from app.customer_intelligence.contract import parse_output, proposed_catalog_id
 from app.customer_intelligence.evidence import InboxSource, Review, bind_receipt, receipt_catalog
 from app.customer_intelligence.fiche_schemas import ManualChange
@@ -425,6 +427,11 @@ class PersistentConversationAnalysis:
                 )
             )
             queries.notify_fiche(db, self._user_id, self._conversation_id, len(entries) + 1)
+            if result.operations and inbox.direction == "inbound":
+                signals = request_signals(analysis.state, {message_id})
+                record_locked(
+                    db, user_id=self._user_id, conversation_id=self._conversation_id, signals=signals
+                )
             return result, True
 
     def set_manual_city(self, city: str | None, *, request_id: UUID) -> None:

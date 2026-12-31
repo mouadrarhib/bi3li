@@ -14,6 +14,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.assistance.schemas import AssistanceSignal
 from app.reply_suggestions.models import JobStatus
 from app.resource_library.schemas import CatalogResource, CatalogVehicle, ItemView
 
@@ -61,6 +62,7 @@ class SuggestedReply(BaseModel):
     _catalog_send: CatalogSend | None = PrivateAttr(default=None)
     _contextual_vehicle: ContextualVehicleEvidence | None = PrivateAttr(default=None)
     _withdrawn: bool = PrivateAttr(default=False)
+    _assistance: set[AssistanceSignal] = PrivateAttr(default_factory=set)
 
 
 class PreparationSettings(BaseModel):

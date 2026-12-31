@@ -92,6 +92,10 @@ Only use this runner's synthetic reports. Replay checks frozen inputs, outcomes,
 stage, retry and call counts, then regrades actual backend behavior in a fresh
 cluster. Select completed cases with `--case` for an interrupted tape. No
 credentials, response headers, reasoning content or media bytes are recorded.
+The workflow report also records `assistance_reasons` from committed triggers.
+These are separate from the established dispatch grades. The conversation
+assistance integration tests freeze expectations for actionable requests,
+non-activation and successful sends with an existing active request.
 `reconstructed` is hand-authored (including the legacy malformed benchmark);
 `captured` is a live provider run; `replay` retains source provenance. The
 `tests/unit/customer_intelligence/fixtures/deepseek_*_20261230.json` files contain

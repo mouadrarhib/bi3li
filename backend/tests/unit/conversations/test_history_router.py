@@ -64,14 +64,19 @@ async def test_history_endpoints_require_authenticated_session(history_api, meth
 
 async def test_list_passes_filters_and_default_limit_from_authenticated_request(history_api):
     client, db, user_id = history_api
-    account_id = uuid4()
+    account_id, label_id = uuid4(), uuid4()
     with patch(
         "app.conversations.history_service.list_conversation_summaries", return_value=[]
     ) as query:
         response = await client.get(
             BASE,
             headers=COOKIE,
-            params={"account_id": str(account_id), "unread": "false", "search": " Example "},
+            params={
+                "account_id": str(account_id),
+                "unread": "false",
+                "search": " Example ",
+                "label_id": str(label_id),
+            },
         )
 
     assert response.status_code == 200
@@ -85,6 +90,7 @@ async def test_list_passes_filters_and_default_limit_from_authenticated_request(
         search="Example",
         before=None,
         limit=30,
+        label_id=label_id,
     )
 
 

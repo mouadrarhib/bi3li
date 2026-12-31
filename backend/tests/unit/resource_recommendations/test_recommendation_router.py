@@ -104,7 +104,7 @@ async def test_authenticated_endpoint_returns_only_the_contract(endpoint):
     assert response.json() == result.model_dump(mode="json")
     assert response.headers["Cache-Control"] == "no-store"
     assert "X-Recommendation-Id" not in response.headers
-    recommend.assert_called_once_with(*args, **kwargs)
+    recommend.assert_called_once_with(*args, **kwargs, on_demand=True)
 
 
 @pytest.mark.parametrize("tracking_error", [False, True])

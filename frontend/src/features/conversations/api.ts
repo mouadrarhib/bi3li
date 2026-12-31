@@ -8,10 +8,22 @@ export type DeliveryStatus = typeof deliveryStatuses[number];
 
 export type Page<T> = { items: T[]; next: string | null };
 export type Account = { id: string; phone: string; name: string | null; active: boolean };
+export const labelColors = ["slate", "red", "orange", "amber", "green", "teal", "blue"] as const;
+export const assistanceLabelId = "system:human_assistance";
+type LabelColor = typeof labelColors[number];
+export type Label = { id: string; name: string; color: LabelColor; kind: "custom" | "system" };
+export type CatalogLabel = Label & { customerCount: number };
+export type LabelFields = Pick<Label, "name" | "color">;
+export type Assistance = {
+  status: "active" | "resolved"; revision: number; openedAt: string;
+  triggers: { messageId: string; reason: string; triggeredAt: string }[];
+};
 type Preview = { id: string; direction: "inbound" | "outbound"; type: string; text: string | null };
 export type Conversation = {
   id: string; status: string; readVersion: number; unread: number; activity: string | null;
-  contact: { name: string | null; phone: string }; account: Account; latest: Preview | null;
+  contact: { id?: string; name: string | null; phone: string }; account: Account; latest: Preview | null;
+  labels: Label[];
+  assistance: Assistance | null;
 };
 export type Message = {
   id: string; direction: Preview["direction"]; type: string; text: string | null; timestamp: string;
@@ -32,7 +44,7 @@ export type AttachmentTranscription = {
 export type DeliveryUpdate = {
   conversationId: string; messageId: string; idempotencyKey: string | null; status: DeliveryStatus;
 };
-export type Filters = { search: string; account: string; unread: "" | "true" | "false" };
+export type Filters = { search: string; account: string; unread: "" | "true" | "false"; label?: string };
 
 function record(value: unknown) {
   if (!isRecord(value)) throw new ApiContractError();
@@ -75,6 +87,38 @@ export function isConversationId(value: string): boolean {
   return /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 }
 
+export function isLabelId(value: string): boolean {
+  return value === assistanceLabelId || isConversationId(value);
+}
+
+function label(value: unknown): Label {
+  const data = record(value);
+  const id = string(data.id);
+  const color = labelColors.find((color) => color === data.color);
+  const kind = data.kind;
+  if (!color || (kind !== "custom" && kind !== "system")
+    || (kind === "custom" ? !isConversationId(id) : id !== assistanceLabelId)) {
+    throw new ApiContractError();
+  }
+  return { id, name: string(data.name), color, kind };
+}
+
+function assistance(value: unknown): Assistance {
+  const data = record(value);
+  const { status } = data;
+  const revision = count(data.revision);
+  if (!revision || (status !== "active" && status !== "resolved")) throw new ApiContractError();
+  return {
+    status, revision, openedAt: timestamp(data.opened_at),
+    triggers: array(data.triggers, (entry) => {
+      const trigger = record(entry);
+      const messageId = string(trigger.message_id);
+      if (!isConversationId(messageId)) throw new ApiContractError();
+      return { messageId, reason: string(trigger.reason), triggeredAt: timestamp(trigger.created_at) };
+    }),
+  };
+}
+
 function preview(value: unknown): Preview {
   const data = record(value);
   const direction = data.direction;
@@ -91,8 +135,13 @@ function conversation(value: unknown): Conversation {
     id, status: string(data.status), readVersion: count(data.read_version),
     unread: count(data.unread_count), activity: data.last_message_at === null ? null : timestamp(data.last_message_at),
     latest: data.last_message === null ? null : preview(data.last_message),
-    contact: { name: optionalString(contact.profile_name), phone: string(contact.phone_number) },
+    contact: {
+      id: typeof contact.id === "string" && isConversationId(contact.id) ? contact.id : undefined,
+      name: optionalString(contact.profile_name), phone: string(contact.phone_number),
+    },
     account: account(data.whatsapp_account),
+    labels: data.labels === undefined ? [] : array(data.labels, label),
+    assistance: data.assistance == null ? null : assistance(data.assistance),
   };
 }
 
@@ -153,12 +202,47 @@ export function listConversations(filters: Filters, cursor: string | null, signa
   if (filters.search) params.set("search", filters.search);
   if (filters.account) params.set("account_id", filters.account);
   if (filters.unread) params.set("unread", filters.unread);
+  if (filters.label) params.set("label_id", filters.label);
   if (cursor) params.set("cursor", cursor);
   return requestJson(`${root}?${params}`, (value) => page(value, conversation), { signal });
 }
 
 export function listAccounts(signal: AbortSignal) {
   return requestJson("/api/v1/whatsapp/accounts", (value) => array(value, account), { signal });
+}
+
+export function listLabels(accountId: string, signal: AbortSignal) {
+  const query = accountId ? `?${new URLSearchParams({ account_id: accountId })}` : "";
+  return requestJson(`/api/v1/labels${query}`, (value) => array(value, (entry): CatalogLabel => ({
+    ...label(entry), customerCount: count(record(entry).customer_count),
+  })), { signal });
+}
+
+export function createLabel(fields: LabelFields, signal: AbortSignal) {
+  return requestJson("/api/v1/labels", label, { method: "POST", body: fields, signal });
+}
+
+export function updateLabel(id: string, fields: Partial<LabelFields>, signal: AbortSignal) {
+  if (!isConversationId(id)) throw new ApiContractError();
+  return requestJson(`/api/v1/labels/${id}`, label, { method: "PATCH", body: fields, signal });
+}
+
+export function deleteLabel(id: string, signal: AbortSignal) {
+  if (!isConversationId(id)) throw new ApiContractError();
+  return requestNoContent(`/api/v1/labels/${id}`, undefined, signal, "DELETE");
+}
+
+export function setContactLabel(contactId: string, labelId: string, assigned: boolean, signal: AbortSignal) {
+  if (!isConversationId(contactId) || !isConversationId(labelId)) throw new ApiContractError();
+  return requestNoContent(
+    `/api/v1/contacts/${contactId}/labels/${labelId}`, undefined, signal, assigned ? "PUT" : "DELETE",
+  );
+}
+
+export function resolveAssistance(id: string, revision: number, signal: AbortSignal) {
+  return requestJson(`${root}/${id}/assistance/resolve`, assistance, {
+    method: "POST", body: { revision }, signal,
+  });
 }
 
 export function getConversation(id: string, signal: AbortSignal) {

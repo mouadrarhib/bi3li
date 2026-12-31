@@ -55,6 +55,8 @@ def test_conversation_pages_keep_filters_and_use_last_returned_id_for_ties():
                 "preview": "Example text",
                 "message_timestamp": NOW,
             },
+            [{"id": uuid4(), "name": "Crédit", "color": "blue"}],
+            None,
         )
         for value in (3, 2, 1)
     ]
@@ -74,6 +76,7 @@ def test_conversation_pages_keep_filters_and_use_last_returned_id_for_ties():
     assert first.items[0].last_message.preview == "Example text"
     assert first.items[0].read_version == 5
     assert first.items[0].whatsapp_account.id == account_id
+    assert first.items[0].labels[0].name == "Crédit"
     assert [item.id for item in second.items] == [UUID(int=1)]
     assert not second.has_more and second.next_cursor is None
     query.assert_called_with(
@@ -84,7 +87,21 @@ def test_conversation_pages_keep_filters_and_use_last_returned_id_for_ties():
         search="Example",
         limit=2,
         before=(NOW, UUID(int=2)),
+        label_id=None,
     )
+
+
+def test_permanent_label_is_passed_to_the_conversation_query():
+    db = MagicMock(spec=Session)
+    label_id = "system:human_assistance"
+    with patch(
+        "app.conversations.history_service.list_conversation_summaries", return_value=[]
+    ) as query:
+        page = get_conversation_history(
+            db, user_id=uuid4(), filters=ConversationFilters(label_id=label_id)
+        )
+    assert page.model_dump() == {"items": [], "next_cursor": None, "has_more": False}
+    assert query.call_args.kwargs["label_id"] == label_id
 
 
 def test_invalid_scope_invalid_json_and_naive_timestamps_are_rejected():

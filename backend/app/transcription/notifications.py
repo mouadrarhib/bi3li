@@ -10,11 +10,14 @@ from psycopg import sql
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.assistance.queries import ASSISTANCE_CHANNEL
 from app.core.config import DatabaseSettings
 from app.customer_intelligence.queries import FICHE_CHANNEL
 from app.db.session import get_session_factory
 from app.realtime.manager import connection_manager
 from app.realtime.schemas import (
+    AssistanceEvent,
+    AssistanceEventData,
     ConversationEventData,
     FicheEvent,
     FicheEventData,
@@ -74,8 +77,23 @@ def relay_fiche_notification(payload: str) -> None:
     connection_manager.publish(user_id, FicheEvent(data=data))
 
 
+def relay_assistance_notification(payload: str) -> None:
+    try:
+        user, conversation, revision = payload.split(":")
+        user_id = UUID(user)
+        data = AssistanceEventData(conversation_id=UUID(conversation), revision=int(revision))
+    except ValueError:
+        return
+    connection_manager.publish(user_id, AssistanceEvent(data=data))
+
+
 def _listen(
-    stop: Event, *, transcriptions: bool = True, preparations: bool = False, fiches: bool = False
+    stop: Event,
+    *,
+    transcriptions: bool = True,
+    preparations: bool = False,
+    fiches: bool = False,
+    assistance: bool = False,
 ) -> None:
     channels = {}
     if transcriptions:
@@ -84,6 +102,8 @@ def _listen(
         channels[PREPARATION_CHANNEL] = relay_preparation_notification
     if fiches:
         channels[FICHE_CHANNEL] = relay_fiche_notification
+    if assistance:
+        channels[ASSISTANCE_CHANNEL] = relay_assistance_notification
     reconnecting = False
     while not stop.is_set():
         try:
@@ -115,8 +135,9 @@ async def transcription_notifications_lifespan(
     *,
     preparations: bool = False,
     fiches: bool = False,
+    assistance: bool = False,
 ) -> AsyncIterator[None]:
-    if not enabled and not preparations and not fiches:
+    if not enabled and not preparations and not fiches and not assistance:
         yield
         return
     stop = Event()
@@ -127,6 +148,7 @@ async def transcription_notifications_lifespan(
             transcriptions=enabled,
             preparations=preparations,
             fiches=fiches,
+            assistance=assistance,
         )
     )
     try:

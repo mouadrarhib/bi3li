@@ -7,6 +7,8 @@ from uuid import UUID, uuid4
 from sqlalchemy import func
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.assistance.queries import inbox_version
+from app.assistance.service import record_locked
 from app.core.config import WhatsAppSettings
 from app.customer_intelligence.persistence import AnalysisBusy, PersistentConversationAnalysis
 from app.customer_intelligence.pipeline import analyze_message
@@ -215,11 +217,17 @@ def process_next_preparation(
         result = None
 
     with sessions.begin() as db:
+        # Intake locks the conversation before the preparation job. Take locks in that order.
+        signals = result._assistance if result is not None else set()
+        if signals and inbox_version(db, **owner, lock=True) != claim.read_version:
+            signals = set()
         job = _current_claim(db, claim)
         if job is None:
             return True
         _release(job)
         if result is not None:
+            if signals:
+                record_locked(db, **owner, signals=signals)
             _transition(db, job, "ready", suggestion=result)
         elif job.attempts < MAX_ATTEMPTS:
             _transition(db, job, "queued", delay=timedelta(seconds=10 * 2 ** (job.attempts - 1)))

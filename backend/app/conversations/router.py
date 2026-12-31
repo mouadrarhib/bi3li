@@ -21,6 +21,8 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.assistance.schemas import AssistanceDetails, ResolveAssistanceRequest
+from app.assistance.service import AssistanceNotFound, StaleAssistanceRevision, resolve_assistance
 from app.auth.dependencies import get_current_user
 from app.auth.schemas import UserProfile
 from app.conversations.history_service import (
@@ -106,6 +108,12 @@ class MessageRoute(APIRoute):
                 raise HTTPException(422, "Invalid pagination cursor", headers=NO_STORE) from None
             except ConversationNotFound:
                 raise HTTPException(404, "Conversation not found", headers=NO_STORE) from None
+            except AssistanceNotFound:
+                raise HTTPException(404, "Assistance not found", headers=NO_STORE) from None
+            except StaleAssistanceRevision:
+                raise HTTPException(
+                    409, "Assistance changed; refresh before resolving", headers=NO_STORE
+                ) from None
             except LibraryNotFound as error:
                 raise HTTPException(404, str(error), headers=NO_STORE) from None
             except StaleReadVersion:
@@ -170,6 +178,18 @@ def conversation_details(
     db: Annotated[Session, Depends(get_db)],
 ) -> ConversationDetails:
     return get_conversation(db, user_id=user.id, conversation_id=conversation_id)
+
+
+@router.post("/{conversation_id}/assistance/resolve")
+def resolve_conversation_assistance(
+    conversation_id: UUID,
+    payload: ResolveAssistanceRequest,
+    user: Annotated[UserProfile, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AssistanceDetails:
+    return resolve_assistance(
+        db, user_id=user.id, conversation_id=conversation_id, revision=payload.revision
+    )
 
 
 @router.get("/{conversation_id}/messages")

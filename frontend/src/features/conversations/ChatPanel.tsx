@@ -6,7 +6,7 @@ import {
   lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState,
   type FormEvent,
 } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { Button } from "../../components/ui/Button";
 import { Spinner } from "../../components/ui/Spinner";
 import { ApiError } from "../../lib/api";
@@ -20,6 +20,8 @@ import {
 import { useCursorPages } from "./useCursorPages";
 import { useScrollSentinel } from "./useScrollSentinel";
 import { ContactAvatar } from "./ContactAvatar";
+import { ConversationLabels } from "./labels/ConversationLabels";
+import type { CatalogView } from "./labels/LabelUI";
 import { StopAutomaticSending } from "./StopAutomaticSending";
 import { latestRecommendationMessage, recordRecommendationFeedback, type RecommendationSource } from "./recommendations";
 import { getPreparedReply } from "./replySuggestions";
@@ -153,7 +155,8 @@ function PhotoAlbum({ photos, continued }: { photos: PhotoMessage[]; continued: 
 
 type Props = {
   id: string; revision: number; inboundRevision: number; preparationRevision: number; ficheRevision: number;
-  preview?: Conversation; confirmed?: Message[];
+  preview?: Conversation; metadata?: Conversation; confirmed?: Message[];
+  catalog: CatalogView; onLabelsChanged: () => void;
   deliveryUpdates: DeliveryUpdate[];
   reconcile: (id: string, messages: Message[]) => void;
   sending?: boolean; unconfirmed?: boolean; sendError?: string;
@@ -170,6 +173,7 @@ type Props = {
 };
 
 export function ChatPanel(props: Props) {
+  const location = useLocation();
   const { id, preview, revision, inboundRevision, preparationRevision, ficheRevision, confirmed = emptyMessages, deliveryUpdates, reconcile, sending, unconfirmed, sendError,
     onError, onRead, send, sendAttachment, sendResources, sendReply, batch, resumeResources, discardResources,
     checkSend, uploadProgress } = props;
@@ -196,7 +200,11 @@ export function ChatPanel(props: Props) {
   }, [revision, refresh]);
 
   const details = history.snapshot?.context?.details;
-  const contact = details ?? preview;
+  const contact = preview ?? details;
+  const labelSummary = props.metadata ?? contact;
+  const assistance = [details?.assistance, preview?.assistance, props.metadata?.assistance]
+    .reduce<Conversation["assistance"]>((latest, value) =>
+      value && value.revision >= (latest?.revision ?? 0) ? value : latest, null);
   const messages = useMemo(
     () => mergedMessages(history.snapshot?.items ?? emptyMessages, confirmed, deliveryUpdates),
     [confirmed, history.snapshot?.items, deliveryUpdates],
@@ -418,7 +426,8 @@ export function ChatPanel(props: Props) {
   return (
     <section className="inbox-chat" aria-label="Conversation">
       <header className="inbox-chat-head">
-        <Link className="ui-icon-button inbox-back" to="/conversations" replace aria-label="Back to conversations">
+        <Link className="ui-icon-button inbox-back" to={{ pathname: "/conversations", search: location.search }}
+          replace aria-label="Back to conversations">
           <ArrowLeftIcon size={23} />
         </Link>
         {contact && <ContactAvatar name={contact.contact.name} />}
@@ -443,6 +452,9 @@ export function ChatPanel(props: Props) {
           onClick={() => setPickerTab("fiche")}><IdentificationCardIcon size={22} aria-hidden="true" /></button>
         <StopAutomaticSending onError={onError} />
       </header>
+      {labelSummary && <ConversationLabels conversation={labelSummary} assistance={assistance}
+        catalog={props.catalog} changed={props.onLabelsChanged} onError={onError} messages={messages}
+        onSource={(messageId) => { setSourceNotice(""); setSourceId(messageId); }} />}
       <div className="inbox-timeline-frame">
         <div className="inbox-timeline" ref={scroll} onScroll={updateScroll} tabIndex={0} aria-label="Message history">
           {hasOlder && !history.error && (

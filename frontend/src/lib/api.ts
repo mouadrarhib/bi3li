@@ -15,7 +15,7 @@ export class ApiContractError extends Error {
 }
 
 type ApiOptions = {
-  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: object;
   signal?: AbortSignal;
   idempotencyKey?: string;
@@ -66,7 +66,7 @@ export async function requestJson<T>(
 }
 
 export async function requestNoContent(
-  path: `/api/v1/${string}`, body?: object, signal?: AbortSignal, method: "POST" | "DELETE" = "POST",
+  path: `/api/v1/${string}`, body?: object, signal?: AbortSignal, method: "POST" | "PUT" | "DELETE" = "POST",
 ): Promise<void> {
   const response = await apiRequest(path, { method, body, signal });
   if (response.status !== 204) throw new ApiContractError();

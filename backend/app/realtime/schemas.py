@@ -51,6 +51,37 @@ class FicheEvent(EventEnvelope[FicheEventData]):
     type: Literal["fiche.updated"] = "fiche.updated"
 
 
+class AssistanceEventData(ConversationEventData):
+    revision: int = Field(gt=0, le=2**63 - 1)
+
+
+class AssistanceEvent(EventEnvelope[AssistanceEventData]):
+    type: Literal["assistance.updated"] = "assistance.updated"
+
+
+class LabelEventData(BaseModel):
+    label_id: UUID
+
+
+class LabelEvent(EventEnvelope[LabelEventData]):
+    type: Literal["label.created", "label.updated", "label.deleted"]
+
+
+class ContactLabelsEventData(LabelEventData):
+    contact_id: UUID
+
+
+class ContactLabelsEvent(EventEnvelope[ContactLabelsEventData]):
+    type: Literal["contact.labels_updated"] = "contact.labels_updated"
+
+
 type RealtimeEvent = (
-    MessageEvent | ConversationEvent | TranscriptionEvent | PreparationEvent | FicheEvent
+    MessageEvent
+    | ConversationEvent
+    | TranscriptionEvent
+    | PreparationEvent
+    | FicheEvent
+    | LabelEvent
+    | ContactLabelsEvent
+    | AssistanceEvent
 )

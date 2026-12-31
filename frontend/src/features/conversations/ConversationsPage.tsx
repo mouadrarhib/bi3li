@@ -1,14 +1,17 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ChatCircleDotsIcon } from "@phosphor-icons/react";
-import { Link, useParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import { ApiError } from "../../lib/api";
 import { WorkspaceSidebar } from "../../components/workspace/WorkspaceSidebar";
 import { useAuth } from "../auth/hooks/authContext";
+import { useLibraryQuery } from "../resources/useLibraryQuery";
 import { ChatPanel } from "./ChatPanel";
 import { ConversationList } from "./ConversationList";
 import {
-  isConversationId, listAccounts, listConversations, type Account, type DeliveryUpdate, type Filters,
+  getConversation, isConversationId, isLabelId, listAccounts, listConversations, listLabels,
+  type Account, type DeliveryUpdate, type Filters,
 } from "./api";
+import { LabelManager } from "./labels/LabelManager";
 import { accountName, latestStatus } from "./presentation";
 import { useCursorPages } from "./useCursorPages";
 import { OutboxContext } from "./useOutbox";
@@ -25,7 +28,11 @@ export function ConversationsPage() {
 function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
   const { conversationId } = useParams();
   const activeId = conversationId && isConversationId(conversationId) ? conversationId : undefined;
-  const [filters, setFilters] = useState<Filters>({ search: "", account: "", unread: "" });
+  const [searchParams, setSearchParams] = useSearchParams();
+  const labelParam = searchParams.get("label_id")?.toLowerCase();
+  const label = labelParam && isLabelId(labelParam) ? labelParam : undefined;
+  const [inboxFilters, setFilters] = useState<Filters>({ search: "", account: "", unread: "" });
+  const filters = useMemo(() => ({ ...inboxFilters, label }), [inboxFilters, label]);
   const [search, setSearch] = useState("");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountsError, setAccountsError] = useState(false);
@@ -35,6 +42,8 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
   const [inboundRevision, setInboundRevision] = useState(0);
   const [preparationRevision, setPreparationRevision] = useState(0);
   const [ficheRevision, setFicheRevision] = useState(0);
+  const [summaryId, setSummaryId] = useState<string>();
+  const [managingLabels, setManagingLabels] = useState(false);
   const workspace = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -82,6 +91,36 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
     [filters],
   );
   const list = useCursorPages(JSON.stringify(filters), load, onError);
+  const loadLabels = useCallback((signal: AbortSignal) => listLabels(filters.account, signal), [filters.account]);
+  const catalog = useLibraryQuery(loadLabels, onExpired);
+  function selectLabel(id: string) {
+    const next = new URLSearchParams(searchParams);
+    if (id) next.set("label_id", id);
+    else next.delete("label_id");
+    setSearchParams(next, { replace: true });
+  }
+  useEffect(() => {
+    if (!label || !catalog.data || catalog.loading || catalog.data.some((entry) => entry.id === label)) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete("label_id");
+    setSearchParams(next, { replace: true });
+  }, [label, catalog.data, catalog.loading, searchParams, setSearchParams]);
+
+  const selected = list.snapshot?.items.find((item) => item.id === activeId);
+  const loadSummary = useCallback((signal: AbortSignal) => getConversation(activeId ?? "", signal), [activeId]);
+  // Label and assistance changes use a separate summary read, including when a filter removes this thread.
+  const refreshOpenSummary = Boolean(activeId && summaryId === activeId);
+  const openSummary = useLibraryQuery(loadSummary, onExpired, refreshOpenSummary);
+  function refreshSummary() {
+    if (!activeId) return;
+    setSummaryId(activeId);
+    openSummary.reload();
+  }
+  function labelsChanged() {
+    catalog.reload();
+    list.refresh();
+    refreshSummary();
+  }
   const outbox = useContext(OutboxContext);
   if (!outbox) throw new Error("SessionOutbox is required.");
   const { sendRevisions } = outbox;
@@ -95,8 +134,13 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
     if (!changed) {
       retryAccounts();
       setInboundRevision((current) => current + 1);
+      setSummaryId(undefined);
     }
-    if (!changed || changed.conversations.size > 0) list.refresh();
+    if (!changed || changed.labelCatalog) catalog.reload();
+    if (!changed || changed.labelSummaries || changed.assistance.size > 0 || changed.conversations.size > 0) {
+      list.refresh();
+    }
+    if (activeId && changed && (changed.labelSummaries || changed.assistance.has(activeId))) refreshSummary();
     if (activeId && (!changed || changed.conversations.has(activeId) || changed.transcriptions.has(activeId))) {
       setRevision((current) => current + 1);
     }
@@ -116,7 +160,6 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
   }, (id) => {
     if (id === activeId) setInboundRevision((current) => current + 1);
   });
-  const selected = list.snapshot?.items.find((item) => item.id === activeId);
   const outgoing = activeId ? outbox.entries[activeId] : undefined;
   const activeDeliveryUpdates = useMemo(
     () => deliveryUpdates.filter((item) => item.conversationId === activeId),
@@ -133,11 +176,16 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
         loadingMore={Boolean(list.loadingMore)} onSearch={setSearch}
         onFilters={(patch) => setFilters((current) => ({ ...current, ...patch }))}
         loadMore={list.more} retry={list.refresh}
+        catalog={catalog} onLabelFilter={selectLabel} onManageLabels={() => setManagingLabels(true)}
       />
+      {managingLabels && <LabelManager catalog={catalog} close={() => setManagingLabels(false)}
+        changed={labelsChanged} onError={onError} />}
       <main className="inbox-main">
         {activeId ? (
           <ChatPanel
-            key={activeId} id={activeId} preview={selected} revision={revision + (sendRevisions[activeId] ?? 0)}
+            key={activeId} id={activeId} preview={selected} metadata={refreshOpenSummary ? openSummary.data : undefined}
+            catalog={catalog} onLabelsChanged={labelsChanged}
+            revision={revision + (sendRevisions[activeId] ?? 0)}
             inboundRevision={inboundRevision} preparationRevision={preparationRevision}
             ficheRevision={ficheRevision}
             confirmed={outgoing?.messages} sending={outgoing?.sending}

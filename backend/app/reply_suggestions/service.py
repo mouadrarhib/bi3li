@@ -6,6 +6,10 @@ from uuid import UUID
 from pydantic import ValidationError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.assistance.queries import inbox_version
+from app.assistance.schemas import AssistanceReason, AssistanceSignal
+from app.assistance.service import record_locked
+from app.customer_intelligence.assistance import request_signals
 from app.customer_intelligence.contract import proposed_catalog_id
 from app.customer_intelligence.persistence import PersistentConversationAnalysis
 from app.customer_intelligence.provider import DeepSeekExtractor, ExtractionError
@@ -104,10 +108,13 @@ def _parse(raw: str, *, automatic: bool = False) -> ReplyProposal | AutomaticRep
         raise ExtractionError("Invalid reply completion.") from None
 
 
-def _handoff() -> SuggestedReply:
-    return SuggestedReply(
+def _handoff(signals: set[AssistanceSignal] | None = None) -> SuggestedReply:
+    result = SuggestedReply(
         suggested_reply=None, supporting_resource_ids=[], human_assistance_required=True
     )
+    if signals:
+        result._assistance = signals
+    return result
 
 
 def _automatic_items(
@@ -339,11 +346,14 @@ def suggest_reply(
     message_id: UUID,
     burst_message_ids: tuple[UUID, ...] = (),
     automatic: bool = False,
+    on_demand: bool = False,
 ) -> SuggestedReply:
+    scope = {"user_id": user_id, "conversation_id": conversation_id}
     intelligence = PersistentConversationAnalysis(
         sessions, user_id=user_id, conversation_id=conversation_id
     )
     with sessions.begin() as db:
+        version = inbox_version(db, **scope) if on_demand else None
         turn = inbox.customer_turn(db, user_id, conversation_id, message_id)
         earlier_messages = tuple(
             inbox.customer_turn(db, user_id, conversation_id, earlier_id)
@@ -452,7 +462,22 @@ def suggest_reply(
             except ValidationError:
                 pass
 
+    burst = {message_id, *burst_message_ids}
+    explicit_review = (
+        decision == "human_review" and response.action is None
+        and (response.review_reply is None or (proposal is not None and not conflicting_review))
+    )
+    review_signals = set()
+    if explicit_review:
+        review_signals = request_signals(state, burst) or {
+            (message_id, AssistanceReason.SALESPERSON_REVIEW)
+        }
+    manual_handoff = isinstance(response, ReplyProposal) and response.kind == "handoff"
     with sessions.begin() as db:
+        fresh = (
+            on_demand and manual_handoff and version is not None
+            and inbox_version(db, **scope, lock=True) == version
+        )
         if inbox.customer_turn(db, user_id, conversation_id, message_id) != turn or (
             automatic
             and any(
@@ -472,10 +497,10 @@ def suggest_reply(
             result._withdrawn = decision == "consent_withdrawn"
             return result
         if decision == "send_catalog_reply":
-            if response.review_reply is not None or state.permission("message") is False or (
-                needs_human_review(state, {message_id, *burst_message_ids})
-            ):
+            if response.review_reply is not None or state.permission("message") is False:
                 return _handoff()
+            if needs_human_review(state, burst):
+                return _handoff(request_signals(state, burst))
             try:
                 catalog_action = CatalogAction.model_validate(response.action)
             except ValidationError:
@@ -498,7 +523,6 @@ def suggest_reply(
             except ValidationError:
                 photo_action = None
             vehicle_id = photo_action.vehicle_id if photo_action is not None else None
-            burst = {message_id, *burst_message_ids}
             reason = "invalid_or_conflicting_action"
             if state.permission("message") is False:
                 reason = "consent_withdrawn"
@@ -545,6 +569,10 @@ def suggest_reply(
                         _log_vehicle_photo_decision(message_id, vehicle_id, None, len(photos))
                         return result
             _log_vehicle_photo_decision(message_id, vehicle_id, reason, 0)
+            if reason == "request_requires_human_review":
+                return _handoff(request_signals(state, burst))
+            if reason == "vehicle_has_no_approved_photos":
+                return _handoff({(message_id, AssistanceReason.RESOURCE_UNAVAILABLE)})
             return _handoff()
         if proposal is not None and proposal.kind in {"handoff", "no_reply"}:
             if proposal.kind == "no_reply" and not automatic:
@@ -553,6 +581,13 @@ def suggest_reply(
                     supporting_resource_ids=[],
                     human_assistance_required=False,
                 )
+            if manual_handoff:
+                signals = request_signals(state, burst) or {
+                    (message_id, AssistanceReason.SALESPERSON_REVIEW)
+                }
+                if fresh:
+                    record_locked(db, **scope, signals=signals, latest=True)
+                return _handoff(signals)
             return _handoff()
 
         selected = dict.fromkeys(proposal.supporting_resource_ids if proposal else ())
@@ -560,19 +595,19 @@ def suggest_reply(
         if proposal and proposal.approved_text_id is not None:
             approved = texts.get(proposal.approved_text_id)
             if approved is None or approved.language != proposal.language:
-                return _handoff()
+                return _handoff(review_signals)
             current = lock_shareable_items(db, user_id, (approved.id,), text=True)
             if not current or (current[0].resource_id, current[0].language, current[0].text) != (
                 approved.resource_id,
                 approved.language,
                 approved.text,
             ):
-                return _handoff()
+                return _handoff(review_signals)
             selected = {approved.resource_id: None, **selected}
             reply = approved.text
 
         if not selected.keys() <= resources.keys():
-            return _handoff()
+            return _handoff(review_signals)
         ids = list(selected)[:MAX_SUPPORTING_RESOURCES]
         if ids:
             current_resources = {
@@ -584,7 +619,7 @@ def suggest_reply(
             if any(
                 current_resources.get(resource_id) != resources[resource_id] for resource_id in ids
             ):
-                return _handoff()
+                return _handoff(review_signals)
 
     item = None
     reason = "invalid_or_conflicting_action"
@@ -638,6 +673,10 @@ def suggest_reply(
         supporting_resource_ids=ids,
         human_assistance_required=automatic and item is None,
     )
+    if review_signals:
+        result._assistance = review_signals
+    elif reason == "request_requires_human_review":
+        result._assistance = request_signals(state, burst)
     if item is not None:
         result._automatic_item = item
         result._automatic_resource = resources[item.resource_id]

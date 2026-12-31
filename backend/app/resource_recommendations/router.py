@@ -50,6 +50,7 @@ def recommend_inbox_resources(
             user_id=user.id,
             conversation_id=conversation_id,
             message_id=message_id,
+            on_demand=True,
         )
     except LookupError:
         raise HTTPException(404, "Message not found", headers=NO_STORE) from None

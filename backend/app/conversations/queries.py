@@ -6,8 +6,12 @@ from sqlalchemy import Select, and_, func, or_, select, true, tuple_, update
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.orm import Session, aliased
 
+from app.assistance.models import ConversationAssistance
+from app.assistance.queries import active_assistance, assistance_summary
 from app.contacts.models import Contact
 from app.conversations.models import Conversation, Message, MessageAttachment, MessageStatus
+from app.labels.queries import has_contact_label, summarize_contact_labels
+from app.labels.schemas import HUMAN_ASSISTANCE_ID, LabelID
 from app.whatsapp.models import WhatsAppAccount
 
 CUSTOMER_SERVICE_WINDOW = timedelta(hours=24)
@@ -309,13 +313,22 @@ def list_messages(
     ).all()
 
 
-ConversationRow = tuple[Conversation, Contact, WhatsAppAccount, dict[str, object] | None]
+ConversationRow = tuple[
+    Conversation,
+    Contact,
+    WhatsAppAccount,
+    dict[str, object] | None,
+    list[dict[str, object]] | None,
+    dict[str, object] | None,
+]
 
 
 def _conversation_summaries(
     selection: Select[tuple[Conversation]],
 ) -> Select[ConversationRow]:
-    conversation = aliased(Conversation, selection.subquery("selected_conversations"))
+    selected = selection.cte("selected_conversations")
+    conversation = aliased(Conversation, selected)
+    labels = summarize_contact_labels(select(selected.c.user_id, selected.c.contact_id))
     latest = (
         select(
             func.jsonb_build_object(
@@ -342,7 +355,14 @@ def _conversation_summaries(
         .lateral("latest_message")
     )
     return (
-        select(conversation, Contact, WhatsAppAccount, latest.c.preview)
+        select(
+            conversation,
+            Contact,
+            WhatsAppAccount,
+            latest.c.preview,
+            labels.c.labels,
+            assistance_summary(),
+        )
         .select_from(conversation)
         .join(
             Contact,
@@ -359,6 +379,20 @@ def _conversation_summaries(
             ),
         )
         .outerjoin(latest, true())
+        .outerjoin(
+            labels,
+            and_(
+                labels.c.user_id == conversation.user_id,
+                labels.c.contact_id == conversation.contact_id,
+            ),
+        )
+        .outerjoin(
+            ConversationAssistance,
+            and_(
+                ConversationAssistance.user_id == conversation.user_id,
+                ConversationAssistance.conversation_id == conversation.id,
+            ),
+        )
         .order_by(conversation.last_message_at.desc().nulls_last(), conversation.id.desc())
     )
 
@@ -372,6 +406,7 @@ def list_conversation_summaries(
     search: str | None,
     before: tuple[datetime | None, UUID] | None,
     limit: int,
+    label_id: LabelID | None = None,
 ) -> Sequence[ConversationRow]:
     statement = select(Conversation).where(Conversation.user_id == user_id)
     if account_id is not None:
@@ -380,6 +415,10 @@ def list_conversation_summaries(
         statement = statement.where(
             Conversation.unread_count > 0 if unread else Conversation.unread_count == 0
         )
+    if label_id == HUMAN_ASSISTANCE_ID:
+        statement = statement.where(active_assistance())
+    elif isinstance(label_id, UUID):
+        statement = statement.where(has_contact_label(label_id))
     if search:
         matching_contact = select(Contact.id).where(
             Contact.user_id == Conversation.user_id,

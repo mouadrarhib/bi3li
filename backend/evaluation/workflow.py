@@ -13,6 +13,7 @@ from PIL import Image
 from sqlalchemy import func, select
 from sqlalchemy.orm import sessionmaker
 
+from app.assistance.models import AssistanceTrigger
 from app.auth.models import User
 from app.contacts.models import Contact
 from app.conversations.models import Conversation, Message
@@ -240,6 +241,17 @@ def snapshot(box: Inbox, report: dict) -> None:
         if item.field == "model"
     ]
     with box.sessions.begin() as db:
+        report["assistance_reasons"] = list(
+            db.scalars(
+                select(AssistanceTrigger.reason)
+                .where(
+                    AssistanceTrigger.user_id == box.user_id,
+                    AssistanceTrigger.conversation_id == box.conversation_id,
+                )
+                .distinct()
+                .order_by(AssistanceTrigger.reason)
+            )
+        )
         receipts = db.scalars(
             select(IntelligenceEntry)
             .filter_by(conversation_id=box.conversation_id)
