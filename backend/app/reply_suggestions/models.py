@@ -51,6 +51,7 @@ class ReplyPreparation(Base):
     generation: Mapped[int] = mapped_column(BigInteger)
     status: Mapped[JobStatus] = mapped_column(String(24))
     available_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("clock_timestamp()"))
     claim_token: Mapped[UUID | None]
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     attempts: Mapped[int]

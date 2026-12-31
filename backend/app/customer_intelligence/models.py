@@ -34,6 +34,7 @@ class IntelligenceJob(Base):
     conversation_id: Mapped[UUID]
     transcript_hash: Mapped[str | None] = mapped_column(String(64))
     available_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("clock_timestamp()"))
     claim_token: Mapped[UUID | None]
     attempts: Mapped[int] = mapped_column(SmallInteger, server_default="0")
     last_error: Mapped[str | None] = mapped_column(String(32))

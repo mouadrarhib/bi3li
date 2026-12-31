@@ -3,6 +3,7 @@ from typing import Literal
 ErrorKind = Literal[
     "not_found",
     "pending",
+    "busy",
     "unsupported_audio",
     "invalid_audio",
     "timeout",

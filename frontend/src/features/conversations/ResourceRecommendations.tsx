@@ -9,6 +9,7 @@ import { itemUrl, kinds, pageSize, thumbnailUrl, type Item, type PickerItem, typ
 import { itemIcons } from "../resources/LibraryControls";
 import { LibraryDialog } from "../resources/LibraryDialog";
 import { useLibraryQuery } from "../resources/useLibraryQuery";
+import { AI_UNAVAILABLE } from "./aiAvailability";
 import {
   loadRecommendationItems, loadRecommendedPhotos, loadRecommendations, NewCustomerMessage, requireCurrentSource,
   type RecommendationSource,
@@ -228,7 +229,7 @@ export function ResourceRecommendations({
     </header>
     <div className="inbox-recommendation-body">
       {state.status === "loading" && <p role="status"><Spinner /> Finding resources…</p>}
-      {state.status === "error" && <p role="status">Couldn’t load suggestions.</p>}
+      {state.status === "error" && <p role="status" lang="fr">{AI_UNAVAILABLE}</p>}
       {state.status === "stale" && <p role="status">A newer customer message arrived. Refreshing the conversation…</p>}
       {state.status === "ready" && <>
         {state.result.needsHelp && <p className="inbox-recommendation-assistance" role="status">

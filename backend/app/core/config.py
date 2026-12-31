@@ -1,6 +1,7 @@
 import re
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
 from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -16,13 +17,16 @@ class Settings(BaseSettings):
 
 
 class AuthSettings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="BI3LI_AUTH_", env_file=ENV_FILE, extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="BI3LI_AUTH_", env_file=ENV_FILE, extra="ignore", hide_input_in_errors=True
+    )
 
     environment: Literal["development", "production"] = "development"
     challenge_ttl_seconds: int = Field(default=300, gt=0)
     cookie_secure: bool = True
     login_rate_limit_attempts: int = Field(default=5, gt=0)
     login_rate_limit_window_seconds: int = Field(default=60, gt=0)
+    mfa_rate_limit_attempts: int = Field(default=0, ge=0)
     mfa_encryption_key: SecretStr | None = None
     session_idle_timeout_seconds: int = Field(default=1800, gt=0)
     session_absolute_timeout_seconds: int = Field(default=43200, gt=0)
@@ -48,7 +52,9 @@ class AuthSettings(BaseSettings):
 
 
 class DatabaseSettings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="BI3LI_DB_", env_file=ENV_FILE, extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="BI3LI_DB_", env_file=ENV_FILE, extra="ignore", hide_input_in_errors=True
+    )
 
     host: str = "localhost"
     port: int = 5432
@@ -76,6 +82,10 @@ class MediaSettings(BaseSettings):
     root: Path = Path(".media")
     ffmpeg: str = Field(default="ffmpeg", min_length=1, pattern=r"^[^\x00]+$")
     ffprobe: str = Field(default="ffprobe", min_length=1, pattern=r"^[^\x00]+$")
+    max_upload_bytes: int = Field(default=100_000_000, ge=1024, le=100_000_000)
+    max_storage_bytes: int = Field(default=0, ge=0)
+    quarantine_invalid: bool = False
+    allow_customer_documents: bool = True
 
     @property
     def directory(self) -> Path:
@@ -91,6 +101,8 @@ class ASRSettings(BaseSettings):
     connect_timeout_seconds: float = Field(default=3, gt=0, allow_inf_nan=False)
     read_timeout_seconds: float = Field(default=120, gt=0, allow_inf_nan=False)
     conversion_timeout_seconds: float = Field(default=30, gt=0, allow_inf_nan=False)
+    max_audio_seconds: int = Field(default=301, ge=1, le=301)
+    concurrency: int = Field(default=0, ge=0, le=16)
 
     @property
     def request_timeout_seconds(self) -> float:
@@ -114,6 +126,18 @@ class ASRAutomationSettings(BaseSettings):
     auto_transcribe: bool = False
 
 
+class ProtectionSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="BI3LI_PROTECTION_", env_file=ENV_FILE, extra="ignore", hide_input_in_errors=True
+    )
+
+    expensive_attempts: int = Field(default=0, ge=0)
+    expensive_window_seconds: int = Field(default=60, gt=0)
+    expensive_concurrency: int = Field(default=0, ge=0)
+    websocket_per_owner: int = Field(default=8, gt=0)
+    websocket_total: int = Field(default=128, gt=0)
+
+
 class DeepSeekSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="DEEPSEEK_", env_file=ENV_FILE, extra="ignore", hide_input_in_errors=True
@@ -123,6 +147,7 @@ class DeepSeekSettings(BaseSettings):
     extraction_version: int = Field(default=3, ge=2, le=3)
     model: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9._-]+$")
     api_key: SecretStr
+    evaluation_owner_id: UUID | None = None
 
     @field_validator("api_key")
     @classmethod
@@ -166,6 +191,7 @@ class WhatsAppWebhookSettings(BaseSettings):
 
 class WhatsAppSettings(WhatsAppWebhookSettings):
     access_token: SecretStr
+    outbound_enabled: bool = True
     waba_id: str = Field(pattern=r"^[0-9]+$", max_length=255)
     phone_number_id: str = Field(pattern=r"^[0-9]+$", max_length=255)
     display_number: str

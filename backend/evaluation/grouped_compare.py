@@ -20,6 +20,7 @@ from evaluation.meter import Budget, BudgetStop
 from evaluation.reliability import limit
 from evaluation.scenarios import Case, Turn
 from evaluation.thinking import CASES, REVIEW, digest, sample_wire, summary, trial
+from evaluation.transport import EvaluationTransport
 
 ARMS = ("flat", "grouped")
 ATLAS = {
@@ -210,7 +211,7 @@ def main():
     rows = []
     with (
         open(args.output, "x", opener=private) as out,
-        httpx.HTTPTransport(trust_env=False, retries=0) if args.live else nullcontext() as live,
+        EvaluationTransport() if args.live else nullcontext() as live,
     ):
         stopped = False
         try:

@@ -16,6 +16,7 @@ from app.customer_intelligence.pipeline import analyze_message
 from app.customer_intelligence.provider import DeepSeekExtractor, ExtractionError
 from app.customer_intelligence.schemas import Message
 from app.customer_intelligence.views import persisted_state
+from evaluation.transport import EvaluationTransport
 from tests.integration.conftest import isolated_postgres
 from tests.integration.customer_intelligence.conftest import inbox_factory
 
@@ -67,16 +68,20 @@ def run(args: argparse.Namespace) -> None:
         if settings.model != "deepseek-flash":
             raise ValueError("The evaluation budget is for deepseek-flash only.")
         headers["Authorization"] = "Bearer " + settings.api_key.get_secret_value()
+        transport = EvaluationTransport()
 
     # Flash peak rates, in nanodollars. Reserve all misses and maximum output before sending.
     spent = 0
+    reserved = 0
 
     def before(request: httpx.Request) -> None:
-        nonlocal started
+        nonlocal started, reserved, spent
         payload = json.loads(request.content)
         reserve = (len(request.content) + 2048) * 300 + payload["max_tokens"] * 1200
         if not rows and spent + reserve > 100_000_000:
             raise RuntimeError("Stopping before exceeding the $0.10 run budget.")
+        reserved = reserve if not rows else 0
+        spent += reserved
         record["ai_input"] = payload
         started = perf_counter()
 
@@ -95,7 +100,7 @@ def run(args: argparse.Namespace) -> None:
             + usage["prompt_cache_miss_tokens"] * 300
             + usage["completion_tokens"] * 1200
         )
-        spent += cost
+        spent += cost - reserved
         record.update(
             raw_json=choice["message"]["content"],
             finish_reason=choice["finish_reason"],

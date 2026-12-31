@@ -15,6 +15,7 @@ from app.core.config import DatabaseSettings
 from app.customer_intelligence.queries import FICHE_CHANNEL
 from app.db.session import get_session_factory
 from app.notifications.queries import NOTIFICATIONS_CHANNEL as COMMERCIAL_CHANNEL
+from app.operations.telemetry import Heartbeat
 from app.realtime.manager import connection_manager
 from app.realtime.schemas import (
     AssistanceEvent,
@@ -118,6 +119,7 @@ def _listen(
     if commercial_notifications:
         channels[COMMERCIAL_CHANNEL] = relay_commercial_notification
     reconnecting = False
+    heartbeat = Heartbeat("event-relay")
     while not stop.is_set():
         try:
             connect_args = DatabaseSettings().url.translate_connect_args(
@@ -130,6 +132,7 @@ def _listen(
                     connection_manager.require_resync()
                 reconnecting = False
                 while not stop.is_set():
+                    heartbeat.beat()
                     for notification in connection.notifies(timeout=1):
                         if stop.is_set():
                             break

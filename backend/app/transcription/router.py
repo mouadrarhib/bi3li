@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_user
 from app.auth.schemas import UserProfile
+from app.core.admission import limit_expensive
 from app.core.config import ASRSettings
 from app.db.session import get_db
 from app.transcription.errors import ErrorKind, TranscriptionError
@@ -22,6 +23,7 @@ NO_STORE = {"Cache-Control": "no-store"}
 ERROR_STATUS: dict[ErrorKind, int] = {
     "not_found": 404,
     "pending": 409,
+    "busy": 429,
     "unsupported_audio": 415,
     "invalid_audio": 422,
     "bad_response": 502,
@@ -43,7 +45,7 @@ def get_transcription_provider(
     return FihriaProvider(settings)
 
 
-@router.post("/attachments/{attachment_id}")
+@router.post("/attachments/{attachment_id}", dependencies=[Depends(limit_expensive)])
 def transcribe_audio_attachment(
     attachment_id: UUID,
     response: Response,
@@ -61,9 +63,12 @@ def transcribe_audio_attachment(
             storage=storage,
             provider=provider,
             conversion_timeout=settings.conversion_timeout_seconds,
+            max_audio_seconds=settings.max_audio_seconds,
+            concurrency=settings.concurrency,
         )
     except TranscriptionError as exc:
-        raise HTTPException(ERROR_STATUS[exc.kind], str(exc), headers=NO_STORE) from None
+        headers = {**NO_STORE, "Retry-After": "2"} if exc.kind == "busy" else NO_STORE
+        raise HTTPException(ERROR_STATUS[exc.kind], str(exc), headers=headers) from None
     with db.begin():
         save_manual_transcript(db, user_id=user.id, attachment_id=attachment_id, result=result)
     response.headers.update(NO_STORE)

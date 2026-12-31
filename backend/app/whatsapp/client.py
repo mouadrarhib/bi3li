@@ -17,7 +17,7 @@ from app.whatsapp.schemas import (
     UploadedMedia,
 )
 
-ErrorKind = Literal["api", "token", "permission", "network", "timeout", "response"]
+ErrorKind = Literal["api", "token", "permission", "network", "timeout", "response", "disabled"]
 
 
 class WhatsAppAPIError(Exception):
@@ -42,6 +42,7 @@ class WhatsAppAPIError(Exception):
             "network": "could not reach Meta",
             "timeout": "the request to Meta timed out",
             "response": "Meta returned an unexpected response",
+            "disabled": "WhatsApp sending is disabled",
         }
         details = []
         if status_code is not None:
@@ -61,6 +62,7 @@ class WhatsAppCloudClient:
         self._waba_id = settings.waba_id
         self._phone_number_id = settings.phone_number_id
         self._authorized_recipient = settings.authorized_recipient
+        self._outbound_enabled = settings.outbound_enabled
         self._http = httpx.Client(
             base_url=f"https://graph.facebook.com/{settings.api_version}/",
             headers={"Authorization": f"Bearer {settings.access_token.get_secret_value()}"},
@@ -206,6 +208,8 @@ class WhatsAppCloudClient:
         data: dict[str, str] | None = None,
         files: dict[str, tuple[str, object, str]] | None = None,
     ) -> ResponseModel:
+        if method == "POST" and not self._outbound_enabled:
+            raise WhatsAppAPIError(operation, "disabled")
         try:
             response = self._http.request(
                 method, path, params=params, json=body, data=data, files=files

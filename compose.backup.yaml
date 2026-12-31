@@ -1,0 +1,32 @@
+# Explicit opt-in. The repository contains encrypted WAL, never plaintext PGDATA.
+services:
+  db:
+    command:
+      - postgres
+      - -c
+      - max_connections=60
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - log_min_messages=fatal
+      - -c
+      - log_min_error_statement=panic
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_timeout=300s
+      - -c
+      - archive_command=bi3li-wal archive "%f" "%p"
+    volumes:
+      - type: bind
+        source: ${BI3LI_BACKUP_REPOSITORY:?set the private backup repository}/wal
+        target: /backup/wal
+        bind:
+          create_host_path: false
+          selinux: z
+    secrets:
+      - backup_key
+
+secrets:
+  backup_key:
+    file: ${BI3LI_BACKUP_KEY_FILE:?set the independently escrowed backup key file}

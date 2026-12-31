@@ -1,0 +1,343 @@
+x-runtime: &runtime
+  image: bi3li/backend:${BI3LI_RELEASE:-local}
+  platform: linux/amd64
+  init: true
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp:size=512m,mode=1777
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  logging: &logs
+    driver: local
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-database-env: &database-env
+  BI3LI_DB_HOST: db
+  BI3LI_DB_NAME: bi3li
+  BI3LI_DB_USER: bi3li_app
+
+x-asr-env: &asr-env
+  BI3LI_MEDIA_ROOT: /var/lib/bi3li/media
+  BI3LI_OPS_DIRECTORY: /var/lib/bi3li/operations
+  ASR_BASE_URL: http://asr:8090
+  ASR_AUTO_TRANSCRIBE: "true"
+  ASR_CONCURRENCY: ${ASR_CONCURRENCY:-1}
+  ASR_MAX_AUDIO_SECONDS: ${ASR_MAX_AUDIO_SECONDS:-120}
+
+services:
+  web:
+    image: bi3li/web:${BI3LI_RELEASE:-local}
+    build:
+      context: .
+      dockerfile: deploy/frontend.Dockerfile
+    environment:
+      BI3LI_HOST: ${BI3LI_HOST:-localhost}
+      BI3LI_ORIGIN: ${BI3LI_ORIGIN:-https://localhost}
+      BI3LI_TLS: tls internal
+    ports:
+      - "${BI3LI_BIND_IP:-127.0.0.1}:${BI3LI_HTTP_PORT:-80}:80"
+      - "${BI3LI_BIND_IP:-127.0.0.1}:${BI3LI_HTTPS_PORT:-443}:443"
+    networks:
+      public: {}
+      proxy:
+        ipv4_address: ${BI3LI_PROXY_IP:-10.203.81.2}
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:2016/index.html"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    logging: *logs
+    cpus: 0.5
+    mem_limit: 256m
+
+  api:
+    <<: *runtime
+    build:
+      context: .
+      dockerfile: deploy/backend.Dockerfile
+    environment:
+      <<: [*database-env, *asr-env]
+      BI3LI_AUTH_ENVIRONMENT: production
+      BI3LI_AUTH_CSRF_TRUSTED_ORIGINS: '["${BI3LI_ORIGIN:-https://localhost}"]'
+      BI3LI_AUTH_LOGIN_RATE_LIMIT_ATTEMPTS: ${BI3LI_AUTH_LOGIN_RATE_LIMIT_ATTEMPTS:-5}
+      BI3LI_AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS: ${BI3LI_AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS:-60}
+      BI3LI_AUTH_MFA_RATE_LIMIT_ATTEMPTS: ${BI3LI_AUTH_MFA_RATE_LIMIT_ATTEMPTS:-15}
+      BI3LI_MEDIA_MAX_UPLOAD_BYTES: ${BI3LI_MEDIA_MAX_UPLOAD_BYTES:-16000000}
+      BI3LI_MEDIA_MAX_STORAGE_BYTES: ${BI3LI_MEDIA_MAX_STORAGE_BYTES:-10000000000}
+      BI3LI_MEDIA_QUARANTINE_INVALID: "true"
+      BI3LI_MEDIA_ALLOW_CUSTOMER_DOCUMENTS: "false"
+      BI3LI_PROTECTION_EXPENSIVE_ATTEMPTS: ${BI3LI_PROTECTION_EXPENSIVE_ATTEMPTS:-60}
+      BI3LI_PROTECTION_EXPENSIVE_WINDOW_SECONDS: ${BI3LI_PROTECTION_EXPENSIVE_WINDOW_SECONDS:-60}
+      BI3LI_PROTECTION_EXPENSIVE_CONCURRENCY: ${BI3LI_PROTECTION_EXPENSIVE_CONCURRENCY:-6}
+      BI3LI_PROTECTION_WEBSOCKET_PER_OWNER: ${BI3LI_PROTECTION_WEBSOCKET_PER_OWNER:-6}
+      BI3LI_PROTECTION_WEBSOCKET_TOTAL: ${BI3LI_PROTECTION_WEBSOCKET_TOTAL:-64}
+      BI3LI_RETENTION_MESSAGE_DAYS: ${BI3LI_RETENTION_MESSAGE_DAYS:-180}
+      BI3LI_RETENTION_MEDIA_DAYS: ${BI3LI_RETENTION_MEDIA_DAYS:-90}
+      BI3LI_RETENTION_QUARANTINE_DAYS: ${BI3LI_RETENTION_QUARANTINE_DAYS:-7}
+      BI3LI_RETENTION_BACKUP_DAYS: ${BI3LI_RETENTION_BACKUP_DAYS:-30}
+      BI3LI_RETENTION_ALLOW_ERASURE: "false"
+      BI3LI_OPS_ENFORCE_DISPATCH_HOLD: "true"
+      BI3LI_OPS_BACKUP_MAX_AGE_HOURS: ${BI3LI_OPS_BACKUP_MAX_AGE_HOURS:-30}
+      BI3LI_OPS_WAL_MAX_AGE_MINUTES: ${BI3LI_OPS_WAL_MAX_AGE_MINUTES:-15}
+      BI3LI_OPS_QUEUE_MAX_AGE_SECONDS: ${BI3LI_OPS_QUEUE_MAX_AGE_SECONDS:-300}
+      BI3LI_OPS_DISK_MIN_FREE_PERCENT: ${BI3LI_OPS_DISK_MIN_FREE_PERCENT:-15}
+      FORWARDED_ALLOW_IPS: ${BI3LI_PROXY_IP:-10.203.81.2}
+      DEEPSEEK_ENABLED: "false"
+      META_OUTBOUND_ENABLED: "false"
+      META_AUTO_SEND_TEST_RECIPIENT: ""
+      META_WABA_ID: ${META_WABA_ID:-}
+      META_PHONE_NUMBER_ID: ${META_PHONE_NUMBER_ID:-}
+      META_DISPLAY_NUMBER: ${META_DISPLAY_NUMBER:-}
+      META_AUTHORIZED_RECIPIENT: ${META_AUTHORIZED_RECIPIENT:-}
+      META_API_VERSION: ${META_API_VERSION:-}
+    secrets:
+      - source: db_app
+        target: BI3LI_DB_PASSWORD
+      - source: mfa
+        target: BI3LI_AUTH_MFA_ENCRYPTION_KEY
+      - source: meta_access
+        target: META_ACCESS_TOKEN
+      - source: meta_app
+        target: META_APP_SECRET
+      - source: meta_verify
+        target: META_VERIFY_TOKEN
+    networks:
+      proxy:
+        ipv4_address: ${BI3LI_API_PROXY_IP:-10.203.81.3}
+      private: {}
+      speech: {}
+    volumes:
+      - media:/var/lib/bi3li/media
+      - operations:/var/lib/bi3li/operations
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/v1/health/db', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 8
+    stop_grace_period: 120s
+    cpus: 1.5
+    mem_limit: 1g
+
+  db:
+    image: bi3li/postgres:${BI3LI_POSTGRES_RELEASE:-18.7-bi3li2}
+    build:
+      context: .
+      dockerfile: deploy/postgres.Dockerfile
+    environment:
+      POSTGRES_DB: bi3li
+      POSTGRES_PASSWORD_FILE: /run/secrets/POSTGRES_PASSWORD
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    command:
+      [postgres, -c, max_connections=60, -c, shared_buffers=256MB,
+       -c, log_min_messages=fatal, -c, log_min_error_statement=panic]
+    networks: [private]
+    volumes:
+      # PostgreSQL 18 puts versioned PGDATA under this parent.
+      - postgres_data:/var/lib/postgresql
+    secrets:
+      - source: db_admin
+        target: POSTGRES_PASSWORD
+      - source: db_app
+        target: BI3LI_DB_PASSWORD
+      - source: db_migrate
+        target: BI3LI_MIGRATION_PASSWORD
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, bi3li]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    logging: *logs
+    cpus: 1.5
+    mem_limit: 1536m
+    shm_size: 256m
+
+  migrate:
+    <<: *runtime
+    profiles: [release]
+    command: [python, /opt/bi3li/deploy/migrate.py]
+    restart: "no"
+    environment:
+      <<: *database-env
+      BI3LI_DB_USER: bi3li_migrator
+    secrets:
+      - source: db_migrate
+        target: BI3LI_DB_PASSWORD
+    networks: [private]
+    depends_on:
+      db:
+        condition: service_healthy
+    cpus: 1
+    mem_limit: 512m
+
+  ops:
+    <<: *runtime
+    profiles: [maintenance]
+    command: [python, -m, app.operations.cli, check]
+    restart: "no"
+    environment:
+      <<: [*database-env, *asr-env]
+      DEEPSEEK_ENABLED: "false"
+      META_OUTBOUND_ENABLED: "false"
+      META_WABA_ID: ${META_WABA_ID:-}
+      BI3LI_OPS_BACKUP_MAX_AGE_HOURS: ${BI3LI_OPS_BACKUP_MAX_AGE_HOURS:-30}
+      BI3LI_OPS_WAL_MAX_AGE_MINUTES: ${BI3LI_OPS_WAL_MAX_AGE_MINUTES:-15}
+      BI3LI_OPS_QUEUE_MAX_AGE_SECONDS: ${BI3LI_OPS_QUEUE_MAX_AGE_SECONDS:-300}
+      BI3LI_OPS_DISK_MIN_FREE_PERCENT: ${BI3LI_OPS_DISK_MIN_FREE_PERCENT:-15}
+    secrets:
+      - source: db_app
+        target: BI3LI_DB_PASSWORD
+    networks: [private, speech]
+    volumes:
+      - media:/var/lib/bi3li/media
+      - operations:/var/lib/bi3li/operations
+    cpus: 1
+    mem_limit: 512m
+
+  asr:
+    image: bi3li/asr:${BI3LI_RELEASE:-local}
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: deploy/asr.Dockerfile
+    command:
+      - --model
+      - /models/fihria-asr-0.6b-Q4_K_M.gguf
+      - --mmproj
+      - /models/mmproj-fihria-asr-0.6b-BF16.gguf
+      - --device
+      - none
+      - --gpu-layers
+      - "0"
+      - --no-mmproj-offload
+      - --jinja
+      - --ctx-size
+      - "8192"
+      - --parallel
+      - "${ASR_CONCURRENCY:-1}"
+      - --cache-type-k
+      - f16
+      - --cache-type-v
+      - f16
+      - --batch-size
+      - "2048"
+      - --ubatch-size
+      - "512"
+      - --threads
+      - "${BI3LI_ASR_THREADS:-3}"
+      - --threads-batch
+      - "${BI3LI_ASR_THREADS:-3}"
+      - --temp
+      - "0"
+      - --n-predict
+      - "512"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8090"
+      - --no-webui
+      - --no-slots
+      - --log-disable
+    volumes:
+      - type: bind
+        source: ${BI3LI_ASR_MODEL_DIR:-./.local/deploy-models}
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+          selinux: z
+    networks: [speech]
+    healthcheck:
+      test: [CMD, bash, -ec, "exec 3<>/dev/tcp/127.0.0.1/8090; printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3; read -r protocol status rest <&3; test \"$$status\" = 200"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging: *logs
+    cpus: ${BI3LI_ASR_CPUS:-3}
+    mem_limit: 4g
+
+  transcription:
+    <<: *runtime
+    command: [transcription]
+    environment:
+      <<: [*database-env, *asr-env]
+    networks: [private, speech]
+    volumes:
+      - media:/var/lib/bi3li/media
+      - operations:/var/lib/bi3li/operations
+    secrets:
+      - source: db_app
+        target: BI3LI_DB_PASSWORD
+    depends_on:
+      db:
+        condition: service_healthy
+      asr:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, bi3li-entrypoint, python, /opt/bi3li/deploy/check-transcription.py]
+      interval: 15s
+      timeout: 8s
+      retries: 4
+    stop_grace_period: 330s
+    cpus: 1
+    mem_limit: 512m
+
+networks:
+  public: {}
+  speech:
+    internal: true
+  private:
+    internal: true
+  proxy:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${BI3LI_PROXY_SUBNET:-10.203.81.0/28}
+
+volumes:
+  postgres_data:
+  media:
+  operations:
+  caddy_data:
+  caddy_config:
+
+secrets:
+  db_admin:
+    file: ${BI3LI_SECRETS_DIR:-./.secrets}/db_admin
+  db_app:
+    file: ${BI3LI_SECRETS_DIR:-./.secrets}/db_app
+  db_migrate:
+    file: ${BI3LI_SECRETS_DIR:-./.secrets}/db_migrate
+  mfa:
+    file: ${BI3LI_SECRETS_DIR:-./.secrets}/mfa
+  meta_access:
+    file: ${BI3LI_SECRETS_DIR:-./.secrets}/meta_access
+  meta_app:
+    file: ${BI3LI_SECRETS_DIR:-./.secrets}/meta_app
+  meta_verify:
+    file: ${BI3LI_SECRETS_DIR:-./.secrets}/meta_verify

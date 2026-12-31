@@ -1,5 +1,8 @@
 import subprocess
 import wave
+from collections.abc import Iterator
+from contextlib import contextmanager
+from fcntl import LOCK_EX, LOCK_NB, flock
 from io import BytesIO
 from pathlib import Path
 from stat import S_ISREG
@@ -28,6 +31,8 @@ def transcribe_attachment(
     storage: MediaStorage,
     provider: TranscriptionProvider,
     conversion_timeout: float,
+    max_audio_seconds: int = MAX_VOICE_SECONDS,
+    concurrency: int = 0,
 ) -> TranscriptionResult:
     # Release the database connection before decoding audio or waiting for inference.
     with db.begin():
@@ -46,8 +51,11 @@ def transcribe_attachment(
 
     source = storage.path(attachment_id)
     started = perf_counter()
-    wav = _normalize_audio(source, mime, storage, timeout=conversion_timeout)
-    transcript = provider.transcribe(wav)
+    with _transcription_slot(storage, concurrency):
+        wav = _normalize_audio(
+            source, mime, storage, timeout=conversion_timeout, max_audio_seconds=max_audio_seconds
+        )
+        transcript = provider.transcribe(wav)
     return TranscriptionResult(
         text=transcript.text,
         language=transcript.language,
@@ -55,7 +63,32 @@ def transcribe_attachment(
     )
 
 
-def _normalize_audio(source: Path, mime: str, storage: MediaStorage, *, timeout: float) -> bytes:
+@contextmanager
+def _transcription_slot(storage: MediaStorage, concurrency: int) -> Iterator[None]:
+    if not concurrency:
+        yield
+        return
+    for slot in range(concurrency):
+        try:
+            if not storage.root.is_dir():
+                raise TranscriptionError("not_found", "Attachment unavailable.")
+            storage.require_private_root()
+            handle = (storage.root / f".asr-slot-{slot}").open("a")
+        except OSError:
+            raise TranscriptionError("unavailable", "Audio conversion unavailable.") from None
+        with handle:
+            try:
+                flock(handle, LOCK_EX | LOCK_NB)
+            except BlockingIOError:
+                continue
+            yield
+            return
+    raise TranscriptionError("busy", "Transcription capacity reached.")
+
+
+def _normalize_audio(
+    source: Path, mime: str, storage: MediaStorage, *, timeout: float, max_audio_seconds: int,
+) -> bytes:
     try:
         info = source.lstat()
         if not S_ISREG(info.st_mode):
@@ -92,7 +125,7 @@ def _normalize_audio(source: Path, mime: str, storage: MediaStorage, *, timeout:
                 "-af",
                 "asetpts=N/SR/TB",
                 "-t",
-                str(MAX_VOICE_SECONDS + 1),
+                str(max_audio_seconds + 1),
                 "-ac",
                 "1",
                 "-ar",
@@ -115,7 +148,7 @@ def _normalize_audio(source: Path, mime: str, storage: MediaStorage, *, timeout:
 
     if not pcm or len(pcm) % SAMPLE_BYTES:
         raise TranscriptionError("invalid_audio", "Attachment contains no playable audio.")
-    if len(pcm) > MAX_VOICE_SECONDS * SAMPLE_RATE * SAMPLE_BYTES:
+    if len(pcm) > max_audio_seconds * SAMPLE_RATE * SAMPLE_BYTES:
         raise TranscriptionError("invalid_audio", "Audio exceeds the transcription duration limit.")
     with BytesIO() as output:
         with wave.open(output, "wb") as wav:

@@ -14,7 +14,8 @@ from app.whatsapp.client import WhatsAppAPIError, WhatsAppCloudClient
 from app.whatsapp.service import WhatsAppAssociationError, associate_account, check_connection
 
 
-def run_create_admin() -> int:
+def run_create_admin(*, is_admin: bool = True) -> int:
+    role = "Admin" if is_admin else "Salesperson"
     try:
         full_name = input("Full name: ")
         email = input("Email: ")
@@ -29,7 +30,7 @@ def run_create_admin() -> int:
         )
         return 1
     except (EOFError, KeyboardInterrupt):
-        print("\nAdmin creation cancelled.", file=sys.stderr)
+        print(f"\n{role} creation cancelled.", file=sys.stderr)
         return 1
 
     if password != confirmation:
@@ -46,18 +47,18 @@ def run_create_admin() -> int:
     try:
         session_factory = get_session_factory()
         with session_factory() as db:
-            create_admin(db, credentials)
+            create_admin(db, credentials, is_admin=is_admin)
     except DuplicateEmailError:
         print("An account with that email already exists.", file=sys.stderr)
         return 1
     except (SQLAlchemyError, ValidationError):
         print(
-            "Could not create the admin. Check database settings and apply migrations.",
+            f"Could not create the {role.lower()}. Check database settings and apply migrations.",
             file=sys.stderr,
         )
         return 1
 
-    print("Admin created.")
+    print(f"{role} created.")
     return 0
 
 
@@ -137,12 +138,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Bi3Li local administration")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("create-admin")
+    commands.add_parser("create-salesperson")
     commands.add_parser("check-whatsapp")
     associate = commands.add_parser("associate-whatsapp")
     associate.add_argument("--email", required=True, help="Email of the existing user")
     args = parser.parse_args()
     if args.command == "create-admin":
         return run_create_admin()
+    if args.command == "create-salesperson":
+        return run_create_admin(is_admin=False)
     if args.command == "check-whatsapp":
         return run_check_whatsapp()
     return run_associate_whatsapp(args.email)

@@ -12,7 +12,12 @@ from app.auth.dependencies import SESSION_COOKIE, get_auth_settings, has_trusted
 from app.auth.service import InvalidSessionError, check_session
 from app.core.config import AuthSettings
 from app.db.session import get_session_factory
-from app.realtime.manager import ConnectionManager, Subscription, get_connection_manager
+from app.realtime.manager import (
+    ConnectionLimitReached,
+    ConnectionManager,
+    Subscription,
+    get_connection_manager,
+)
 
 router = APIRouter()
 SESSION_RECHECK_SECONDS = 15
@@ -97,7 +102,7 @@ async def realtime_socket(
         close_code = 1008
     except (SQLAlchemyError, ValidationError):
         close_code = 1011
-    except TimeoutError:
+    except (ConnectionLimitReached, TimeoutError):
         close_code = 1013
     except (WebSocketDisconnect, OSError):
         return

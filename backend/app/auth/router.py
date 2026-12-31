@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import (
     SESSION_COOKIE,
     enforce_login_rate_limit,
+    enforce_mfa_rate_limit,
     enforce_recovery_rate_limit,
     get_auth_settings,
     get_current_user,
@@ -238,7 +239,7 @@ def login(
     return LoginResponse(status=result.status)
 
 
-@router.post("/mfa/setup")
+@router.post("/mfa/setup", dependencies=[Depends(enforce_mfa_rate_limit)])
 def mfa_setup(
     response: Response,
     db: Annotated[Session, Depends(get_db)],
@@ -250,7 +251,9 @@ def mfa_setup(
     return MFASetupResponse(qr_code_base64=qr_code)
 
 
-@router.post("/mfa/verify", response_model_exclude_none=True)
+@router.post(
+    "/mfa/verify", response_model_exclude_none=True, dependencies=[Depends(enforce_mfa_rate_limit)]
+)
 def mfa_verify(
     payload: MFAVerifyRequest,
     response: Response,

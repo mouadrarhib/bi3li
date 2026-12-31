@@ -7,7 +7,7 @@ import { Spinner } from "../../../components/ui/Spinner";
 import { useAuth } from "../hooks/authContext";
 import { AuthScreen } from "./AuthScreen";
 
-type Screen = "login" | "setup" | "verify" | "recovery" | "codes" | "dashboard" | "conversations" | "resources" | "commercial";
+type Screen = "login" | "setup" | "verify" | "recovery" | "codes" | "dashboard" | "conversations" | "resources" | "commercial" | "operations" | "administration";
 
 export function AuthGate({ screen, children }: { screen: Screen; children: ReactNode }) {
   const { state, retrySession } = useAuth();
@@ -29,6 +29,9 @@ export function AuthGate({ screen, children }: { screen: Screen; children: React
   if (state.status === "authenticated") {
     if (state.recoveryCodes) {
       return screen === "codes" ? children : <Navigate replace to="/auth/recovery-codes" />;
+    }
+    if (screen === "administration" || screen === "operations") {
+      return state.user.is_admin ? children : <Navigate replace to="/conversations" />;
     }
     return screen === "dashboard" || screen === "conversations" || screen === "resources" || screen === "commercial"
       ? children : <Navigate replace to="/conversations" />;

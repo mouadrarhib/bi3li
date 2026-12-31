@@ -54,8 +54,10 @@ from app.conversations.service import (
     send_resource_attachment,
     send_text,
 )
-from app.core.config import WhatsAppSettings
+from app.core.admission import limit_expensive
+from app.core.config import MediaSettings, WhatsAppSettings
 from app.db.session import get_db
+from app.operations.dispatch import RecoveryDispatchBlocked
 from app.resource_library.service import LibraryNotFound
 from app.whatsapp.client import WhatsAppCloudClient
 from app.whatsapp.media import (
@@ -93,7 +95,9 @@ class MessageRoute(APIRoute):
             try:
                 bounded = BoundedMessageRequest(request.scope, receive=request.receive)
                 if self.name == "send_media_message":
-                    bounded.max_body_bytes = MAX_MULTIPART_BYTES
+                    bounded.max_body_bytes = min(
+                        MAX_MULTIPART_BYTES, MediaSettings().max_upload_bytes + 64 * 1024
+                    )
                 response = await handler(bounded)
                 response.headers.update(NO_STORE)
                 return response
@@ -124,6 +128,10 @@ class MessageRoute(APIRoute):
                 ) from None
             except SQLAlchemyError:
                 raise HTTPException(503, "Message storage unavailable", headers=NO_STORE) from None
+            except RecoveryDispatchBlocked:
+                raise HTTPException(
+                    503, "Sending is paused for recovery reconciliation", headers=NO_STORE
+                ) from None
             except OutgoingMessageForbidden:
                 raise HTTPException(
                     403,
@@ -157,9 +165,12 @@ router = APIRouter(prefix="/api/v1/conversations", tags=["conversations"], route
 
 def get_send_settings() -> WhatsAppSettings:
     try:
-        return WhatsAppSettings()
+        settings = WhatsAppSettings()
     except ValidationError:
         raise HTTPException(503, "WhatsApp sending unavailable", headers=NO_STORE) from None
+    if not settings.outbound_enabled:
+        raise HTTPException(503, "WhatsApp sending is disabled", headers=NO_STORE)
+    return settings
 
 
 @router.get("")
@@ -259,6 +270,7 @@ def send_message(
     "/{conversation_id}/messages/media",
     status_code=201,
     responses={status: {"model": OutgoingMessage} for status in (200, 202, 502)},
+    dependencies=[Depends(limit_expensive)],
 )
 def send_media_message(
     conversation_id: UUID,
@@ -364,11 +376,8 @@ def attachment_content(
     if attachment.download_after is not None:
         raise HTTPException(409, "Attachment download is pending", headers=NO_STORE)
     path = storage.path(attachment_id)
-    if (
-        attachment.storage_path != attachment_id.hex
-        or not attachment.mime_type
-        or not path.is_file()
-    ):
+    if (attachment.storage_path != attachment_id.hex or not attachment.mime_type
+        or not storage.available_file(attachment_id, attachment.mime_type)):
         raise HTTPException(404, "Attachment unavailable", headers=NO_STORE)
     mime = attachment.mime_type
     try:

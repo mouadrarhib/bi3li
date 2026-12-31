@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from logging import getLogger
 from time import perf_counter
 from uuid import UUID, uuid4
@@ -7,12 +7,17 @@ from uuid import UUID, uuid4
 from sqlalchemy import func
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.ai_admin.service import background_ai
 from app.assistance.queries import inbox_version
 from app.assistance.service import record_locked
 from app.core.config import WhatsAppSettings
 from app.customer_intelligence.persistence import AnalysisBusy, PersistentConversationAnalysis
 from app.customer_intelligence.pipeline import analyze_message
-from app.customer_intelligence.provider import DeepSeekExtractor, ExtractionError
+from app.customer_intelligence.provider import (
+    DeepSeekExtractor,
+    ExtractionError,
+    TransientExtractionError,
+)
 from app.reply_suggestions import queries
 from app.reply_suggestions.automatic import (
     AutomaticCandidate,
@@ -41,6 +46,7 @@ class Claim:
     token: UUID
     read_version: int
     messages: tuple[UUID, ...]
+    queued_at: datetime
 
     @property
     def message_id(self) -> UUID:
@@ -122,6 +128,7 @@ def _claim(db: Session, *, auto_transcribe: bool) -> tuple[bool, Claim | None]:
             token,
             version,
             burst.readable_ids,
+            job.queued_at,
         )
     return True, None
 
@@ -173,13 +180,15 @@ def process_next_preparation(
     intelligence = PersistentConversationAnalysis(sessions, **owner)
     started = prepared_activation(sessions, transport[0], **owner) if transport else None
     failure = None
+    retry = False
     try:
         # Receipts are reused across bursts, retries, and restarts. Reply generation runs once
         # for the newest message, using the existing prompt and earlier turns as context.
         for message_id in claim.messages:
             if not _renew(sessions, claim):
                 return True
-            analysis = analyze_message(intelligence, message_id, provider)
+            with background_ai(claim.queued_at):
+                analysis = analyze_message(intelligence, message_id, provider)
             if started is not None and analysis.validation.issues:
                 logger.info(
                     "extraction_review source_message_id=%s reused_receipt=%s issue_codes=%s",
@@ -192,16 +201,17 @@ def process_next_preparation(
                     record_withdrawal(sessions, **owner)
         if not _renew(sessions, claim):
             return True
-        result = suggest_reply(
-            sessions,
-            provider,
-            storage,
-            guidance,
-            **owner,
-            message_id=claim.message_id,
-            burst_message_ids=claim.messages[:-1],
-            **({"automatic": True} if started is not None else {}),
-        )
+        with background_ai(claim.queued_at):
+            result = suggest_reply(
+                sessions,
+                provider,
+                storage,
+                guidance,
+                **owner,
+                message_id=claim.message_id,
+                burst_message_ids=claim.messages[:-1],
+                **({"automatic": True} if started is not None else {}),
+            )
         if started is not None and result._withdrawn:
             record_withdrawal(sessions, **owner)
     except AnalysisBusy:
@@ -214,6 +224,7 @@ def process_next_preparation(
         return True
     except (LookupError, ValueError, MessageUnavailable, ExtractionError, OSError) as error:
         failure = type(error).__name__
+        retry = isinstance(error, TransientExtractionError)
         result = None
 
     with sessions.begin() as db:
@@ -229,7 +240,7 @@ def process_next_preparation(
             if signals:
                 record_locked(db, **owner, signals=signals)
             _transition(db, job, "ready", suggestion=result)
-        elif job.attempts < MAX_ATTEMPTS:
+        elif retry and job.attempts < MAX_ATTEMPTS:
             _transition(db, job, "queued", delay=timedelta(seconds=10 * 2 ** (job.attempts - 1)))
         else:
             _transition(db, job, "failed")
@@ -253,6 +264,7 @@ def process_next_preparation(
                 generation=claim.generation,
                 read_version=claim.read_version,
                 started=started,
+                ai_queued_at=claim.queued_at if isinstance(provider, DeepSeekExtractor) and provider.accounting else None,
             ),
             result,
         )

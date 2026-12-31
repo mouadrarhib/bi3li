@@ -1,4 +1,4 @@
-export type UserProfile = { id: string; email: string; full_name: string };
+export type UserProfile = { id: string; email: string; full_name: string; is_admin: boolean };
 export type LoginCredentials = { email: string; password: string };
 export type LoginStatus = "authenticated" | "mfa_setup_required" | "mfa_required";
 export type MfaStep = "setup" | "verify";

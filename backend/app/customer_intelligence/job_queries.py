@@ -32,6 +32,7 @@ def enqueue_intelligence(
             set_={
                 "transcript_hash": fingerprint,
                 "available_at": func.clock_timestamp(),
+                "queued_at": func.clock_timestamp(),
                 "claim_token": None,
                 "attempts": 0,
                 "last_error": None,

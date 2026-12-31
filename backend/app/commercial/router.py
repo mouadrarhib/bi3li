@@ -16,9 +16,12 @@ from app.commercial.reporting_schemas import (
 from app.commercial.schemas import ActionFilters, ActionPage, PeriodScope
 from app.commercial.service import read_actions
 from app.conversations.pagination import InvalidCursor
+from app.core.admission import limit_expensive
 from app.db.session import get_session_factory
 
-router = APIRouter(prefix="/api/v1/commercial", tags=["commercial"])
+router = APIRouter(
+    prefix="/api/v1/commercial", tags=["commercial"], dependencies=[Depends(limit_expensive)]
+)
 NO_STORE = {"Cache-Control": "no-store"}
 
 

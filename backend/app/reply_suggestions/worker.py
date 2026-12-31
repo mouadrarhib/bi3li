@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.config import DeepSeekSettings, MediaSettings, ReplyGuidanceSettings, WhatsAppSettings
 from app.customer_intelligence.provider import deepseek_client
 from app.db.session import get_session_factory
+from app.operations.telemetry import Heartbeat
 from app.reply_suggestions.guidance import GuidanceUnavailable, load_guidance
 from app.reply_suggestions.preparation import process_next_preparation
 from app.whatsapp.client import WhatsAppCloudClient
@@ -26,7 +27,9 @@ async def _run(
     *,
     auto_transcribe: bool,
     sending: WhatsAppSettings | None,
+    slot: int,
 ) -> None:
+    heartbeat = Heartbeat(f"reply-{slot}")
     with ExitStack() as stack:
         provider = stack.enter_context(deepseek_client(settings))
         transport = None
@@ -46,6 +49,8 @@ async def _run(
             except (SQLAlchemyError, ValidationError):
                 logger.warning("Automatic reply preparation queue unavailable")
                 worked = False
+            else:
+                heartbeat.beat()
             if not worked:
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=2)
@@ -90,10 +95,11 @@ async def reply_preparation_lifespan(*, auto_transcribe: bool) -> AsyncIterator[
     tasks = [
         asyncio.create_task(
             _run(
-                stop, settings, storage, guidance, auto_transcribe=auto_transcribe, sending=sending
+                stop, settings, storage, guidance, auto_transcribe=auto_transcribe, sending=sending,
+                slot=slot,
             )
         )
-        for _ in range(WORKER_COUNT)
+        for slot in range(WORKER_COUNT)
     ]
     try:
         yield True

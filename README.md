@@ -4,6 +4,18 @@ Bi3Li starts as a feature-based modular monolith. `backend/app` is a single
 FastAPI application; `frontend/src` is a React application with feature modules
 and shared app wiring. Unused modules are placeholders.
 
+For the production-shaped Docker stack, local HTTPS staging and the VPS release
+procedure, see [Deployment](docs/deployment.md). The Docker defaults bind to
+loopback and disable DeepSeek and WhatsApp sending.
+See [Private AI administration](docs/ai-administration.md) for sales account
+provisioning, on/off controls, pricing and budget enforcement.
+See [Production security and customer data](docs/production-security.md) for
+resource limits, quarantine, credential rotation, and operator data procedures.
+See [Operational recovery](docs/operational-recovery.md) for encrypted backups,
+point-in-time restoration, monitoring, and the `/operations` administration view.
+See [Capacity and transcription verification](docs/capacity-verification.md)
+for the isolated benchmark commands and VPS sizing evidence.
+
 ## Run Bi3Li locally
 
 Requires Python 3.12+, Node.js 20.19+ (20.x) or 22.12+ with npm, and a local

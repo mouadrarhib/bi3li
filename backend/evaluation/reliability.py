@@ -11,7 +11,6 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from unittest.mock import patch
 
-import httpx
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import DeepSeekSettings
@@ -23,6 +22,7 @@ from evaluation.completeness import COMPLETENESS_HOLDOUT, COMPLETENESS_REGRESSIO
 from evaluation.meter import Budget, BudgetStop, Exchange
 from evaluation.scenarios import INJECTED, PREVIOUS, REGRESSION, UNSEEN, Case
 from evaluation.scorecard import expected, grade, summary
+from evaluation.transport import EvaluationTransport
 from evaluation.workflow import exercise
 
 
@@ -126,7 +126,7 @@ def main() -> int:
         ) as output,
         isolated_postgres() as (engine, _),
         TemporaryDirectory(prefix="bi3li-media-") as directory,
-        httpx.HTTPTransport(trust_env=False, retries=0) if args.live else nullcontext() as live,
+        EvaluationTransport() if args.live else nullcontext() as live,
         patch(
             "app.customer_intelligence.evidence.normalize_local_references",
             lambda op, declarations, catalog: (op, ()),

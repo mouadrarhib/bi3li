@@ -6,9 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.ai_admin.service import AI_UNAVAILABLE
 from app.auth.dependencies import get_current_user
 from app.auth.schemas import UserProfile
-from app.customer_intelligence.provider import DeepSeekExtractor, ExtractionError
+from app.core.admission import limit_expensive
+from app.customer_intelligence.provider import AIUnavailable, DeepSeekExtractor, ExtractionError
 from app.customer_intelligence.router import get_deepseek
 from app.db.session import get_session_factory
 from app.resource_recommendations.feedback import (
@@ -31,7 +33,10 @@ NO_STORE = {"Cache-Control": "no-store"}
 logger = getLogger(__name__)
 
 
-@router.post("/{conversation_id}/messages/{message_id}/resource-recommendations")
+@router.post(
+    "/{conversation_id}/messages/{message_id}/resource-recommendations",
+    dependencies=[Depends(limit_expensive)],
+)
 def recommend_inbox_resources(
     conversation_id: UUID,
     message_id: UUID,
@@ -58,8 +63,10 @@ def recommend_inbox_resources(
         raise HTTPException(
             409, "Customer message unavailable or changed", headers=NO_STORE
         ) from None
+    except AIUnavailable:
+        raise HTTPException(503, AI_UNAVAILABLE, headers=NO_STORE) from None
     except ExtractionError:
-        raise HTTPException(502, "Recommendation unavailable", headers=NO_STORE) from None
+        raise HTTPException(502, AI_UNAVAILABLE, headers=NO_STORE) from None
     except (SQLAlchemyError, ValueError):
         raise HTTPException(503, "Recommendation data unavailable", headers=NO_STORE) from None
     if result.recommended_resource_ids:

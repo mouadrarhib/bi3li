@@ -1,0 +1,23 @@
+.administration,
+.admin-pane,
+.admin-card,
+.admin-form { display: grid; gap: var(--space-3); min-inline-size: 0; }
+.administration { gap: var(--space-5); }
+.admin-card { padding: var(--space-4); align-content: start; }
+.admin-pane { align-content: start; }
+.admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: var(--space-4); }
+.admin-pane h2, .admin-card :is(p, dl, dd) { margin: 0; }
+.admin-pane h2 { font-size: var(--text-md); }
+.admin-card :is(dd, li) { overflow-wrap: anywhere; }
+.admin-muted, .admin-card dt { color: var(--text-muted); }
+.admin-figure { color: var(--ink); font-size: var(--text-lg); font-weight: 700; }
+.admin-alert { font-weight: 700; }
+.admin-form label:not(.ui-checkbox) { display: grid; gap: var(--space-1); }
+.admin-card :is(input, select, button, summary), .administration .dashboard-heading a { min-block-size: var(--touch-target); }
+.admin-card summary, .administration .dashboard-heading a { align-content: center; }
+.admin-card summary { cursor: pointer; }
+.admin-card details[open] summary { margin-block-end: var(--space-2); }
+.admin-list { margin: 0; padding: 0; list-style: none; }
+.admin-list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding-block: var(--space-2); }
+.admin-list > li + li { border-block-start: 1px solid var(--line); }
+.admin-account-budget { flex-basis: 100%; min-inline-size: 0; }

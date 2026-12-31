@@ -6,6 +6,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from app.ai_admin.service import AI_UNAVAILABLE, Rates, Reservation, Usage
 from app.auth.dependencies import get_auth_settings
 from app.auth.schemas import UserProfile
 from app.auth.service import InvalidSessionError
@@ -62,7 +63,7 @@ def test_thinking_is_explicit_only_when_requested(customer, mode):
 
 
 @pytest.mark.parametrize("finish, outcome", [("stop", "completed"), ("length", "invalid_completion")])
-def test_deepseek_logs_usage_without_payload(caplog, finish, outcome):
+def test_deepseek_accounts_for_reported_usage_without_payload(caplog, finish, outcome):
     def respond(request):
         return httpx.Response(
             200,
@@ -81,16 +82,21 @@ def test_deepseek_logs_usage_without_payload(caplog, finish, outcome):
         caplog.at_level("INFO", logger="uvicorn.error.bi3li.deepseek"),
         httpx.Client(transport=httpx.MockTransport(respond)) as client,
     ):
-        provider = DeepSeekExtractor(client, model="test")
+        accounting = Mock()
+        accounting.reserve.return_value = Reservation(uuid4(), Rates(6, 300, 1200))
+        provider = DeepSeekExtractor(client, model="test", accounting=accounting)
         if finish == "stop":
             provider.complete_json("private prompt", {"automatic_items": []}, max_tokens=512)
         else:
             with pytest.raises(ExtractionError):
                 provider.complete_json("private prompt", {"automatic_items": []}, max_tokens=512)
 
-    assert f"phase=automatic_reply model=test outcome={outcome}" in caplog.text
-    assert "http_status=200 duration_ms=" in caplog.text
-    assert "input_tokens=30 output_tokens=10 cache_hit_tokens=20 cache_miss_tokens=10" in caplog.text
+    accounting.reserve.assert_called_once()
+    accounting.settle.assert_called_once()
+    reconciled = accounting.settle.call_args.kwargs
+    assert reconciled["status"] == 200 and reconciled["elapsed_ms"] >= 0
+    assert reconciled["outcome"] == outcome and reconciled["usage"] == Usage(30, 10, 20, 10)
+    assert "private" not in repr(accounting.mock_calls)
     assert "private" not in caplog.text
 
 
@@ -308,7 +314,7 @@ async def test_api_requires_trusted_origin_session_and_explicit_enablement(monke
     monkeypatch.delenv("DEEPSEEK_ENABLED", raising=False)
     disabled = DeepSeekSettings(_env_file=None, model="mock", api_key=uuid4().hex)
     user = UserProfile(id=uuid4(), email="user@example.org", full_name="Test")
-    url = f"/api/v1/conversations/{uuid4()}/messages/{uuid4()}/analyze?evaluate=true"
+    url = f"/api/v1/conversations/{uuid4()}/messages/{uuid4()}/analyze"
     origin = {"Origin": "http://localhost:5173"}
     with (
         patch.dict(
@@ -335,5 +341,5 @@ async def test_api_requires_trusted_origin_session_and_explicit_enablement(monke
             response = await http.post(url, headers=origin)
     assert response.status_code == 503
     assert response.headers["cache-control"] == "no-store"
-    assert response.json() == {"detail": "Extraction unavailable"}
+    assert response.json() == {"detail": AI_UNAVAILABLE}
     client.assert_not_called()

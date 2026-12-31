@@ -7,6 +7,7 @@ from time import perf_counter
 
 import httpx
 
+from app.ai_admin.service import AIBlocked
 from evaluation.compare import replay_response
 from evaluation.grouped_samples import grouped_sample
 from evaluation.scenarios import Case, reconstructed
@@ -109,6 +110,8 @@ class Exchange:
                         response.read()
                     finally:
                         response.close()
+                except AIBlocked:
+                    raise BudgetStop from None
                 except httpx.HTTPError:
                     row["transport_error"] = True
                     return httpx.Response(503)

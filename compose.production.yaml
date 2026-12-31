@@ -1,0 +1,15 @@
+# Explicit opt-in for public ACME and API egress. Use only after staging approval.
+services:
+  web:
+    environment:
+      BI3LI_HOST: ${BI3LI_HOST:?set the public DNS hostname}
+      BI3LI_ORIGIN: ${BI3LI_ORIGIN:?set the exact public HTTPS origin}
+      BI3LI_TLS: "tls ${BI3LI_ACME_EMAIL:?set the ACME operator email}"
+  api:
+    networks:
+      egress: {}
+    environment:
+      META_OUTBOUND_ENABLED: ${META_OUTBOUND_ENABLED:-false}
+
+networks:
+  egress: {}

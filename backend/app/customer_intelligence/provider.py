@@ -2,13 +2,14 @@ import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from logging import getLogger
 from time import perf_counter
 from typing import Literal, Protocol, runtime_checkable
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy.orm import Session, sessionmaker
 
+from app.ai_admin.service import Accounting, AIBlocked, Usage
 from app.core.config import DeepSeekSettings
 from app.customer_intelligence.contract import MAX_COMPLETION_BYTES
 from app.customer_intelligence.evidence import MIN_CONFIDENCE
@@ -18,19 +19,21 @@ from app.customer_intelligence.v3 import Compilation, adapt
 from app.customer_intelligence.v3_context import snapshot
 from app.customer_intelligence.v3_prompt import V3_PROMPT
 from app.customer_intelligence.views import reference_catalog
+from app.db.session import get_session_factory
 from app.resource_library.schemas import CatalogVehicle
-
-logger = getLogger("uvicorn.error.bi3li.deepseek")
 
 
 @contextmanager
-def deepseek_client(settings: DeepSeekSettings) -> Iterator["DeepSeekExtractor"]:
+def deepseek_client(
+    settings: DeepSeekSettings, sessions: sessionmaker[Session] | None = None,
+) -> Iterator["DeepSeekExtractor"]:
     with httpx.Client(
         headers={"Authorization": f"Bearer {settings.api_key.get_secret_value()}"},
         trust_env=False,
     ) as client:
         yield DeepSeekExtractor(client, model=settings.model, thinking="enabled",
-                               extraction_version=settings.extraction_version)
+                               extraction_version=settings.extraction_version,
+                               accounting=Accounting(sessions or get_session_factory()))
 
 
 PROMPT = """Extract Moroccan automotive evidence (Darija, Arabizi, Arabic, French).
@@ -187,21 +190,19 @@ def completion_content(body: bytes | str) -> str:
         raise ExtractionError("Invalid or incomplete completion.") from None
 
 
-def _token_counts(body: bytearray) -> tuple[int | None, ...]:
+def reported_usage(body: bytes | bytearray) -> Usage:
     try:
-        response = json.loads(body)
+        return Usage.parse(json.loads(body))
     except (ValueError, RecursionError):
-        return (None,) * 4
-    usage = response.get("usage") if isinstance(response, dict) else None
-    if not isinstance(usage, dict):
-        return (None,) * 4
-    counts = (
-        usage.get("prompt_tokens"),
-        usage.get("completion_tokens"),
-        usage.get("prompt_cache_hit_tokens"),
-        usage.get("prompt_cache_miss_tokens"),
-    )
-    return tuple(count if type(count) is int and count >= 0 else None for count in counts)
+        return Usage()
+
+
+class AIUnavailable(ExtractionError):
+    pass
+
+
+class TransientExtractionError(ExtractionError):
+    pass
 
 
 class DeepSeekExtractor:
@@ -214,6 +215,7 @@ class DeepSeekExtractor:
         model: str,
         thinking: Literal["enabled", "disabled"] | None = None,
         extraction_version: int = 3,
+        accounting: Accounting | None = None,
     ) -> None:
         if extraction_version not in (2, 3):
             raise ValueError("Unknown extraction contract")
@@ -221,6 +223,7 @@ class DeepSeekExtractor:
         self.client = client
         self.model = model
         self.thinking = thinking
+        self.accounting = accounting
 
     def extract(self, message: Message, history: tuple[Message, ...]) -> str:
         return self.complete(ExtractionInput(message, history, CustomerState())).wire
@@ -269,11 +272,14 @@ class DeepSeekExtractor:
         mode = thinking if thinking is not None else self.thinking
         if mode is not None:
             payload["thinking"] = {"type": mode}
-        phase = "reply"
-        if "new_evidence" in context:
-            phase = "extraction"
-        elif "automatic_items" in context:
-            phase = "automatic_reply"
+        accounting = self.accounting
+        reservation = None
+        if accounting is not None:
+            try:
+                request = self.client.build_request("POST", "https://api.deepseek.com/chat/completions", json=payload)
+                reservation = accounting.reserve(self.model, len(request.content), max_tokens)
+            except AIBlocked:
+                raise AIUnavailable("AI unavailable.") from None
         started = perf_counter()
         status = None
         outcome = "invalid_completion"
@@ -287,21 +293,25 @@ class DeepSeekExtractor:
                 follow_redirects=False,
             ) as response:
                 status = response.status_code
-                response.raise_for_status()
                 for chunk in response.iter_bytes():
                     if len(body) + len(chunk) > 4 * MAX_COMPLETION_BYTES:
                         raise ExtractionError("Completion too large.")
                     body.extend(chunk)
+                response.raise_for_status()
                 content = completion_content(bytes(body))
                 outcome = "completed"
                 return Completion(payload, content)
-        except httpx.HTTPError:
+        except httpx.HTTPStatusError:
             outcome = "http_error"
-            raise ExtractionError("Extraction unavailable.") from None
+            error = TransientExtractionError if status == 429 or (status is not None and status >= 500) else ExtractionError
+            raise error("Extraction unavailable.") from None
+        except httpx.RequestError:
+            outcome = "transport_error"
+            raise TransientExtractionError("Extraction unavailable.") from None
         finally:
-            logger.info(
-                "deepseek_call phase=%s model=%s outcome=%s http_status=%s duration_ms=%.0f "
-                "input_tokens=%s output_tokens=%s cache_hit_tokens=%s cache_miss_tokens=%s",
-                phase, self.model, outcome, status, (perf_counter() - started) * 1000,
-                *_token_counts(body),
-            )
+            if accounting is not None and reservation is not None:
+                try:
+                    accounting.settle(reservation, outcome=outcome, status=status, usage=reported_usage(body),
+                                      elapsed_ms=round((perf_counter() - started) * 1000))
+                except AIBlocked:
+                    raise AIUnavailable("AI unavailable.") from None

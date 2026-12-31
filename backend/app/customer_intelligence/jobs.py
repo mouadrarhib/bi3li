@@ -1,11 +1,12 @@
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from logging import getLogger
 from uuid import UUID, uuid4
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.ai_admin.service import background_ai
 from app.customer_intelligence.job_queries import (
     has_job_receipt,
     lock_due_intelligence,
@@ -13,7 +14,11 @@ from app.customer_intelligence.job_queries import (
 )
 from app.customer_intelligence.persistence import AnalysisBusy, PersistentConversationAnalysis
 from app.customer_intelligence.pipeline import analyze_message
-from app.customer_intelligence.provider import ContextualExtractor, ExtractionError
+from app.customer_intelligence.provider import (
+    ContextualExtractor,
+    ExtractionError,
+    TransientExtractionError,
+)
 
 logger = getLogger(__name__)
 LEASE = timedelta(seconds=120)
@@ -26,6 +31,7 @@ class Claim:
     conversation_id: UUID
     message_id: UUID
     token: UUID
+    queued_at: datetime
 
 
 def process_next_intelligence(
@@ -40,7 +46,7 @@ def process_next_intelligence(
             job.last_error = None if has_job_receipt(db, job) else "interrupted"
             return True
         token = uuid4()
-        claim = Claim(job.user_id, job.conversation_id, job.message_id, token)
+        claim = Claim(job.user_id, job.conversation_id, job.message_id, token, job.queued_at)
         job.claim_token = token
         job.attempts += 1
         job.available_at = func.clock_timestamp() + LEASE
@@ -50,12 +56,15 @@ def process_next_intelligence(
     )
     busy = False
     failure = None
+    retry = False
     try:
-        analyze_message(store, claim.message_id, provider)
+        with background_ai(claim.queued_at):
+            analyze_message(store, claim.message_id, provider)
     except AnalysisBusy:
         busy = True
     except (ExtractionError, LookupError, ValueError, OSError) as exc:
         failure = type(exc).__name__
+        retry = isinstance(exc, TransientExtractionError)
 
     with sessions.begin() as db:
         job = lock_intelligence_claim(db, claim.message_id, claim.token)
@@ -68,7 +77,7 @@ def process_next_intelligence(
             job.available_at = func.clock_timestamp() + timedelta(seconds=2)
         else:
             job.last_error = failure
-            if failure and job.attempts < MAX_ATTEMPTS:
+            if retry and job.attempts < MAX_ATTEMPTS:
                 job.available_at = func.clock_timestamp() + timedelta(
                     seconds=10 * 2 ** (job.attempts - 1)
                 )

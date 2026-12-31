@@ -4,6 +4,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.ai_admin.service import ai_scope
 from app.assistance.queries import inbox_version
 from app.assistance.schemas import AssistanceReason
 from app.assistance.service import record_locked
@@ -89,9 +90,10 @@ def recommend_resources(
         vehicle_catalog=[entry.model_dump(mode="json") for entry in vehicles.values()],
     )
 
-    completion = provider.complete_json(
-        RECOMMEND_RESOURCES, context, max_tokens=512, thinking="disabled"
-    )
+    with ai_scope(user_id, "resource_recommendation"):
+        completion = provider.complete_json(
+            RECOMMEND_RESOURCES, context, max_tokens=512, thinking="disabled"
+        )
     proposal = _parse(completion.raw_json)
     result = ResourceRecommendation.model_validate(proposal.model_dump(exclude={"vehicle_evidence"}))
     offered = {entry.id: entry for entry in catalog}

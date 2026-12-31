@@ -1,0 +1,23 @@
+.operations-heading { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3); }
+.operations-back { display: inline-flex; align-items: center; min-block-size: 44px; color: var(--ink); }
+.operations-section, .operations-list { display: grid; gap: var(--space-3); min-inline-size: 0; }
+.operations-section h2, .operations-hold h2 { font-size: var(--text-md); }
+.operations-list { padding: 0; margin: 0; list-style: none; }
+.operations-card { display: grid; gap: var(--space-2); min-inline-size: 0; padding: var(--space-4); }
+.operations-checks { grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); }
+.operations-check-heading, .operations-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.operations-check-heading { justify-content: space-between; }
+.operations-check-heading span { font-size: var(--text-sm); color: var(--text-muted); }
+.operations-check-heading [data-state="warning"], .operations-check-heading [data-state="unavailable"] { font-weight: 700; color: var(--ink); }
+.operations-reference { overflow-wrap: anywhere; }
+.operations-actions .ui-button, .operations-heading .ui-button { min-block-size: 44px; }
+.operations-actions label { display: grid; gap: var(--space-1); flex: 1 1 15rem; }
+.operations-actions input {
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding-inline: var(--space-2);
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}

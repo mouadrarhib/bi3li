@@ -32,6 +32,7 @@ def user() -> User:
         email="member@example.com",
         full_name="Example Member",
         is_active=True,
+        is_admin=False,
         hashed_password="mock-password-hash",
     )
 
@@ -78,6 +79,7 @@ async def test_me_returns_public_profile_and_records_activity(
         "id": str(user.id),
         "email": user.email,
         "full_name": user.full_name,
+        "is_admin": False,
     }
     assert response.headers["cache-control"] == "no-store"
     assert "set-cookie" not in response.headers

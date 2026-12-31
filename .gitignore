@@ -45,6 +45,7 @@ dist/
 
 # Local ASR assets and llama.cpp runtime.
 /.local/fihria-asr/
+/.local/deploy-models/
 *.gguf
 *.gguf.part
 llama-server

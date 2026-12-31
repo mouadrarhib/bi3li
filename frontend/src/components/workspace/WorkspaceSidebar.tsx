@@ -1,10 +1,13 @@
-import { BooksIcon, ChatsCircleIcon, ListChecksIcon, ShieldCheckIcon } from "@phosphor-icons/react";
+import { BooksIcon, ChatsCircleIcon, GearSixIcon, ListChecksIcon, ShieldCheckIcon } from "@phosphor-icons/react";
 import { Link } from "react-router";
 import { NotificationButton } from "../../features/notifications/NotificationButton";
+import { useAuth } from "../../features/auth/hooks/authContext";
 import { initials } from "../../lib/initials";
 import "./workspace.css";
 
-export function WorkspaceSidebar({ name, active }: { name: string; active: "inbox" | "resources" | "account" | "commercial" }) {
+export function WorkspaceSidebar({ name, active }: { name: string; active: "inbox" | "resources" | "account" | "commercial" | "operations" | "administration" }) {
+  const { state } = useAuth();
+  const canAdminister = state.status === "authenticated" && state.user.is_admin;
   return (
     <aside className="workspace-sidebar">
       <Link className="auth-logo workspace-brand" to="/conversations" aria-label="Bi3Li conversations">
@@ -26,6 +29,10 @@ export function WorkspaceSidebar({ name, active }: { name: string; active: "inbo
         <Link to="/dashboard" aria-current={active === "account" ? "page" : undefined}>
           <ShieldCheckIcon size={22} weight={active === "account" ? "duotone" : "regular"} aria-hidden="true" /><span>Account</span>
         </Link>
+        {canAdminister && <Link to="/administration" aria-label="Administration"
+          aria-current={active === "administration" || active === "operations" ? "page" : undefined}>
+          <GearSixIcon size={22} aria-hidden="true" /><span>Admin</span>
+        </Link>}
       </nav>
       <div className="workspace-sidebar-footer">
         <span className="workspace-user-mark" aria-hidden="true">{initials(name)}</span>

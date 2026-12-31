@@ -80,7 +80,7 @@ def lock_shareable_file(
 ) -> MediaFile:
     """Pin a customer-facing media item until its outgoing attachment is reserved."""
     items = queries.lock_shareable_items(db, user_id, (item_id,), text=False)
-    if not items or items[0].mime_type is None:
+    if not items or items[0].mime_type is None or not storage.allows(items[0].mime_type):
         raise LibraryNotFound("Customer-facing media item not found")
     item = items[0]
     size = _require_media_file(storage, item.id, item.size_bytes)

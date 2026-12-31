@@ -5,7 +5,12 @@ from contextlib import contextmanager
 from threading import Lock
 from uuid import UUID
 
+from app.core.admission import protection_settings
 from app.realtime.schemas import RealtimeEvent
+
+
+class ConnectionLimitReached(Exception):
+    pass
 
 
 class Subscription:
@@ -45,6 +50,12 @@ class ConnectionManager:
     def subscribe(self, user_id: UUID) -> Iterator[Subscription]:
         subscription = Subscription(self._queue_capacity)
         with self._lock:
+            limits = protection_settings()
+            if (
+                len(self._subscriptions.get(user_id, ())) >= limits.websocket_per_owner
+                or sum(map(len, self._subscriptions.values())) >= limits.websocket_total
+            ):
+                raise ConnectionLimitReached
             self._subscriptions[user_id].add(subscription)
         try:
             yield subscription

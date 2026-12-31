@@ -7,6 +7,7 @@ import { isResourceMedia, kinds, pageSize, thumbnailUrl, type Item, type PickerI
 import { ItemPreview } from "../resources/ItemPreview";
 import { LibraryDialog } from "../resources/LibraryDialog";
 import { useLibraryQuery } from "../resources/useLibraryQuery";
+import { AI_UNAVAILABLE } from "./aiAvailability";
 import { loadRecommendationItems, loadRecommendedPhotos, NewCustomerMessage, type RecommendationSource } from "./recommendations";
 import {
   canSendReplyText, loadReplyResources, loadReplySuggestion, requirePreparedSource,
@@ -25,7 +26,7 @@ const preparationLabels = {
   queued: "Reply preparation queued.",
   waiting_transcription: "Waiting for the voice transcript.",
   processing: "Preparing a reply…",
-  failed: "Automatic preparation couldn’t finish.",
+  failed: AI_UNAVAILABLE,
 };
 
 function ReplyPhoto({ item, name, selected, changeItem, preview }: {
@@ -258,7 +259,7 @@ export default function ReplySuggestions({ conversationId, source, prepared, blo
     {state && <LibraryDialog title="Reply suggestion" close={dismiss} className="inbox-reply-dialog">
       <div className="library-dialog-body">
         {state.status === "loading" && <p role="status"><Spinner /> Loading reply…</p>}
-        {state.status === "error" && <p role="alert">Couldn’t load the reply. Try again or write a message.</p>}
+        {state.status === "error" && <p role="alert" lang="fr">{AI_UNAVAILABLE}</p>}
         {result?.needsHelp && <div className="inbox-reply-handoff" role="status">
           <UserCircleIcon size={22} aria-hidden="true" />
           <div><strong>Human assistance required</strong><p>Review the request and respond manually.</p></div>

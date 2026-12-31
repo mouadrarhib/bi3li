@@ -1,0 +1,19 @@
+# Use after compose.backup.yaml and only in a separate loopback project.
+services:
+  db:
+    command:
+      [postgres, -c, max_connections=60, -c, shared_buffers=256MB,
+       -c, log_min_messages=fatal, -c, log_min_error_statement=panic, -c, archive_mode=off]
+    volumes:
+      - type: bind
+        source: ${BI3LI_BACKUP_REPOSITORY:?set the private backup repository}/wal
+        target: /backup/wal
+        read_only: true
+        bind:
+          create_host_path: false
+          selinux: z
+  api:
+    environment:
+      DEEPSEEK_ENABLED: "false"
+      META_OUTBOUND_ENABLED: "false"
+      META_AUTO_SEND_TEST_RECIPIENT: ""

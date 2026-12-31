@@ -22,6 +22,8 @@ from app.conversations.queries import (
 )
 from app.conversations.schemas import OutgoingMessage, OutgoingStatus
 from app.core.config import WhatsAppSettings
+from app.operations.config import operations_settings
+from app.operations.dispatch import require_dispatch_clearance
 from app.realtime.schemas import (
     ConversationEvent,
     ConversationEventData,
@@ -70,12 +72,14 @@ type DispatchGuard = Callable[[Session, bool], None]
 
 @contextmanager
 def _dispatch(db: Session, guard: DispatchGuard | None):
-    if guard is None:
+    if guard is None and not operations_settings().enforce_dispatch_hold:
         yield
     else:
         # Hold the authorization and inbox locks through the bounded provider request.
         with db.begin():
-            guard(db, True)
+            require_dispatch_clearance(db, lock=True)
+            if guard is not None:
+                guard(db, True)
             yield
 
 
@@ -222,6 +226,7 @@ def _send_outgoing(
         if existing is not None:
             replay_type = None if resource_item_id is not None else message_type
             return _replay(existing, content, replay_type, signature), False
+        require_dispatch_clearance(db)
 
         account, contact = target
         if (

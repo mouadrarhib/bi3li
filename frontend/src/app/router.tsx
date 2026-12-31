@@ -22,6 +22,22 @@ export const router = createBrowserRouter([
       },
       { path: "/dashboard", element: <AuthGate screen="dashboard"><DashboardPage /></AuthGate> },
       {
+        path: "/administration",
+        hydrateFallbackElement: <Spinner label="Loading administration" />,
+        lazy: async () => {
+          const { AdministrationPage } = await import("../features/administration/AdministrationPage");
+          return { element: <AuthGate screen="administration"><AdministrationPage /></AuthGate> };
+        },
+      },
+      {
+        path: "/operations",
+        hydrateFallbackElement: <Spinner label="Loading operations" />,
+        lazy: async () => {
+          const { OperationsPage } = await import("../features/operations/OperationsPage");
+          return { element: <AuthGate screen="operations"><OperationsPage /></AuthGate> };
+        },
+      },
+      {
         path: "/pilotage",
         hydrateFallbackElement: <Spinner label="Chargement du pilotage" />,
         lazy: async () => {

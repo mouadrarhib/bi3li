@@ -12,6 +12,7 @@ from app.auth.dependencies import get_current_user
 from app.auth.schemas import UserProfile
 from app.core.config import WhatsAppWebhookSettings
 from app.db.session import get_db
+from app.operations.telemetry import record_webhook
 from app.whatsapp.queries import list_whatsapp_accounts
 from app.whatsapp.schemas import IncomingBatch, WhatsAppAccountDetails, read_incoming_batches
 from app.whatsapp.service import process_incoming_batches, process_status_batches
@@ -69,21 +70,25 @@ async def verified_batches(
 ) -> list[tuple[str, IncomingBatch]]:
     signatures = request.headers.getlist("X-Hub-Signature-256")
     if len(signatures) != 1 or not re.fullmatch(r"sha256=[0-9a-f]{64}", signatures[0]):
+        record_webhook("rejected")
         raise HTTPException(status_code=403, detail="Invalid webhook signature")
 
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > MAX_BODY_BYTES:
+            record_webhook("rejected")
             raise HTTPException(status_code=413, detail="Webhook payload too large")
         body.extend(chunk)
 
     digest = hmac.digest(settings.app_secret.get_secret_value().encode(), body, "sha256")
     if not hmac.compare_digest(digest.hex(), signatures[0].removeprefix("sha256=")):
+        record_webhook("rejected")
         raise HTTPException(status_code=403, detail="Invalid webhook signature")
 
     try:
         return read_incoming_batches(bytes(body))
     except ValidationError:
+        record_webhook("rejected")
         raise HTTPException(status_code=400, detail="Invalid webhook payload") from None
 
 
@@ -96,5 +101,7 @@ def receive_webhook(
         process_incoming_batches(db, batches)
         process_status_batches(db, batches)
     except SQLAlchemyError:
+        record_webhook("persistence_failed")
         raise HTTPException(status_code=503, detail="Webhook persistence unavailable") from None
+    record_webhook("accepted")
     return Response(status_code=200)

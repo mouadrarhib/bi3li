@@ -10,7 +10,6 @@ from functools import partial
 from pathlib import Path
 from time import perf_counter
 
-import httpx
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import DeepSeekSettings
@@ -21,6 +20,7 @@ from evaluation.fiche_score import expectation, metrics
 from evaluation.fiche_workflow import exercise, grade
 from evaluation.meter import Budget, BudgetStop, Exchange
 from evaluation.reliability import limit
+from evaluation.transport import EvaluationTransport
 
 
 def _encode(value) -> str:
@@ -211,7 +211,7 @@ def main() -> int:
             args.output, "x", encoding="utf-8", opener=lambda p, f: os.open(p, f, 0o600)
         ) as output,
         isolated_postgres() as (engine, _),
-        httpx.HTTPTransport(trust_env=False, retries=0) if args.live else nullcontext() as live,
+        EvaluationTransport() if args.live else nullcontext() as live,
     ):
         output.write(
             _encode({"frozen": frozen, "sha256": digest, "origin": origin, "attempt": args.attempt})

@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.ai_admin.service import ai_scope
 from app.customer_intelligence.evidence import Review
 from app.customer_intelligence.local_references import Normalization
 from app.customer_intelligence.persistence import PersistentConversationAnalysis
@@ -66,7 +67,8 @@ def _analyze_locked(
     if isinstance(source, Review):
         receipt = source
     else:
-        proposal = provider.complete(source)
+        with ai_scope(store.user_id, "extraction"):
+            proposal = provider.complete(source)
         receipt, created = store.submit_once(
             source.message,
             proposal.raw_json,

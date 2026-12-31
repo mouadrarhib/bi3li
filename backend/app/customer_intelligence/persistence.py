@@ -169,6 +169,10 @@ class PersistentConversationAnalysis:
         self._user_id = user_id
         self._conversation_id = conversation_id
 
+    @property
+    def user_id(self) -> UUID:
+        return self._user_id
+
     @contextmanager
     def extraction_lock(self) -> Iterator["PersistentConversationAnalysis"]:
         """Pin one PostgreSQL connection, without keeping a transaction open during AI."""

@@ -53,6 +53,11 @@ fixtures as speech recognition results.
 
 Use `DEEPSEEK_MODEL=deepseek-flash` and `DEEPSEEK_API_KEY` in the local backend
 environment or `.env`. Confirm Flash peak pricing before authorizing a run.
+An authorized paid run also needs `DEEPSEEK_ENABLED=true`, an enabled platform
+policy with limits and an active model price, and
+`DEEPSEEK_EVALUATION_OWNER_ID` for an active administrator in the configured
+application database. The billing ledger is separate from the disposable
+workflow database; a platform stop takes precedence over the run cap.
 No live execution in CI. `--live` **and** an explicit attempt label are required.
 Choose the applicable command; each invocation has its own cap. Run unseen first
 for a separate holdout measurement, or select `all` for a single combined run.

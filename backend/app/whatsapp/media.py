@@ -5,15 +5,18 @@ import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from fcntl import LOCK_EX, LOCK_NB, flock
 from pathlib import Path
+from stat import S_ISREG
 from tempfile import NamedTemporaryFile
 from typing import BinaryIO, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from PIL import Image
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
+from app.core.config import MediaSettings
 from app.core.ffmpeg import run_ffmpeg_tool
 from app.whatsapp.voice import MAX_VOICE_BYTES, VOICE_INPUTS, InvalidVoice, prepare_voice
 
@@ -30,6 +33,10 @@ class InvalidMedia(Exception):
 
 
 class MediaTooLarge(InvalidMedia):
+    pass
+
+
+class MediaQuotaExceeded(OSError):
     pass
 
 
@@ -159,10 +166,17 @@ def validate_content(path: Path, mime: str, *, ffprobe: str = "ffprobe") -> None
 
 
 class MediaStorage:
-    def __init__(self, root: Path, *, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe") -> None:
+    def __init__(
+        self, root: Path, *, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe",
+        policy: MediaSettings | None = None,
+    ) -> None:
         self.root = root.resolve()
         self.ffmpeg = ffmpeg
         self.ffprobe = ffprobe
+        self.max_upload_bytes = policy.max_upload_bytes if policy else MAX_MEDIA_BYTES
+        self.max_storage_bytes = policy.max_storage_bytes if policy else 0
+        self.quarantine_invalid = policy.quarantine_invalid if policy else False
+        self.allow_customer_documents = policy.allow_customer_documents if policy else True
 
     def path(self, attachment_id: UUID) -> Path:
         return self.root / attachment_id.hex
@@ -171,10 +185,63 @@ class MediaStorage:
         if self.root.stat().st_mode & 0o077:
             raise PermissionError("Media directory must be private.")
 
+    def allows(self, mime: str | None) -> bool:
+        return self.allow_customer_documents or mime_base(mime) != "application/pdf"
+
+    def available_file(self, file_id: UUID, mime: str | None) -> bool:
+        try:
+            self.require_private_root()
+            return self.allows(mime) and S_ISREG(self.path(file_id).lstat().st_mode)
+        except FileNotFoundError:
+            return False
+
+    def remaining_capacity(self) -> int:
+        if not self.max_storage_bytes:
+            return MAX_MEDIA_BYTES * 3
+        inodes: set[tuple[int, int]] = set()
+        used = 0
+        for directory in (self.root, self.root / ".quarantine"):
+            if not directory.is_dir():
+                continue
+            for path in directory.iterdir():
+                try:
+                    info = path.lstat()
+                except FileNotFoundError:
+                    continue
+                inode = (info.st_dev, info.st_ino)
+                if S_ISREG(info.st_mode) and inode not in inodes:
+                    inodes.add(inode)
+                    used += info.st_size
+        return max(0, self.max_storage_bytes - used)
+
+    def quarantine(self, path: Path, *, attachment_id: UUID | None = None) -> None:
+        if self.quarantine_invalid and path.stat().st_size:
+            directory = self.root / ".quarantine"
+            directory.mkdir(mode=0o700, exist_ok=True)
+            if directory.is_symlink() or directory.stat().st_mode & 0o077:
+                raise PermissionError("Quarantine directory must be private.")
+            # Leave only an opaque name. No web route serves this directory.
+            path.rename(directory / (attachment_id or uuid4()).hex)
+
     @contextmanager
     def temporary(self) -> Iterator[Path]:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.require_private_root()
+        if self.max_storage_bytes:
+            # Serialize byte reservations across processes on the shared local filesystem.
+            with (self.root / ".quota-lock").open("a") as lock:
+                try:
+                    flock(lock, LOCK_EX | LOCK_NB)
+                except BlockingIOError:
+                    raise OSError("Private media storage is busy.") from None
+                with self._temporary() as path:
+                    yield path
+        else:
+            with self._temporary() as path:
+                yield path
+
+    @contextmanager
+    def _temporary(self) -> Iterator[Path]:
         with NamedTemporaryFile(dir=self.root, prefix=".partial-", delete=False) as temporary:
             path = Path(temporary.name)
         try:
@@ -186,9 +253,13 @@ class MediaStorage:
         self, source: BinaryIO, path: Path, *, mime: str, name: str | None, voice: bool
     ) -> MediaFile:
         mime = mime_base(mime)
+        if not self.allows(mime):
+            raise InvalidMedia("Document files are not enabled.")
         if voice and mime not in VOICE_INPUTS:
             raise InvalidVoice("Voice recordings must be WebM, MP4/M4A, or OGG audio.")
-        limit = MAX_VOICE_BYTES if voice else get_format(mime).limit
+        limit = min(self.max_upload_bytes, MAX_VOICE_BYTES if voice else get_format(mime).limit)
+        # Conversion may temporarily hold both the source and encoded output.
+        capacity = self.remaining_capacity() - (MAX_VOICE_BYTES + 1 if voice else 0)
         size = 0
         digest = hashlib.sha256()
         with path.open("wb") as output:
@@ -196,17 +267,24 @@ class MediaStorage:
                 size += len(chunk)
                 if size > limit:
                     raise MediaTooLarge("File exceeds the WhatsApp size limit.")
+                if size > capacity:
+                    raise MediaQuotaExceeded("Private media capacity reached.")
                 digest.update(chunk)
                 output.write(chunk)
         if not size:
             raise InvalidMedia("File is empty.")
         if voice:
-            with self.temporary() as converted:
-                if prepare_voice(
-                    path, converted, mime=mime, ffmpeg=self.ffmpeg, ffprobe=self.ffprobe
-                ):
+            with self._temporary() as converted:
+                try:
+                    needs_conversion = prepare_voice(
+                        path, converted, mime=mime, ffmpeg=self.ffmpeg, ffprobe=self.ffprobe
+                    )
+                except InvalidVoice:
+                    self.quarantine(path)
+                    raise
+                if needs_conversion:
                     size = converted.stat().st_size
-                    if size > MAX_VOICE_BYTES:
+                    if size > limit:
                         raise MediaTooLarge("Converted voice note exceeds the WhatsApp size limit.")
                     if size == 0:
                         raise InvalidVoice("Couldn’t convert this voice recording.")
@@ -226,7 +304,11 @@ class MediaStorage:
             return MediaFile(
                 path, mime, size, digest.hexdigest(), safe_filename(name, mime), voice=True
             )
-        validate_content(path, mime, ffprobe=self.ffprobe)
+        try:
+            validate_content(path, mime, ffprobe=self.ffprobe)
+        except InvalidMedia:
+            self.quarantine(path)
+            raise
         return MediaFile(path, mime, size, digest.hexdigest(), safe_filename(name, mime))
 
 

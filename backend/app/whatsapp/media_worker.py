@@ -13,12 +13,14 @@ from sqlalchemy.orm import Session
 from app.conversations.models import MessageAttachment
 from app.core.config import MediaSettings, WhatsAppSettings
 from app.db.session import get_session_factory
+from app.operations.telemetry import Heartbeat
 from app.realtime.schemas import ConversationEvent, ConversationEventData
 from app.realtime.service import event_transaction
 from app.transcription.queries import enqueue_transcription
 from app.whatsapp.client import WhatsAppAPIError, WhatsAppCloudClient
 from app.whatsapp.media import (
     InvalidMedia,
+    MediaQuotaExceeded,
     MediaStorage,
     get_format,
     mime_base,
@@ -45,6 +47,7 @@ def _run_job(
 async def _run_worker(
     stop: asyncio.Event, settings: WhatsAppSettings, storage: MediaStorage, auto_transcribe: bool
 ) -> None:
+    heartbeat = Heartbeat("media")
     with WhatsAppCloudClient(settings) as client:
         while not stop.is_set():
             try:
@@ -54,6 +57,8 @@ async def _run_worker(
             except (SQLAlchemyError, ValidationError, OSError):
                 logger.warning("WhatsApp media queue unavailable")
                 worked = False
+            else:
+                heartbeat.beat()
             if not worked:
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=5)
@@ -66,7 +71,9 @@ async def media_worker_lifespan(_app: FastAPI, *, auto_transcribe: bool = False)
     try:
         settings = WhatsAppSettings()
         media_settings = MediaSettings()
-        storage = MediaStorage(media_settings.directory, ffprobe=media_settings.ffprobe)
+        storage = MediaStorage(
+            media_settings.directory, ffprobe=media_settings.ffprobe, policy=media_settings
+        )
     except (ValidationError, OSError, RuntimeError):
         yield
         return
@@ -100,6 +107,10 @@ def download_next(
         attachment.download_attempts += 1
         try:
             _download(client, storage, attachment)
+        except MediaQuotaExceeded:
+            attachment.download_attempts -= 1
+            attachment.download_after = datetime.now(UTC) + timedelta(minutes=5)
+            return True
         except (OSError, WhatsAppAPIError):
             if attachment.download_attempts < MAX_ATTEMPTS:
                 attachment.download_after = datetime.now(UTC) + timedelta(
@@ -134,6 +145,8 @@ def download_next(
 def _download(
     client: WhatsAppCloudClient, storage: MediaStorage, attachment: MessageAttachment
 ) -> None:
+    if attachment.media_type == "document" and not storage.allow_customer_documents:
+        raise InvalidMedia("Document files are not enabled.")
     if attachment.media_id is None:
         raise InvalidMedia("Missing provider media ID.")
     # Resolve the short-lived URL again on every attempt, including after an expired URL.
@@ -145,6 +158,9 @@ def _download(
     digest = sha256()
     size = 0
     with storage.temporary() as path:
+        # Do not fetch a payload that cannot be stored, even if the webhook is valid.
+        if location.file_size > storage.remaining_capacity():
+            raise MediaQuotaExceeded("Private media capacity reached.")
         chunks = client.iter_media_bytes(location)
         try:
             with path.open("wb") as output:
@@ -158,9 +174,13 @@ def _download(
             chunks.close()
         if size != location.file_size:
             raise WhatsAppAPIError("Download WhatsApp media", "response")
-        if location.sha256 not in (digest.hexdigest(), b64encode(digest.digest()).decode()):
-            raise InvalidMedia("Downloaded media checksum did not match.")
-        validate_content(path, mime, ffprobe=storage.ffprobe)
+        try:
+            if location.sha256 not in (digest.hexdigest(), b64encode(digest.digest()).decode()):
+                raise InvalidMedia("Downloaded media checksum did not match.")
+            validate_content(path, mime, ffprobe=storage.ffprobe)
+        except InvalidMedia:
+            storage.quarantine(path, attachment_id=attachment.id)
+            raise
         filename = safe_filename(attachment.filename, mime)
         path.replace(storage.path(attachment.id))
     attachment.mime_type = mime

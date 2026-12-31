@@ -7,6 +7,7 @@ from uuid import UUID, uuid4, uuid5
 
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.ai_admin.service import allow_automatic_dispatch
 from app.conversations.queries import lock_inbound_version
 from app.conversations.service import (
     AutomaticDispatchBlocked,
@@ -20,6 +21,7 @@ from app.conversations.service import (
 )
 from app.core.config import WhatsAppSettings
 from app.customer_intelligence.persistence import PersistentConversationAnalysis
+from app.operations.dispatch import RecoveryDispatchBlocked
 from app.reply_suggestions import automatic_queries as queries
 from app.reply_suggestions.schemas import SuggestedReply
 from app.reply_suggestions.service import contextual_vehicle_evidence, needs_human_review
@@ -40,6 +42,7 @@ class AutomaticCandidate:
     generation: int
     read_version: int
     started: datetime
+    ai_queued_at: datetime | None = None
 
 
 def prepared_activation(
@@ -84,6 +87,8 @@ def send_prepared(
     photos = result._automatic_photos
     catalog_send = result._catalog_send
     with sessions.begin() as db:
+        if candidate.ai_queued_at is not None and not allow_automatic_dispatch(db, user_id, candidate.ai_queued_at):
+            return
         if queries.activation(db, user_id, settings) != candidate.started:
             logger.info("automatic_send source_message_id=%s outcome=stopped", source_id)
             return
@@ -107,6 +112,8 @@ def send_prepared(
             raise AutomaticDispatchBlocked("consent_withdrawn")
         if lock_inbound_version(db, **scope) != candidate.read_version:
             raise AutomaticDispatchBlocked("outdated")
+        if candidate.ai_queued_at is not None and not allow_automatic_dispatch(db, user_id, candidate.ai_queued_at):
+            raise AutomaticDispatchBlocked("stopped")
         if not queries.matches_test_target(db, user_id, conversation_id, settings):
             raise AutomaticDispatchBlocked("unauthorized")
         if not queries.generation_is_current(db, user_id, conversation_id, candidate.generation):
@@ -246,6 +253,8 @@ def send_prepared(
                         item_id=item.id,
                     )
                     outcome = _delivery_outcome(sent.status)
+        except RecoveryDispatchBlocked:
+            outcome = "stopped"
         except AutomaticDispatchBlocked as error:
             outcome = str(error)
         except (

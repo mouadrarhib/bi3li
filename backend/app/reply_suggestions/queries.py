@@ -56,6 +56,7 @@ def enqueue_preparation(db: Session, user_id: UUID, conversation_id: UUID) -> No
                 "status": "queued",
                 "attempts": 0,
                 "available_at": statement.excluded.available_at,
+                "queued_at": func.clock_timestamp(),
                 "message_id": None,
                 "read_version": None,
                 "suggestion": None,

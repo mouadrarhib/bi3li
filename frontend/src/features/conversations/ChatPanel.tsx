@@ -11,6 +11,7 @@ import { Button } from "../../components/ui/Button";
 import { Spinner } from "../../components/ui/Spinner";
 import { ApiError, isRecord } from "../../lib/api";
 import { readActionTarget } from "./actionTarget";
+import { AI_UNAVAILABLE, getAIAvailability } from "./aiAvailability";
 import { NotificationButton } from "../notifications/NotificationButton";
 import { NotificationContext } from "../notifications/notificationContext";
 import { DraftContext } from "./draftContext";
@@ -192,6 +193,14 @@ export function ChatPanel(props: Props) {
   const preparedExpired = useCallback(() => onError(new ApiError(401)), [onError]);
   const prepared = useLibraryQuery(loadPrepared, preparedExpired, true,
     `${revision}:${inboundRevision}:${preparationRevision}`);
+  const availability = useLibraryQuery(getAIAvailability, preparedExpired, true, `${inboundRevision}:${preparationRevision}`);
+  const aiUnavailable = availability.data === false;
+  const refreshAvailability = useEffectEvent(availability.reload);
+  useEffect(() => {
+    const onFocus = () => refreshAvailability();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
   const latestInboundRevision = useRef(inboundRevision);
   useLayoutEffect(() => { latestInboundRevision.current = inboundRevision; }, [inboundRevision]);
   const load = useCallback(async (cursor: string | null, signal: AbortSignal) => {
@@ -526,7 +535,8 @@ export function ChatPanel(props: Props) {
       </div>
       <form className="inbox-composer" onSubmit={submit}>
         <div className="inbox-assistance-tools">
-          {!recording && <Suspense fallback={null}>
+          {!recording && aiUnavailable && <p role="status" lang="fr">{AI_UNAVAILABLE}</p>}
+          {!recording && !aiUnavailable && <Suspense fallback={null}>
             <ReplySuggestions key={recommendationKey ?? inboundRevision} conversationId={id}
               source={recommendationMessage && details
                 ? { messageId: recommendationMessage.id, readVersion: details.readVersion } : undefined}
@@ -539,7 +549,7 @@ export function ChatPanel(props: Props) {
                 return true;
               }} />
           </Suspense>}
-          {recommendationMessage && details && recommendationKey && <Suspense fallback={null}>
+          {!aiUnavailable && recommendationMessage && details && recommendationKey && <Suspense fallback={null}>
           <ResourceRecommendations
             key={recommendationKey}
             conversationId={id} source={{ messageId: recommendationMessage.id, readVersion: details.readVersion }}

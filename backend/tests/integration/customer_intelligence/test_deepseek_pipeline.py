@@ -8,6 +8,8 @@ import httpx
 import pytest
 from sqlalchemy import select, text, update
 
+from app.ai_admin.models import AIPolicy, AIPrice
+from app.ai_admin.service import AI_UNAVAILABLE
 from app.auth.dependencies import get_current_user
 from app.auth.schemas import UserProfile
 from app.conversations.models import Message as InboxMessage
@@ -70,8 +72,8 @@ def city(value):
 
 
 @pytest.fixture
-async def api(analysis):
-    user = UserProfile(id=analysis.user_id, email="user@example.org", full_name="Test")
+async def api(analysis, request):
+    user = UserProfile(id=analysis.user_id, email="user@example.org", full_name="Test", is_admin=True)
     key = uuid4().hex
     settings = DeepSeekSettings(_env_file=None, enabled=True, api_key=key, model="mock-model", extraction_version=2)
     calls, replies = [], []
@@ -99,6 +101,19 @@ async def api(analysis):
         )
 
     real_client = httpx.Client
+    with analysis.sessions.begin() as db:
+        gate = db.get(AIPolicy, 1)
+        original = (gate.enabled, gate.daily_limit, gate.monthly_limit)
+        gate.enabled = True
+        gate.daily_limit = gate.monthly_limit = 1_000_000_000_000
+        db.add(AIPrice(model=settings.model, cached_input=6, uncached_input=300, output=1200))
+
+    def restore_policy():
+        with analysis.sessions.begin() as db:
+            gate = db.get(AIPolicy, 1)
+            gate.enabled, gate.daily_limit, gate.monthly_limit = original
+
+    request.addfinalizer(restore_policy)
 
     def client(**kwargs):
         return real_client(transport=httpx.MockTransport(respond), **kwargs)
@@ -446,7 +461,7 @@ async def test_upstream_failure_is_retryable_and_normal_response_is_private(anal
     mid = analysis.stage(source("retry", "Fès"))
     replies.extend([failure, completion(mid, "Fès", city("Fès"))])
     error = await submit(mid, status=502)
-    assert error == {"detail": "Extraction unavailable"} and not analysis.reopen().history()
+    assert error == {"detail": AI_UNAVAILABLE} and not analysis.reopen().history()
     result = await submit(mid, evaluate=False)
     assert set(result) == {"reused_receipt", "validation"}
     assert result["validation"]["accepted"]["city"] == analysis.reopen().state.city.key

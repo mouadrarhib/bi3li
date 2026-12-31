@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import ValidationError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.ai_admin.service import ai_scope
 from app.assistance.queries import inbox_version
 from app.assistance.schemas import AssistanceReason, AssistanceSignal
 from app.assistance.service import record_locked
@@ -430,7 +431,8 @@ def suggest_reply(
         context = {"guidance": guidance, **context}
 
     prompt = AUTOMATIC_REPLY if automatic else SUGGEST_REPLY
-    completion = provider.complete_json(prompt, context, max_tokens=512, thinking="disabled")
+    with ai_scope(user_id, "automatic_reply" if automatic else "reply"):
+        completion = provider.complete_json(prompt, context, max_tokens=512, thinking="disabled")
     try:
         response = _parse(completion.raw_json, automatic=automatic)
     except ExtractionError:

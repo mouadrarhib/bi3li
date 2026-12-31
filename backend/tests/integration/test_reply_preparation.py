@@ -369,7 +369,7 @@ def test_failed_and_interrupted_dossier_jobs_recover_without_reextracting_clean_
     assert read_fiche(sessions, **owner).revision == 0
     with sessions.begin() as db:
         job = db.scalar(select(IntelligenceJob).where(IntelligenceJob.user_id == inbox.user.id))
-        assert job.last_error == "ExtractionError" and job.attempts == 1
+        assert job.last_error == "TransientExtractionError" and job.attempts == 1
         # Simulate a crash after taking the next lease.
         job.claim_token = uuid4()
         job.attempts += 1

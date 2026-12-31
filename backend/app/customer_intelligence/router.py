@@ -7,8 +7,10 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.ai_admin.service import AI_UNAVAILABLE
 from app.auth.dependencies import get_current_user
 from app.auth.schemas import UserProfile
+from app.core.admission import limit_expensive
 from app.core.config import DeepSeekSettings
 from app.customer_intelligence.fiche import (
     edit_field,
@@ -20,7 +22,12 @@ from app.customer_intelligence.fiche_schemas import ClientFiche, EditFicheField,
 from app.customer_intelligence.manual import InvalidFieldEdit, StaleFiche
 from app.customer_intelligence.persistence import AnalysisBusy, PersistentConversationAnalysis
 from app.customer_intelligence.pipeline import AnalysisResult, analyze_message
-from app.customer_intelligence.provider import DeepSeekExtractor, ExtractionError, deepseek_client
+from app.customer_intelligence.provider import (
+    AIUnavailable,
+    DeepSeekExtractor,
+    ExtractionError,
+    deepseek_client,
+)
 from app.customer_intelligence.sales_schemas import SavedSalesEntry, SaveSalesEntry
 from app.db.session import get_session_factory
 
@@ -29,7 +36,7 @@ NO_STORE = {"Cache-Control": "no-store"}
 FieldId = Annotated[str, Path(min_length=1, max_length=150)]
 
 
-@router.get("/{conversation_id}/fiche")
+@router.get("/{conversation_id}/fiche", dependencies=[Depends(limit_expensive)])
 def get_client_fiche(
     conversation_id: UUID,
     response: Response,
@@ -110,18 +117,31 @@ def post_fiche_sales_entry(
         raise HTTPException(503, "Client fiche unavailable", headers=NO_STORE) from None
 
 
-def get_deepseek() -> Iterator[DeepSeekExtractor]:
+def get_deepseek(
+    sessions: Annotated[sessionmaker[Session], Depends(get_session_factory)],
+) -> Iterator[DeepSeekExtractor]:
     try:
         settings = DeepSeekSettings()
     except ValidationError:
-        raise HTTPException(503, "Extraction unavailable", headers=NO_STORE) from None
+        raise HTTPException(503, AI_UNAVAILABLE, headers=NO_STORE) from None
     if not settings.enabled:
-        raise HTTPException(503, "Extraction unavailable", headers=NO_STORE)
-    with deepseek_client(settings) as provider:
+        raise HTTPException(503, AI_UNAVAILABLE, headers=NO_STORE)
+    with deepseek_client(settings, sessions) as provider:
         yield provider
 
 
-@router.post("/{conversation_id}/messages/{message_id}/analyze", response_model_exclude_none=True)
+def require_evaluation_role(
+    user: Annotated[UserProfile, Depends(get_current_user)], evaluate: bool = False,
+) -> None:
+    if evaluate and not user.is_admin:
+        raise HTTPException(403, "Administrator access required", headers=NO_STORE)
+
+
+@router.post(
+    "/{conversation_id}/messages/{message_id}/analyze",
+    response_model_exclude_none=True,
+    dependencies=[Depends(require_evaluation_role), Depends(limit_expensive)],
+)
 def analyze_inbox_message(
     conversation_id: UUID,
     message_id: UUID,
@@ -143,7 +163,9 @@ def analyze_inbox_message(
         raise HTTPException(404, "Message not found", headers=NO_STORE) from None
     except ValueError:
         raise HTTPException(409, "Message unavailable or changed", headers=NO_STORE) from None
+    except AIUnavailable:
+        raise HTTPException(503, AI_UNAVAILABLE, headers=NO_STORE) from None
     except ExtractionError:
-        raise HTTPException(502, "Extraction unavailable", headers=NO_STORE) from None
+        raise HTTPException(502, AI_UNAVAILABLE, headers=NO_STORE) from None
     except SQLAlchemyError:
         raise HTTPException(503, "Database unavailable", headers=NO_STORE) from None

@@ -70,6 +70,8 @@ def test_transcription_claim_commits_before_inference_and_saves_result(job_run):
         storage=storage,
         provider=provider,
         conversion_timeout=5,
+        max_audio_seconds=settings.max_audio_seconds,
+        concurrency=settings.concurrency,
     )
     assert job.status == "completed"
     assert (job.transcription_text, job.detected_language, job.processing_duration) == (

@@ -24,6 +24,7 @@ from evaluation.equivalence import SCORING_VERSION, reviewed_checks
 from evaluation.meter import Budget, BudgetStop, Exchange, usage_cost
 from evaluation.reliability import limit
 from evaluation.scenarios import Case, Turn
+from evaluation.transport import EvaluationTransport
 
 CASES = Path(__file__).with_name("thinking_cases.json")
 REVIEW = Path(__file__).with_name("thinking_review.json")
@@ -318,7 +319,7 @@ def main():
     rows = []
     with (
         open(args.output, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as out,
-        httpx.HTTPTransport(trust_env=False, retries=0) if args.live else nullcontext() as live,
+        EvaluationTransport() if args.live else nullcontext() as live,
     ):
         stopped = False
         try:

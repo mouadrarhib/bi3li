@@ -24,6 +24,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.auth.dependencies import get_current_user
 from app.auth.schemas import UserProfile
+from app.core.admission import limit_expensive
+from app.core.config import MediaSettings
 from app.db.session import get_db
 from app.resource_library.schemas import (
     ApprovalGroup,
@@ -58,6 +60,7 @@ from app.whatsapp.media import (
     InvalidMedia,
     MediaStorage,
     MediaTooLarge,
+    safe_filename,
 )
 from app.whatsapp.media_dependencies import get_media_storage
 from app.whatsapp.voice import InvalidVoice, VoiceProcessingUnavailable
@@ -87,9 +90,13 @@ class LibraryRoute(APIRoute):
         async def handle(request: Request) -> Response:
             bounded = BoundedLibraryRequest(request.scope, receive=request.receive)
             if self.name == "upload_item":
-                bounded.max_body_bytes = MAX_MULTIPART_BYTES
+                bounded.max_body_bytes = min(
+                    MAX_MULTIPART_BYTES, MediaSettings().max_upload_bytes + 64 * 1024
+                )
             elif self.name == "upload_cover":
-                bounded.max_body_bytes = MAX_COVER_BYTES
+                bounded.max_body_bytes = min(
+                    MAX_COVER_BYTES, MediaSettings().max_upload_bytes + 64 * 1024
+                )
             try:
                 response = await handler(bounded)
             except (RequestValidationError, ValidationError):
@@ -171,7 +178,7 @@ def delete_vehicle(vehicle_id: UUID, library: Library, storage: Storage) -> None
     library.delete_vehicle(vehicle_id, storage)
 
 
-@router.post("/vehicle-models/{vehicle_id}/cover")
+@router.post("/vehicle-models/{vehicle_id}/cover", dependencies=[Depends(limit_expensive)])
 def upload_cover(
     vehicle_id: UUID, library: Library, storage: Storage, file: Annotated[UploadFile, File()]
 ) -> VehicleView:
@@ -270,7 +277,9 @@ def approve_vehicle_photos(resource_id: UUID, library: Library) -> BulkApprovalR
     return BulkApprovalResult(approved_count=library.approve_vehicle_photos(resource_id))
 
 
-@router.post("/resources/{resource_id}/items/upload", status_code=201)
+@router.post(
+    "/resources/{resource_id}/items/upload", status_code=201, dependencies=[Depends(limit_expensive)]
+)
 def upload_item(
     resource_id: UUID,
     library: Library,
@@ -333,7 +342,10 @@ def preview_item(
     return media_preview(storage, item.id, item.mime_type, item.filename, download=download)
 
 
-@router.get("/resources/{resource_id}/items/{item_id}/thumbnail", response_class=Response)
+@router.get(
+    "/resources/{resource_id}/items/{item_id}/thumbnail", response_class=Response,
+    dependencies=[Depends(limit_expensive)],
+)
 def photo_thumbnail(
     resource_id: UUID, item_id: UUID, library: Library, storage: Storage
 ) -> Response:
@@ -353,6 +365,8 @@ def media_preview(
     download: bool = False,
 ) -> FileResponse:
     path = storage.path(media_id)
+    if not mime or not storage.allows(mime):
+        raise LibraryNotFound("Resource media unavailable")
     try:
         storage.require_private_root()
         file_stat = path.lstat()
@@ -363,7 +377,7 @@ def media_preview(
     return FileResponse(
         path,
         media_type=mime,
-        filename=filename,
+        filename=safe_filename(filename, mime),
         stat_result=file_stat,
         content_disposition_type="attachment"
         if download or mime == "application/pdf"

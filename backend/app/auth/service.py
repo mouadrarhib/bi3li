@@ -110,7 +110,7 @@ class InvalidRecoveryCodeError(MFAError):
     pass
 
 
-def create_admin(db: Session, credentials: AdminCredentials) -> None:
+def create_admin(db: Session, credentials: AdminCredentials, *, is_admin: bool = True) -> None:
     hashed_password = hash_password(credentials.password.get_secret_value())
     with db.begin():
         if not insert_user(
@@ -118,7 +118,7 @@ def create_admin(db: Session, credentials: AdminCredentials) -> None:
             email=credentials.email,
             hashed_password=hashed_password,
             full_name=credentials.full_name,
-            is_admin=True,
+            is_admin=is_admin,
         ):
             raise DuplicateEmailError
 
@@ -417,6 +417,16 @@ def authenticate_session(db: Session, token: str | None, idle_timeout_seconds: i
         session, user, now = _require_user_session(db, token, idle_timeout_seconds)
         session.last_activity_at = now
         return UserProfile.model_validate(user)
+
+
+def authorize_operator(
+    db: Session, token: str | None, idle_timeout_seconds: int, *, recent_mfa_seconds: int | None
+) -> UUID | None:
+    if recent_mfa_seconds is None:
+        _, user, _ = _require_user_session(db, token, idle_timeout_seconds, read_only=True)
+    else:
+        _, user, _ = _require_recent_mfa_session(db, token, idle_timeout_seconds, recent_mfa_seconds)
+    return user.id if user.is_admin else None
 
 
 def revoke_session(

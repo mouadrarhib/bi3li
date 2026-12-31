@@ -10,11 +10,13 @@ from app.core.config import DeepSeekSettings
 from app.customer_intelligence.jobs import process_next_intelligence
 from app.customer_intelligence.provider import deepseek_client
 from app.db.session import get_session_factory
+from app.operations.telemetry import Heartbeat
 
 logger = getLogger(__name__)
 
 
 async def _run(stop: asyncio.Event, settings: DeepSeekSettings) -> None:
+    heartbeat = Heartbeat("dossier")
     with deepseek_client(settings) as provider:
         while not stop.is_set():
             try:
@@ -24,6 +26,8 @@ async def _run(stop: asyncio.Event, settings: DeepSeekSettings) -> None:
             except (SQLAlchemyError, ValidationError):
                 logger.warning("Customer intelligence queue unavailable.")
                 worked = False
+            else:
+                heartbeat.beat()
             if not worked:
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=2)

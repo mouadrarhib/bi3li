@@ -24,6 +24,7 @@ RETRYABLE_ERRORS = {"pending", "timeout", "unavailable", "bad_response"}
 PUBLIC_ERRORS: dict[ErrorKind, str] = {
     "not_found": "Voice attachment unavailable.",
     "pending": "Voice attachment is not ready.",
+    "busy": "Transcription capacity reached.",
     "unsupported_audio": "Unsupported voice attachment format.",
     "invalid_audio": "Voice attachment is invalid or too long.",
     "timeout": "Voice transcription timed out.",
@@ -70,6 +71,8 @@ def process_next_transcription(
             storage=storage,
             provider=provider,
             conversion_timeout=settings.conversion_timeout_seconds,
+            max_audio_seconds=settings.max_audio_seconds,
+            concurrency=settings.concurrency,
         )
     except TranscriptionError as exc:
         _finish_claim(db, claim, exc.kind)
@@ -99,6 +102,10 @@ def _finish_claim(
             job.claim_token = None
             schedule_completed_transcript(db, job)
             notify_terminal_transcription(db, job.id)
+        elif outcome == "busy":
+            job.status = "pending"
+            job.claim_token = None
+            job.available_at = datetime.now(UTC) + timedelta(seconds=2)
         else:
             _fail_attempt(
                 db,

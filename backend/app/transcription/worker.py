@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import ASRAutomationSettings, ASRSettings, MediaSettings
 from app.db.session import get_session_factory
+from app.operations.telemetry import Heartbeat
 from app.transcription.jobs import process_next_transcription
 from app.transcription.provider import FihriaProvider
 from app.whatsapp.media import MediaStorage
@@ -40,6 +41,7 @@ def main() -> int:
     signal.signal(signal.SIGINT, stop_worker)
     signal.signal(signal.SIGTERM, stop_worker)
     provider = FihriaProvider(settings)
+    heartbeat = Heartbeat("transcription")
     logger.info("Automatic voice transcription worker started.")
     while not stopping:
         try:
@@ -48,6 +50,8 @@ def main() -> int:
         except SQLAlchemyError:
             logger.warning("Transcription queue unavailable. Check PostgreSQL and migrations.")
             worked = False
+        else:
+            heartbeat.beat()
         if not worked and not stopping:
             sleep(POLL_SECONDS)
     return 0

@@ -26,7 +26,7 @@ export function getMe(signal: AbortSignal): Promise<UserProfile> {
     ) {
       throw new ApiContractError();
     }
-    return { id: value.id, email: value.email, full_name: value.full_name };
+    return { id: value.id, email: value.email, full_name: value.full_name, is_admin: value.is_admin === true };
   }, { signal });
 }
 

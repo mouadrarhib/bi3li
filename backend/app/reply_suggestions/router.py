@@ -7,10 +7,12 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.ai_admin.service import AI_UNAVAILABLE
 from app.auth.dependencies import get_current_user
 from app.auth.schemas import UserProfile
+from app.core.admission import limit_expensive
 from app.core.config import ReplyGuidanceSettings, WhatsAppSettings
-from app.customer_intelligence.provider import DeepSeekExtractor, ExtractionError
+from app.customer_intelligence.provider import AIUnavailable, DeepSeekExtractor, ExtractionError
 from app.customer_intelligence.router import get_deepseek
 from app.db.session import get_db, get_session_factory
 from app.reply_suggestions import automatic_queries, queries
@@ -147,7 +149,10 @@ def get_reply_guidance() -> dict[str, str]:
         raise HTTPException(503, "Reply guidance unavailable", headers=NO_STORE) from None
 
 
-@router.post("/{conversation_id}/messages/{message_id}/reply-suggestion")
+@router.post(
+    "/{conversation_id}/messages/{message_id}/reply-suggestion",
+    dependencies=[Depends(limit_expensive)],
+)
 def suggest_inbox_reply(
     conversation_id: UUID,
     message_id: UUID,
@@ -176,7 +181,9 @@ def suggest_inbox_reply(
         raise HTTPException(
             409, "Customer message unavailable or changed", headers=NO_STORE
         ) from None
+    except AIUnavailable:
+        raise HTTPException(503, AI_UNAVAILABLE, headers=NO_STORE) from None
     except ExtractionError:
-        raise HTTPException(502, "Reply suggestion unavailable", headers=NO_STORE) from None
+        raise HTTPException(502, AI_UNAVAILABLE, headers=NO_STORE) from None
     except (SQLAlchemyError, ValueError):
         raise HTTPException(503, "Reply suggestion data unavailable", headers=NO_STORE) from None

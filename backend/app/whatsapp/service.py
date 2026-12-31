@@ -15,6 +15,7 @@ from app.conversations.queries import (
 )
 from app.conversations.service import apply_delivery_status
 from app.core.config import WhatsAppSettings, normalize_international_number
+from app.customer_data.queries import delivery_fingerprint, erased_delivery_fingerprints
 from app.customer_intelligence.job_queries import analyzable_text, enqueue_intelligence
 from app.realtime.schemas import (
     ConversationEvent,
@@ -119,7 +120,11 @@ def process_incoming_batches(db: Session, batches: list[tuple[str, IncomingBatch
                 item[1].id,
             )
         )
-        for account, event, profile_name in pending:
+        fingerprints = [delivery_fingerprint(account.id, event.id) for account, event, _ in pending]
+        suppressed = erased_delivery_fingerprints(db, fingerprints)
+        for (account, event, profile_name), fingerprint in zip(pending, fingerprints, strict=True):
+            if fingerprint in suppressed:
+                continue
             try:
                 with db.begin_nested():
                     conversation_id, message_id, created = persist_incoming_message(
