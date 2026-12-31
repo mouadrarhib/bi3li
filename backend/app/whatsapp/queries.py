@@ -32,6 +32,7 @@ def resolve_webhook_account(
         select(WhatsAppAccount)
         .join(User, User.id == WhatsAppAccount.user_id)
         .where(
+            WhatsAppAccount.provider == "meta",
             WhatsAppAccount.waba_id == waba_id,
             WhatsAppAccount.phone_number_id == phone_number_id,
             WhatsAppAccount.is_active.is_(True),
@@ -63,6 +64,7 @@ def has_whatsapp_association(
     return (
         db.scalar(
             select(WhatsAppAccount.id).where(
+                WhatsAppAccount.provider == "meta",
                 WhatsAppAccount.user_id == user_id,
                 WhatsAppAccount.waba_id == waba_id,
                 WhatsAppAccount.phone_number_id == phone_number_id,

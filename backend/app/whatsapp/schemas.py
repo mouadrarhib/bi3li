@@ -75,12 +75,15 @@ class UploadedMedia(BaseModel):
     id: MetaAssetID
 
 
-class MediaLocation(BaseModel):
-    id: MetaAssetID
+class ResolvedMedia(BaseModel):
     url: str
     mime_type: str
     file_size: int = Field(gt=0)
     sha256: str
+
+
+class MediaLocation(ResolvedMedia):
+    id: MetaAssetID
 
 
 class WebhookChange(BaseModel):
@@ -119,14 +122,28 @@ class WebhookText(BaseModel):
     body: MessageText
 
 
-class WebhookMedia(BaseModel):
-    id: MetaAssetID
+class InboundMedia(BaseModel):
+    id: MessageID
     mime_type: Annotated[MessageText, Field(max_length=255)] | None = None
     filename: MessageText | None = None
     caption: MessageText | None = None
     sha256: Annotated[MessageText, Field(max_length=128)] | None = None
     voice: bool | None = None
     animated: bool | None = None
+
+
+class WebhookMedia(InboundMedia):
+    id: MetaAssetID
+
+
+class NormalizedInbound(BaseModel):
+    id: MessageID
+    sender: str
+    timestamp: datetime
+    type: str
+    context: ReplyContext | None = None
+    text: WebhookText | None = None
+    media: InboundMedia | None = None
 
 
 class WebhookMessage(BaseModel):

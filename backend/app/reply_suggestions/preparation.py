@@ -18,7 +18,7 @@ from app.customer_intelligence.provider import (
     ExtractionError,
     TransientExtractionError,
 )
-from app.reply_suggestions import queries
+from app.reply_suggestions import automatic_queries, queries
 from app.reply_suggestions.automatic import (
     AutomaticCandidate,
     prepared_activation,
@@ -178,7 +178,10 @@ def process_next_preparation(
     clock_started = perf_counter()
     owner = {"user_id": claim.user_id, "conversation_id": claim.conversation_id}
     intelligence = PersistentConversationAnalysis(sessions, **owner)
-    started = prepared_activation(sessions, transport[0], **owner) if transport else None
+    with sessions.begin() as db:
+        gowa = automatic_queries.configured_gowa_activation(db, claim.user_id)
+    send_transport = (gowa, None) if gowa is not None else transport
+    started = prepared_activation(sessions, send_transport[0], **owner) if send_transport else None
     failure = None
     retry = False
     try:
@@ -251,8 +254,8 @@ def process_next_preparation(
         claim.conversation_id, claim.message_id, started is not None, status, attempt, failure,
         (perf_counter() - clock_started) * 1000,
     )
-    if started is not None and transport is not None and result is not None:
-        settings, client = transport
+    if started is not None and send_transport is not None and result is not None:
+        settings, client = send_transport
         send_prepared(
             sessions,
             client,

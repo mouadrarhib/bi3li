@@ -6,6 +6,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     String,
     Text,
     UniqueConstraint,
@@ -22,6 +23,12 @@ class User(Base):
     __tablename__ = "users"
     __table_args__ = (
         CheckConstraint("email = lower(btrim(email))", name="ck_users_email_normalized"),
+        ForeignKeyConstraint(
+            ["id", "auto_send_gowa_account_id"],
+            ["whatsapp_accounts.user_id", "whatsapp_accounts.id"],
+            name="fk_users_auto_send_gowa_owner_account",
+            use_alter=True,
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -33,6 +40,7 @@ class User(Base):
     auto_prepare_replies: Mapped[bool] = mapped_column(default=False, server_default=false())
     auto_send_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     auto_send_recipient: Mapped[str | None] = mapped_column(String(15))
+    auto_send_gowa_account_id: Mapped[UUID | None]
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

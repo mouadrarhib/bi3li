@@ -51,17 +51,23 @@ def find_reply_target(
 
 
 def insert_incoming_message(db: Session, message: Message) -> UUID | None:
+    return insert_provider_message(db, message, direction="inbound", status="received")
+
+
+def insert_provider_message(
+    db: Session, message: Message, *, direction: str, status: str
+) -> UUID | None:
     return db.scalar(
         insert(Message)
         .values(
             user_id=message.user_id,
             conversation_id=message.conversation_id,
             whatsapp_message_id=message.whatsapp_message_id,
-            direction="inbound",
+            direction=direction,
             message_type=message.message_type,
             content=message.content,
             reply_to_id=message.reply_to_id,
-            status="received",
+            status=status,
             message_timestamp=message.message_timestamp,
             provider_metadata=message.provider_metadata,
         )

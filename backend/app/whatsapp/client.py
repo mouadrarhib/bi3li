@@ -13,6 +13,7 @@ from app.whatsapp.schemas import (
     MediaLocation,
     PhoneNumber,
     PhoneNumberPage,
+    ResolvedMedia,
     SendTextResult,
     UploadedMedia,
 )
@@ -126,7 +127,7 @@ class WhatsAppCloudClient:
         return result.id
 
     def send_media(
-        self, media: MediaFile, media_id: str, *, caption: str | None, message_id: UUID
+        self, media: MediaFile, media_id: str | None, *, caption: str | None, message_id: UUID
     ) -> str:
         payload: dict[str, object] = {"id": media_id}
         if media.type == "document":
@@ -150,7 +151,7 @@ class WhatsAppCloudClient:
             raise WhatsAppAPIError("Resolve WhatsApp media", "response")
         return result
 
-    def iter_media_bytes(self, location: MediaLocation) -> Generator[bytes, None, None]:
+    def iter_media_bytes(self, location: ResolvedMedia) -> Generator[bytes, None, None]:
         operation = "Download WhatsApp media"
         try:
             url = httpx.URL(location.url)

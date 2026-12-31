@@ -4,7 +4,7 @@ from uuid import UUID
 
 from sqlalchemy import ColumnElement, Row, and_, exists, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.auth.models import User
 from app.conversations.models import Conversation, Message, MessageAttachment
@@ -70,7 +70,7 @@ def enqueue_preparation(db: Session, user_id: UUID, conversation_id: UUID) -> No
 def set_preparation_enabled(db: Session, user_id: UUID, enabled: bool) -> None:
     values = {"auto_prepare_replies": enabled}
     if not enabled:
-        values.update(auto_send_started_at=None, auto_send_recipient=None)
+        values.update(auto_send_started_at=None, auto_send_recipient=None, auto_send_gowa_account_id=None)
     db.execute(update(User).where(User.id == user_id).values(**values))
     if not enabled:
         affected = db.scalars(
@@ -137,10 +137,24 @@ def _unanswered(user_id: UUID, conversation_id: UUID) -> tuple[ColumnElement[boo
         .limit(1)
         .correlate(None)
     )
+    # WhatsApp timestamps are second-resolution. A linked phone reply observed
+    # later in the same second must still fence an unanswered customer turn;
+    # UUID order is arbitrary for those two rows.
+    linked = aliased(Message)
+    answered_on_phone = exists().where(
+        linked.user_id == user_id,
+        linked.conversation_id == conversation_id,
+        linked.direction == "outbound",
+        linked.provider_metadata["gowa_synced_outbound"].as_boolean().is_(True),
+        linked.message_timestamp == Message.message_timestamp,
+        or_(linked.created_at >= Message.created_at, linked.reply_to_id == Message.id),
+    )
     return (
         Message.user_id == user_id,
         Message.conversation_id == conversation_id,
         Message.direction == "inbound",
+        Message.provider_metadata["history_recovered"].as_boolean().is_not(True),
+        ~answered_on_phone,
         or_(
             ~exists(last_outbound),
             tuple_(Message.message_timestamp, Message.id) > last_outbound.scalar_subquery(),

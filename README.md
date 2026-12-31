@@ -15,6 +15,12 @@ See [Operational recovery](docs/operational-recovery.md) for encrypted backups,
 point-in-time restoration, monitoring, and the `/operations` administration view.
 See [Capacity and transcription verification](docs/capacity-verification.md)
 for the isolated benchmark commands and VPS sizing evidence.
+See [GoWA standalone evaluation](evaluation/gowa/README.md) for the separate
+loopback-only lab, offline findings, and proposed live test.
+See [Experimental GoWA provider](docs/gowa-provider.md) for Bi3Li's opt-in
+account bindings, readiness check, incident reconciliation, and automatic-sending opt-in.
+See [GoWA live Bi3Li staging](evaluation/gowa/staging-evaluation.md) for the
+local inbox, manual test procedure, and measured results.
 
 ## Run Bi3Li locally
 

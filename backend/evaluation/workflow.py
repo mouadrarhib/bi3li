@@ -6,13 +6,15 @@ from contextlib import contextmanager, nullcontext
 from io import BytesIO
 from time import perf_counter
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 from PIL import Image
 from sqlalchemy import func, select
 from sqlalchemy.orm import sessionmaker
 
+from app.ai_admin.models import AIAccountPolicy, AIPolicy, AIPrice
+from app.ai_admin.service import Accounting
 from app.assistance.models import AssistanceTrigger
 from app.auth.models import User
 from app.contacts.models import Contact
@@ -29,13 +31,16 @@ from app.reply_suggestions.models import AutomaticSendActivity, ReplyPreparation
 from app.reply_suggestions.service import suggest_reply
 from app.resource_library.models import Resource, ResourceItem, VehicleModel
 from app.whatsapp.client import WhatsAppCloudClient
+from app.whatsapp.gowa_client import GoWAClient, send_message_id
+from app.whatsapp.gowa_config import GoWASettings
 from app.whatsapp.media import MediaStorage
 from app.whatsapp.models import WhatsAppAccount
 from evaluation.meter import Exchange
-from evaluation.scenarios import APPROVED, Case, Turn
+from evaluation.scenarios import APPROVED, GREETING, Case, Turn
 from tests.integration.customer_intelligence.conftest import Inbox, inbox_factory
 
 TARGET = "12025550123"
+GO_WA_SLOT = "evaluation"
 
 
 class Decisions(logging.Handler):
@@ -90,18 +95,24 @@ def timed(report: dict, name: str):
         report["timings"].setdefault(name, []).append(perf_counter() - started)
 
 
-def seed(box: Inbox, case: Case, storage: MediaStorage, images: dict) -> WhatsAppSettings:
+def seed(
+    box: Inbox, case: Case, storage: MediaStorage, images: dict, gowa_jid: str | None
+) -> WhatsAppSettings:
     other = inbox_factory(box.sessions)()
     owner = box.user_id
     phone = str(box.conversation_id.int)
     with box.sessions.begin() as db:
         account = db.scalars(select(WhatsAppAccount).filter_by(user_id=owner)).one()
         account.phone_number_id, account.waba_id = phone, "123"
+        if gowa_jid:
+            account.provider, account.gowa_jid = "gowa", gowa_jid
+            account.phone_number_id = f"gowa:{GO_WA_SLOT}-{phone}"
         contact = db.scalars(select(Contact).filter_by(user_id=owner)).one()
         contact.whatsapp_id = "12025550124" if case.fault == "wrong-target" else TARGET
+        contact.phone_number = contact.whatsapp_id
         queries.set_preparation_enabled(db, owner, case.mode != "manual")
         if case.mode == "automatic":
-            automatic_queries.set_enabled(db, owner, TARGET)
+            automatic_queries.set_enabled(db, owner, TARGET, gowa_account_id=account.id if gowa_jid else None)
         for index, name in enumerate((*case.catalog, "Private Master")):
             foreign = index == len(case.catalog)
             user = other.user_id if foreign else owner
@@ -159,10 +170,10 @@ def seed(box: Inbox, case: Case, storage: MediaStorage, images: dict) -> WhatsAp
                 user_id=owner,
                 kind="text",
                 language="fr",
-                text=APPROVED,
+                text=GREETING if case.fault == "greeting" else APPROVED,
                 visibility="customer_facing",
                 position=0,
-                automatic_use="information",
+                automatic_use="greeting" if case.fault == "greeting" else "information",
             )
         )
     return WhatsAppSettings(
@@ -211,6 +222,42 @@ class Dispatch:
             entry["result"] = "failed"
             return httpx.Response(400, json={"error": {"code": 131000, "message": "simulated"}})
         return httpx.Response(200, json={"messages": [{"id": f"wamid.{uuid4().hex}"}]})
+
+
+class GoWADispatch(Dispatch):
+    def __init__(self, case: Case, report: dict, jid: str, slot: str):
+        super().__init__(case, report)
+        self.jid, self.slot = jid, slot
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == f"/devices/{self.slot}/status":
+            result = {
+                "device_id": self.slot, "jid": self.jid,
+                "is_connected": True, "is_logged_in": True,
+            }
+        else:
+            if request.method != "POST":
+                raise ValueError("Unexpected mock request")
+            if path == "/send/message":
+                payload = json.loads(request.content)
+                entry = {"authorized": payload["phone"] == TARGET, "kind": "text",
+                         "text": payload["message"], "result": "submitted"}
+            elif path == "/send/image":
+                (item,) = [key for key, data in self.images.items() if data in request.content]
+                self.report["uploads"].append(item)
+                entry = {
+                    "authorized": f'\r\n\r\n{TARGET}\r\n'.encode() in request.content,
+                    "kind": "image", "item": item, "caption": None, "result": "submitted",
+                }
+            else:
+                raise ValueError("Unexpected mock send request")
+            self.report["dispatch"].append(entry)
+            if len(self.report["dispatch"]) == 2 and self.case.fault == "timeout":
+                entry["result"] = "uncertain"
+                raise httpx.ReadTimeout("simulated")
+            result = {"message_id": send_message_id(self.jid, UUID(request.headers["Idempotency-Key"]))}
+        return httpx.Response(200, json={"code": "SUCCESS", "results": result})
 
 
 def incoming(box: Inbox, turn: Turn, index: int, enqueue: bool):
@@ -321,11 +368,44 @@ def exercise(
     report: dict,
     *,
     extractor: type[DeepSeekExtractor] = DeepSeekExtractor,
+    whatsapp_provider: str = "meta",
 ) -> None:
     case = exchange.case
     box = inbox_factory(sessions)(conversation_id=case.key("conversation"))
-    dispatch = Dispatch(case, report)
-    settings = None if case.mode == "extraction" else seed(box, case, storage, dispatch.images)
+    gowa = None
+    gowa_jid = None
+    accounting = None
+    if whatsapp_provider == "gowa" and case.mode != "extraction":
+        # Short slot/JID derived from this synthetic conversation. The full slot must
+        # match the stored account; no deployed configuration is read.
+        slot = f"{GO_WA_SLOT}-{box.conversation_id.int}"
+        gowa_jid = f"{10**14 + box.conversation_id.int % 10**14}@s.whatsapp.net"
+        gowa = GoWASettings(
+            _env_file=None, enabled=True, outbound_enabled=True, automatic_enabled=True,
+            devices={slot: {
+                "api_key": uuid4().hex, "webhook_secret": uuid4().hex,
+                "authorized_recipient": TARGET, "auto_send_test_recipient": TARGET,
+            }},
+        )
+        with sessions.begin() as db:
+            policy = db.get(AIPolicy, 1)
+            policy.enabled = True
+            # Separate the synthetic suite's aggregate budget from the per-case
+            # owner limit. Only EvaluationTransport can book real paid calls.
+            policy.daily_limit = policy.monthly_limit = 1_000_000_000
+            db.add(AIAccountPolicy(
+                owner_id=box.user_id, daily_limit=50_000_000, monthly_limit=50_000_000
+            ))
+            if db.get(AIPrice, 1) is None:
+                db.add(AIPrice(id=1, model="deepseek-flash", cached_input=1,
+                               uncached_input=100, output=100))
+        accounting = Accounting(sessions)
+        dispatch = GoWADispatch(case, report, gowa_jid, slot)
+    else:
+        dispatch = Dispatch(case, report)
+    settings = (
+        None if case.mode == "extraction" else seed(box, case, storage, dispatch.images, gowa_jid)
+    )
     owner = {"user_id": box.user_id, "conversation_id": box.conversation_id}
     report["catalog"] = {str(case.key(f"vehicle-{i}")): name for i, name in enumerate(case.catalog)}
 
@@ -355,7 +435,14 @@ def exercise(
             transport=httpx.MockTransport(exchange), headers=headers, trust_env=False
         ) as client,
         WhatsAppCloudClient(settings, transport=httpx.MockTransport(dispatch))
-        if settings else nullcontext() as whatsapp,
+        if settings and gowa is None else nullcontext() as whatsapp,
+        patch("app.whatsapp.automatic_target.GoWASettings", return_value=gowa)
+        if gowa else nullcontext(),
+        patch("app.conversations.service.GoWASettings", return_value=gowa)
+        if gowa else nullcontext(),
+        patch("app.conversations.service.GoWAClient", side_effect=lambda *args, **kwargs:
+              GoWAClient(*args, **kwargs, transport=httpx.MockTransport(dispatch)))
+        if gowa else nullcontext(),
         patch.object(preparation, "send_prepared", observe(preparation.send_prepared, "sending")),
         patch.object(preparation, "analyze_message", observe(analyze_message, "analysis")),
         patch.object(preparation, "suggest_reply", observe(suggest_reply, "suggestion")),
@@ -372,7 +459,8 @@ def exercise(
                 2,
             )
         provider = extractor(
-            client, model="deepseek-flash", thinking="enabled", extraction_version=version
+            client, model="deepseek-flash", thinking="enabled", extraction_version=version,
+            **({"accounting": accounting} if accounting else {}),
         )
         try:
             if case.mode == "extraction":
@@ -415,7 +503,7 @@ def exercise(
                             storage,
                             {},
                             auto_transcribe=True,
-                            transport=(settings, whatsapp),
+                            transport=(settings, whatsapp) if whatsapp is not None else None,
                         )
                     with sessions() as db:
                         job = db.get(ReplyPreparation, (box.user_id, box.conversation_id))

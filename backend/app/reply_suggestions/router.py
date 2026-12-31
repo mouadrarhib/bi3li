@@ -2,7 +2,7 @@ from logging import getLogger
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
@@ -70,9 +70,15 @@ def get_automatic_sending(
     user: Annotated[UserProfile, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     settings: Annotated[WhatsAppSettings | None, Depends(automatic_transport_settings)],
+    account_id: Annotated[UUID | None, Query()] = None,
 ) -> AutomaticSendingStatus:
     response.headers.update(NO_STORE)
-    return automatic_queries.status(db, user.id, settings)
+    target = (
+        automatic_queries.owned_gowa_target(db, user.id, account_id)
+        if account_id is not None
+        else automatic_queries.configured_gowa_activation(db, user.id) or settings
+    )
+    return automatic_queries.status(db, user.id, target)
 
 
 @settings_router.patch("/automatic-sending")
@@ -82,15 +88,22 @@ def update_automatic_sending(
     user: Annotated[UserProfile, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     settings: Annotated[WhatsAppSettings | None, Depends(automatic_transport_settings)],
+    account_id: Annotated[UUID | None, Query()] = None,
 ) -> AutomaticSendingStatus:
     response.headers.update(NO_STORE)
-    recipient = settings.automatic_recipient if preference.enabled and settings else None
-    if preference.enabled and recipient is None:
-        raise HTTPException(409, "Configure an authorized test recipient first", headers=NO_STORE)
     with db.begin():
-        if not automatic_queries.set_enabled(db, user.id, recipient):
+        target = (
+            automatic_queries.owned_gowa_target(db, user.id, account_id)
+            if preference.enabled and account_id is not None else settings
+        )
+        recipient = target.automatic_recipient if preference.enabled and target else None
+        if preference.enabled and recipient is None:
+            raise HTTPException(409, "Configure an authorized test recipient first", headers=NO_STORE)
+        if not automatic_queries.set_enabled(
+            db, user.id, recipient, gowa_account_id=account_id if recipient else None
+        ):
             raise HTTPException(409, "Enable automatic reply preparation first", headers=NO_STORE)
-        status = automatic_queries.status(db, user.id, settings)
+        status = automatic_queries.status(db, user.id, target)
     logger.info("automatic_send_control user_id=%s enabled=%s", user.id, status.enabled)
     return status
 

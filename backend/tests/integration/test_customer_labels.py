@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.dependencies import get_auth_settings
-from app.auth.models import User, UserSession
+from app.auth.models import UserSession
 from app.auth.security import generate_session_token, hash_session_token
 from app.contacts.models import Contact
 from app.conversations.history_service import get_conversation, get_conversation_history
@@ -28,7 +28,6 @@ from app.db.session import get_db
 from app.labels.models import ContactLabel, CustomerLabel
 from app.labels.service import CustomerLabels
 from app.main import app
-from app.whatsapp.models import WhatsAppAccount
 
 ORIGIN = "http://testserver"
 LABELS = "/api/v1/labels"
@@ -46,40 +45,50 @@ CONVERSATIONS = "/api/v1/conversations"
 def seed_owner(sessions):
     now = datetime.now(UTC)
     token = generate_session_token()
+    owner_id = uuid4()
+    account_ids = [uuid4(), uuid4()]
     with sessions.begin() as db:
-        user = User(
-            email=f"{uuid4().hex}@example.test", full_name="Label fixture", hashed_password="!"
+        # Migration tests also seed pre-GoWA revisions. The current ORM would
+        # include provider columns that those revisions do not have yet.
+        db.execute(
+            text("""
+                INSERT INTO users (id, email, full_name, hashed_password)
+                VALUES (:id, :email, 'Label fixture', '!')
+            """),
+            {"id": owner_id, "email": f"{owner_id.hex}@example.test"},
         )
-        db.add(user)
-        db.flush()
         db.add(
             UserSession(
-                user_id=user.id,
+                user_id=owner_id,
                 token_hash=hash_session_token(token),
                 last_activity_at=now,
                 expires_at=now + timedelta(hours=1),
             )
         )
-        accounts = [
-            WhatsAppAccount(
-                user_id=user.id, phone_number_id=uuid4().hex, phone_number="0", waba_id="123"
-            )
-            for _ in range(2)
-        ]
-        contact = Contact(user_id=user.id, phone_number="12025550100", whatsapp_id="12025550100")
-        db.add_all([contact, *accounts])
+        db.execute(
+            text("""
+                INSERT INTO whatsapp_accounts (id, user_id, phone_number_id, phone_number, waba_id)
+                VALUES (:id, :owner, :phone_number_id, '0', '123')
+            """),
+            [
+                {"id": account_id, "owner": owner_id, "phone_number_id": account_id.hex}
+                for account_id in account_ids
+            ],
+        )
+        contact = Contact(user_id=owner_id, phone_number="12025550100", whatsapp_id="12025550100")
+        db.add(contact)
         db.flush()
         threads = [
-            Conversation(user_id=user.id, contact_id=contact.id, whatsapp_account_id=account.id)
-            for account in accounts
+            Conversation(user_id=owner_id, contact_id=contact.id, whatsapp_account_id=account_id)
+            for account_id in account_ids
         ]
         db.add_all(threads)
         db.flush()
         return SimpleNamespace(
-            id=user.id,
+            id=owner_id,
             contact=contact.id,
             threads={thread.id for thread in threads},
-            accounts=[account.id for account in accounts],
+            accounts=account_ids,
             headers={"Origin": ORIGIN, "Cookie": f"bi3li_session={token}"},
         )
 

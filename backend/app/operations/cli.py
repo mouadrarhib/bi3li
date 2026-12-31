@@ -31,7 +31,8 @@ def hold_after_restore() -> None:
         db.execute(text("UPDATE trusted_browsers SET revoked_at = now() WHERE revoked_at IS NULL"))
         db.execute(text("UPDATE login_challenges SET consumed_at = now() WHERE consumed_at IS NULL"))
         db.execute(text("UPDATE recovery_codes SET used_at = now() WHERE used_at IS NULL"))
-        db.execute(text("UPDATE users SET auto_send_started_at = NULL, auto_send_recipient = NULL "
+        db.execute(text("UPDATE users SET auto_send_started_at = NULL, auto_send_recipient = NULL, "
+                        "auto_send_gowa_account_id = NULL "
                         "WHERE auto_send_started_at IS NOT NULL OR auto_send_recipient IS NOT NULL"))
         db.execute(text("UPDATE ai_policy SET enabled = false, changed_at = now() WHERE id = 1"))
         db.execute(text("""

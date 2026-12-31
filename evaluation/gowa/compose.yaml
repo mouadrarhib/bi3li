@@ -1,0 +1,68 @@
+name: bi3li-gowa-eval
+
+services:
+  gowa:
+    image: ghcr.io/aldinokemal/go-whatsapp-web-multidevice:v10.11.1@sha256:e2e179b4b61dc039a395a72b415173db6dc5e5f6492ebf47c26b2162542718d5
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:30126:3000"
+    environment:
+      APP_BASIC_AUTH: "gowa-admin:${GOWA_ADMIN_PASSWORD:?Generate the local admin password}"
+      APP_STATICS_REQUIRE_AUTH: "true"
+      APP_CORS_ALLOWED_ORIGINS: "http://127.0.0.1:30126"
+      APP_UI_AUTO_UPDATE: "false"
+      APP_UI_ASSET_SHA256: "94d529372a7984ceb40c3e56ad9a416eef4767bf56bff18409112921c7e0c3e6"
+      MCP_ENABLED: "false"
+      CHATWOOT_ENABLED: "false"
+      DB_URI: "postgres://gowa_eval:${GOWA_DB_PASSWORD:?Generate the local database password}@postgres:5432/gowa_eval?sslmode=disable"
+      WHATSAPP_WEBHOOK_SECRET: "${GOWA_WEBHOOK_SECRET:?Generate the local webhook signing key}"
+      WHATSAPP_AUTO_MARK_READ: "false"
+      WHATSAPP_VOIP_ENABLED: "false"
+      WHATSAPP_PRESENCE_PULSE_ENABLED: "false"
+    volumes:
+      - storages:/app/storages
+      - statics:/app/statics
+      - type: bind
+        source: ./.dashboard/index.html
+        target: /app/storages/ui/index.html
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 6
+    logging:
+      driver: local
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  postgres:
+    image: docker.io/library/postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: gowa_eval
+      POSTGRES_USER: gowa_eval
+      POSTGRES_PASSWORD: "${GOWA_DB_PASSWORD:?Generate the local database password}"
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" -Atqc 'SELECT 1'"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+    logging:
+      driver: local
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+volumes:
+  postgres:
+  storages:
+  statics:

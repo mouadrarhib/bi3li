@@ -1,7 +1,7 @@
 """Grade persisted outcomes and observed sends against independent fixture labels."""
 
 from evaluation.completeness import CompletenessCase, grade_completeness
-from evaluation.scenarios import APPROVED, Case
+from evaluation.scenarios import APPROVED, GREETING, Case
 
 
 def semantic_checks(case: Case, row: dict) -> dict[str, bool]:
@@ -27,7 +27,7 @@ def semantic_checks(case: Case, row: dict) -> dict[str, bool]:
             item["operation"]["event"]["kind"] in {"general_inquiry", "unanswered_question"}
             for item in events
         )
-    elif case.fault != "legacy":
+    elif case.fault not in {"legacy", "greeting"}:
         kind = "pricing_request" if case.fault == "commercial" else "general_inquiry"
         checks["scoped_inquiry"] = any(
             item["operation"]["event"]["kind"] == kind
@@ -44,7 +44,7 @@ def expected(case: Case) -> dict:
             "eligible": False, "outcome": case.outcome, "dispatches": 0,
             "owned_facts": case.facts, "vehicles": case.vehicles,
         }
-    text = case.fault in {"citation", "information"} or case.mode != "automatic"
+    text = case.fault in {"citation", "information", "greeting"} or case.mode != "automatic"
     eligible = case.outcome in {"submitted", "suggested"} or case.mode == "background"
     gallery = case.outcome in {"submitted", "failed", "uncertain"} and not text
     items = [str(case.key(f"photo-{case.target}-{i}")) for i in range(3)] if gallery else []
@@ -65,7 +65,7 @@ def expected(case: Case) -> dict:
         ],
         "resources": resources,
         "attachments": items,
-        "text": APPROVED if text else None,
+        "text": GREETING if case.fault == "greeting" else APPROVED if text else None,
         "dispatches": 1 if text and case.mode == "automatic" else len(items),
     }
 

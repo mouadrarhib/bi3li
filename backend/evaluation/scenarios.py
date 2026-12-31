@@ -10,6 +10,7 @@ from evaluation.recommendations import CASES
 from tests.unit.customer_intelligence.wire import CAR, car, encode, event, fact, plan
 
 APPROVED = "Notre showroom se trouve à Rabat."
+GREETING = "Bonjour, bienvenue chez Bi3Li."
 PAIR = ("Renault Express Van", "Renault Master")
 
 
@@ -41,6 +42,7 @@ PHOTO = (Turn("Envoyez les photos du Master.", "Master", 1),)
 IMPLICIT = next(case for case in CASES if case.name == "short_implicit_darija")
 ADDRESS = (Turn("Bonjour"), Turn("Où se trouve votre showroom ?"))
 REGRESSION = (
+    Case("greeting", (Turn("Bonjour"),), fault="greeting", suite="reply"),
     Case(
         "implicit",
         (Turn(IMPLICIT.earlier[0]["text"], "إكسبريس"), Turn(IMPLICIT.text)),
@@ -285,6 +287,8 @@ def _v3(case: Case, context: dict) -> str:
             )
         elif turn == case.turns[-1]:
             items.append(claim | {"type": "event", "kind": "general_inquiry", "on": "n1"})
+    elif case.fault == "greeting":
+        pass
     elif case.fault == "withdrawal":
         items.append(
             claim
@@ -390,7 +394,7 @@ def reconstructed(case: Case, context: dict, phase: str) -> str:
         return '{"decision":'
     if case.fault in {"commercial", "comparison"}:
         return '{"decision":"human_review","action":null,"review_reply":null}'
-    if case.fault in {"citation", "information"}:
+    if case.fault in {"citation", "information", "greeting"}:
         return json.dumps(
             {
                 "decision": "send_approved_item",
@@ -398,7 +402,7 @@ def reconstructed(case: Case, context: dict, phase: str) -> str:
                     "vehicle_id": str(case.key("vehicle-1")) if case.fault == "citation" else None,
                     "vehicle_evidence": "Où" if case.fault == "citation" else None,
                     "item_id": str(case.key("address")),
-                    "use": "information",
+                    "use": "greeting" if case.fault == "greeting" else "information",
                     "language": "fr",
                 },
             }

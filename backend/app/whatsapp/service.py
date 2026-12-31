@@ -33,7 +33,7 @@ from app.whatsapp.queries import (
     insert_whatsapp_account,
     resolve_webhook_account,
 )
-from app.whatsapp.schemas import IncomingBatch, WebhookMessage, WebhookStatus
+from app.whatsapp.schemas import IncomingBatch, NormalizedInbound, WebhookMessage, WebhookStatus
 
 
 class DuplicateIncomingMessage(Exception):
@@ -176,18 +176,23 @@ def process_status_batches(db: Session, batches: list[tuple[str, IncomingBatch]]
 
 
 def persist_incoming_message(
-    db: Session, account: WhatsAppAccount, event: WebhookMessage, profile_name: str | None
+    db: Session, account: WhatsAppAccount, event: WebhookMessage | NormalizedInbound,
+    profile_name: str | None, *, contact_id: UUID | None = None, recovered: bool = False,
+    transport_metadata: dict[str, object] | None = None,
 ) -> tuple[UUID, UUID, bool]:
     user_id = account.user_id
-    contact_id = upsert_whatsapp_contact(
-        db, user_id=user_id, whatsapp_id=event.sender, profile_name=profile_name
-    )
+    if contact_id is None:
+        contact_id = upsert_whatsapp_contact(
+            db, user_id=user_id, whatsapp_id=event.sender, profile_name=profile_name
+        )
     conversation_id, created = get_or_create_conversation(
         db, user_id=user_id, account_id=account.id, contact_id=contact_id
     )
     reply_id = event.context.id if event.context else None
     reply_to_id = None
-    metadata: dict[str, object] = {}
+    metadata = dict(transport_metadata or {})
+    if recovered:
+        metadata["history_recovered"] = True
     if reply_id and reply_id != event.id:
         metadata["reply_to_whatsapp_message_id"] = reply_id
         reply_to_id = find_reply_target(
@@ -232,7 +237,10 @@ def persist_incoming_message(
                 media_type=event.type,
                 mime_type=media.mime_type,
                 filename=media.filename,
-                download_after=datetime.now(UTC) if event.type in SUPPORTED_MEDIA_TYPES else None,
+                download_after=(
+                    datetime.now(UTC) if event.type in SUPPORTED_MEDIA_TYPES
+                    and (not isinstance(event, NormalizedInbound) or media.sha256) else None
+                ),
             )
         )
     link_waiting_replies(
@@ -245,6 +253,8 @@ def persist_incoming_message(
     record_incoming_activity(
         db, user_id=user_id, conversation_id=conversation_id, timestamp=event.timestamp
     )
+    if recovered:
+        return conversation_id, message_id, created
     if message_type == "text" and analyzable_text(content):
         enqueue_intelligence(
             db, user_id=user_id, conversation_id=conversation_id, message_id=message_id

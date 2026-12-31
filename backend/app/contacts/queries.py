@@ -14,12 +14,13 @@ def get_contact_by_whatsapp_id(db: Session, *, user_id: UUID, whatsapp_id: str) 
 
 
 def upsert_whatsapp_contact(
-    db: Session, *, user_id: UUID, whatsapp_id: str, profile_name: str | None
+    db: Session, *, user_id: UUID, whatsapp_id: str, profile_name: str | None,
+    phone_number: str | None = None,
 ) -> UUID:
     statement = insert(Contact).values(
         user_id=user_id,
         whatsapp_id=whatsapp_id,
-        phone_number=whatsapp_id,
+        phone_number=whatsapp_id if phone_number is None else phone_number,
         profile_name=profile_name,
     )
     return db.execute(

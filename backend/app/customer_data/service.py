@@ -13,7 +13,7 @@ from app.commercial import models as commercial_models  # noqa: F401
 from app.contacts.models import Contact
 from app.conversations.models import Conversation, Message, MessageAttachment, MessageStatus
 from app.customer_data.models import ErasedDelivery
-from app.customer_data.queries import delivery_fingerprint
+from app.customer_data.queries import delivery_fingerprint, gowa_erasure_reference
 from app.customer_intelligence import models as intelligence_models  # noqa: F401
 from app.db.base import Base
 from app.labels import models as label_models  # noqa: F401
@@ -84,6 +84,8 @@ def subject_scopes(subject: Subject) -> Iterator[Scope]:
     yield Scope(conversation, conversation_filter)
     link = tables["contact_labels"]
     yield Scope(link, (link.c.user_id == subject.owner) & (link.c.contact_id == subject.contact))
+    aliases = tables["gowa_contact_aliases"]
+    yield Scope(aliases, (aliases.c.user_id == subject.owner) & (aliases.c.contact_id == subject.contact))
     yield Scope(contact, (contact.c.user_id == subject.owner) & (contact.c.id == subject.contact))
 
 
@@ -104,10 +106,17 @@ def subject_rows(db: Session, subject: Subject):
 
 def delivery_fingerprints(rows: dict) -> list[str]:
     accounts = {row["id"]: row["whatsapp_account_id"] for row in rows["conversations"]}
-    return sorted({
+    fingerprints = {
         delivery_fingerprint(accounts[row["conversation_id"]], row["whatsapp_message_id"])
         for row in rows["messages"] if row["direction"] == "inbound" and row["whatsapp_message_id"]
-    })
+    }
+    for row in rows["messages"]:
+        gowa = (row.get("provider_metadata") or {}).get("gowa")
+        if isinstance(gowa, dict) and isinstance(raw_id := gowa.get("id"), str):
+            fingerprints.add(delivery_fingerprint(
+                accounts[row["conversation_id"]], gowa_erasure_reference(raw_id)
+            ))
+    return sorted(fingerprints)
 
 
 def erase_rows(db: Session, subject: Subject, fingerprints: list[str]) -> None:

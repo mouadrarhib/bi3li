@@ -1,16 +1,17 @@
 import asyncio
 from base64 import b64encode
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from logging import getLogger
 
 from fastapi import FastAPI
 from pydantic import ValidationError
+from pydantic_settings import SettingsError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.conversations.models import MessageAttachment
+from app.conversations.models import Message, MessageAttachment
 from app.core.config import MediaSettings, WhatsAppSettings
 from app.db.session import get_session_factory
 from app.operations.telemetry import Heartbeat
@@ -18,6 +19,8 @@ from app.realtime.schemas import ConversationEvent, ConversationEventData
 from app.realtime.service import event_transaction
 from app.transcription.queries import enqueue_transcription
 from app.whatsapp.client import WhatsAppAPIError, WhatsAppCloudClient
+from app.whatsapp.gowa_client import GoWAClient, GoWAConnectionError
+from app.whatsapp.gowa_config import GoWASettings
 from app.whatsapp.media import (
     InvalidMedia,
     MediaQuotaExceeded,
@@ -27,32 +30,41 @@ from app.whatsapp.media import (
     safe_filename,
     validate_content,
 )
-from app.whatsapp.media_queries import claim_download
+from app.whatsapp.media_queries import attachment_account, claim_download
+from app.whatsapp.provider import MediaProvider
+from app.whatsapp.schemas import ResolvedMedia
 
 MAX_ATTEMPTS = 5
 logger = getLogger(__name__)
 
 
 def _run_job(
-    client: WhatsAppCloudClient,
-    settings: WhatsAppSettings,
+    client: WhatsAppCloudClient | None,
+    settings: WhatsAppSettings | None,
     storage: MediaStorage,
     auto_transcribe: bool,
+    gowa: GoWASettings | None = None,
 ) -> bool:
     factory = get_session_factory()
     with factory() as db:
-        return download_next(db, client, settings, storage, auto_transcribe=auto_transcribe)
+        worked = False
+        if client is not None and settings is not None:
+            worked = download_next(db, client, settings, storage, auto_transcribe=auto_transcribe)
+        if gowa is not None:
+            return download_next(db, None, None, storage, auto_transcribe=auto_transcribe, gowa=gowa) or worked
+        return worked
 
 
 async def _run_worker(
-    stop: asyncio.Event, settings: WhatsAppSettings, storage: MediaStorage, auto_transcribe: bool
+    stop: asyncio.Event, settings: WhatsAppSettings | None, storage: MediaStorage,
+    auto_transcribe: bool, gowa: GoWASettings | None,
 ) -> None:
     heartbeat = Heartbeat("media")
-    with WhatsAppCloudClient(settings) as client:
+    with (WhatsAppCloudClient(settings) if settings is not None else nullcontext()) as client:
         while not stop.is_set():
             try:
                 worked = await asyncio.to_thread(
-                    _run_job, client, settings, storage, auto_transcribe
+                    _run_job, client, settings, storage, auto_transcribe, gowa
                 )
             except (SQLAlchemyError, ValidationError, OSError):
                 logger.warning("WhatsApp media queue unavailable")
@@ -70,6 +82,17 @@ async def _run_worker(
 async def media_worker_lifespan(_app: FastAPI, *, auto_transcribe: bool = False):
     try:
         settings = WhatsAppSettings()
+    except (ValidationError, SettingsError):
+        settings = None
+    try:
+        config = GoWASettings()
+        gowa = config if config.enabled and config.devices else None
+    except (ValidationError, SettingsError):
+        gowa = None
+    if settings is None and gowa is None:
+        yield
+        return
+    try:
         media_settings = MediaSettings()
         storage = MediaStorage(
             media_settings.directory, ffprobe=media_settings.ffprobe, policy=media_settings
@@ -78,7 +101,7 @@ async def media_worker_lifespan(_app: FastAPI, *, auto_transcribe: bool = False)
         yield
         return
     stop = asyncio.Event()
-    task = asyncio.create_task(_run_worker(stop, settings, storage, auto_transcribe))
+    task = asyncio.create_task(_run_worker(stop, settings, storage, auto_transcribe, gowa))
     try:
         yield
     finally:
@@ -88,30 +111,39 @@ async def media_worker_lifespan(_app: FastAPI, *, auto_transcribe: bool = False)
 
 def download_next(
     db: Session,
-    client: WhatsAppCloudClient,
-    settings: WhatsAppSettings,
+    client: WhatsAppCloudClient | None,
+    settings: WhatsAppSettings | None,
     storage: MediaStorage,
     *,
     auto_transcribe: bool = False,
+    gowa: GoWASettings | None = None,
 ) -> bool:
     with event_transaction(db) as events:
+        if gowa is None:
+            assert settings is not None
+            selection = {"waba_id": settings.waba_id, "phone_number_id": settings.phone_number_id}
+        else:
+            selection = {"gowa_slots": tuple(gowa.devices)}
+            if not selection["gowa_slots"]:
+                return False
         job = claim_download(
-            db,
-            now=datetime.now(UTC),
-            waba_id=settings.waba_id,
-            phone_number_id=settings.phone_number_id,
+            db, now=datetime.now(UTC), **selection,
         )
         if job is None:
             return False
         attachment, message = job
         attachment.download_attempts += 1
         try:
-            _download(client, storage, attachment)
+            if gowa is None:
+                assert client is not None
+                _download(client, storage, attachment)
+            else:
+                _download_gowa(db, gowa, storage, attachment, message)
         except MediaQuotaExceeded:
             attachment.download_attempts -= 1
             attachment.download_after = datetime.now(UTC) + timedelta(minutes=5)
             return True
-        except (OSError, WhatsAppAPIError):
+        except (OSError, WhatsAppAPIError, GoWAConnectionError):
             if attachment.download_attempts < MAX_ATTEMPTS:
                 attachment.download_after = datetime.now(UTC) + timedelta(
                     seconds=15 * 2 ** (attachment.download_attempts - 1)
@@ -127,6 +159,7 @@ def download_next(
                 and attachment.media_type == "audio"
                 and isinstance(metadata, dict)
                 and metadata.get("voice") is True
+                and not (message.provider_metadata or {}).get("history_recovered")
             ):
                 enqueue_transcription(db, attachment)
         attachment.download_after = None
@@ -149,8 +182,48 @@ def _download(
         raise InvalidMedia("Document files are not enabled.")
     if attachment.media_id is None:
         raise InvalidMedia("Missing provider media ID.")
-    # Resolve the short-lived URL again on every attempt, including after an expired URL.
-    location = client.media_location(attachment.media_id)
+    _store_download(client, storage, attachment, client.media_location(attachment.media_id))
+
+
+def _download_gowa(
+    db: Session, settings: GoWASettings, storage: MediaStorage, attachment: MessageAttachment,
+    message: Message,
+) -> None:
+    metadata = message.provider_metadata or {}
+    details = metadata.get("gowa")
+    media = metadata.get("media")
+    if not isinstance(details, dict) or not isinstance(media, dict) or not attachment.mime_type:
+        raise InvalidMedia("Missing authenticated GoWA media metadata.")
+    raw_id, chat, size = (details.get(field) for field in ("id", "chat", "size"))
+    digest = media.get("sha256")
+    mime = mime_base(attachment.mime_type)
+    spec = get_format(mime)
+    if (
+        not isinstance(raw_id, str) or not isinstance(chat, str) or raw_id != attachment.media_id
+        or not isinstance(digest, str) or type(size) is not int or not 0 < size <= spec.limit
+        or spec.type != attachment.media_type or not storage.allows(mime)
+    ):
+        raise InvalidMedia("Invalid GoWA media metadata.")
+    if size > storage.remaining_capacity():
+        raise MediaQuotaExceeded("Private media capacity reached.")
+    account = attachment_account(db, message)
+    if account is None or account.provider != "gowa" or not account.gowa_jid:
+        raise InvalidMedia("GoWA media account is unavailable.")
+    slot = account.phone_number_id.removeprefix("gowa:")
+    device = settings.devices.get(slot)
+    if device is None:
+        raise GoWAConnectionError
+    with GoWAClient(settings.base_url, slot, device, jid=account.gowa_jid) as client:
+        location = client.media_location(
+            raw_id, chat, media_type=attachment.media_type, mime=mime, size=size, digest=digest,
+        )
+        _store_download(client, storage, attachment, location)
+
+
+def _store_download(
+    client: MediaProvider, storage: MediaStorage, attachment: MessageAttachment,
+    location: ResolvedMedia,
+) -> None:
     mime = mime_base(location.mime_type)
     spec = get_format(mime)
     if spec.type != attachment.media_type or location.file_size > spec.limit:

@@ -1,9 +1,11 @@
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+from pydantic import ValidationError
+from pydantic_settings import SettingsError
 from sqlalchemy.orm import Session
 
 from app.conversations.models import Message, MessageAttachment, MessageStatus
@@ -34,10 +36,18 @@ from app.realtime.service import EventBatch, event_transaction
 from app.reply_suggestions.automatic_queries import stop_for_failed_delivery
 from app.resource_library.models import MessageResourceItem
 from app.resource_library.service import lock_shareable_file, verify_shareable_text
-from app.whatsapp.client import WhatsAppAPIError, WhatsAppCloudClient
+from app.whatsapp.automatic_target import (
+    AutomaticSettings,
+    GoWAAutomaticTarget,
+    gowa_automatic_target,
+)
+from app.whatsapp.client import WhatsAppAPIError
+from app.whatsapp.gowa_client import GoWAClient, provider_message_id, send_message_id
+from app.whatsapp.gowa_config import GoWASettings
 from app.whatsapp.media import MediaFile, MediaStorage
 from app.whatsapp.media_queries import owned_attachment
 from app.whatsapp.models import WhatsAppAccount
+from app.whatsapp.provider import MessagingProvider
 from app.whatsapp.schemas import DELIVERY_STATUSES, WebhookStatus
 
 STATUS_ORDER = {"pending": 0, "sent": 1, "failed": 2, "delivered": 3, "read": 4}
@@ -100,8 +110,8 @@ def _replay(
 
 def send_text(
     db: Session,
-    client: WhatsAppCloudClient,
-    settings: WhatsAppSettings,
+    client: MessagingProvider | None,
+    settings: AutomaticSettings | None,
     *,
     user_id: UUID,
     conversation_id: UUID,
@@ -127,8 +137,8 @@ def send_text(
 
 def send_attachment(
     db: Session,
-    client: WhatsAppCloudClient,
-    settings: WhatsAppSettings,
+    client: MessagingProvider | None,
+    settings: AutomaticSettings | None,
     storage: MediaStorage,
     *,
     user_id: UUID,
@@ -152,8 +162,8 @@ def send_attachment(
 
 def send_resource_attachment(
     db: Session,
-    client: WhatsAppCloudClient,
-    settings: WhatsAppSettings,
+    client: MessagingProvider | None,
+    settings: AutomaticSettings | None,
     storage: MediaStorage,
     *,
     user_id: UUID,
@@ -182,8 +192,8 @@ def send_resource_attachment(
 
 def _send_outgoing(
     db: Session,
-    client: WhatsAppCloudClient,
-    settings: WhatsAppSettings,
+    client: MessagingProvider | None,
+    settings: AutomaticSettings | None,
     *,
     user_id: UUID,
     conversation_id: UUID,
@@ -211,6 +221,7 @@ def _send_outgoing(
             "voice": media.voice,
         }
     attachment_id = None
+    gowa = None
     scope = {"user_id": user_id, "conversation_id": conversation_id}
     with event_transaction(db) as events:
         if dispatch_guard is not None:
@@ -229,8 +240,30 @@ def _send_outgoing(
         require_dispatch_clearance(db)
 
         account, contact = target
-        if (
-            not account.is_active
+        if not account.is_active:
+            raise OutgoingMessageForbidden
+        if account.provider == "gowa":
+            try:
+                config = GoWASettings()
+            except (ValidationError, SettingsError):
+                raise OutgoingMessageForbidden from None
+            slot = account.phone_number_id.removeprefix("gowa:")
+            device = config.devices.get(slot)
+            if (
+                not config.enabled or not config.outbound_enabled or device is None
+                or not account.gowa_jid or not device.authorized_recipient
+                or contact.phone_number != device.authorized_recipient
+            ):
+                raise OutgoingMessageForbidden
+            if (dispatch_guard is not None or automatic_send_id is not None) and (
+                dispatch_guard is None
+                or not isinstance(settings, GoWAAutomaticTarget)
+                or gowa_automatic_target(account, config) != settings
+            ):
+                raise OutgoingMessageForbidden
+            gowa = (config.base_url, slot, device, account.gowa_jid, device.authorized_recipient)
+        elif (
+            client is None or not isinstance(settings, WhatsAppSettings)
             or account.waba_id != settings.waba_id
             or account.phone_number_id != settings.phone_number_id
             or contact.whatsapp_id != settings.authorized_recipient
@@ -267,6 +300,10 @@ def _send_outgoing(
                 raise IdempotencyConflict
             return _replay(existing, content, message_type, signature), False
         message_id = message.id
+        if gowa is not None:
+            raw_id = send_message_id(gowa[3], message_id)
+            message.whatsapp_message_id = provider_message_id(account.id, contact.whatsapp_id, raw_id)
+            message.provider_metadata = (message.provider_metadata or {}) | {"gowa": {"id": raw_id}}
         source_ids = (resource_item_id,) if resource_item_id is not None else resource_text_ids
         for source_id in source_ids:
             db.add(
@@ -331,24 +368,31 @@ def _send_outgoing(
                 destination.hardlink_to(media.path)
 
     # The durable reservation is committed before the request leaves the process.
-    uploading = media is not None
+    uploading = media is not None and gowa is None
     try:
-        if media is not None and storage is not None and attachment_id is not None:
-            stored = replace(media, path=storage.path(attachment_id))
-            media_id = client.upload_media(stored)
-            with db.begin():
-                attachment = owned_attachment(db, user_id=user_id, attachment_id=attachment_id)
-                if attachment is None:
-                    raise OSError("Stored attachment is no longer available.")
-                attachment.media_id = media_id
-            uploading = False
-            with _dispatch(db, dispatch_guard):
-                provider_id = client.send_media(
-                    stored, media_id, caption=content, message_id=message_id
-                )
-        else:
-            with _dispatch(db, dispatch_guard):
-                provider_id = client.send_text(content or "", message_id=message_id)
+        transport = (
+            GoWAClient(*gowa[:3], jid=gowa[3], recipient=gowa[4])
+            if gowa is not None else nullcontext(client)
+        )
+        with transport as provider:
+            assert provider is not None
+            if media is not None and storage is not None and attachment_id is not None:
+                stored = replace(media, path=storage.path(attachment_id))
+                media_id = provider.upload_media(stored)
+                if media_id is not None:
+                    with db.begin():
+                        attachment = owned_attachment(db, user_id=user_id, attachment_id=attachment_id)
+                        if attachment is None:
+                            raise OSError("Stored attachment is no longer available.")
+                        attachment.media_id = media_id
+                uploading = False
+                with _dispatch(db, dispatch_guard):
+                    provider_id = provider.send_media(
+                        stored, media_id, caption=content, message_id=message_id
+                    )
+            else:
+                with _dispatch(db, dispatch_guard):
+                    provider_id = provider.send_text(content or "", message_id=message_id)
     except (WhatsAppAPIError, OSError, AutomaticDispatchBlocked) as error:
         cancelled = isinstance(error, AutomaticDispatchBlocked)
         with event_transaction(db) as events:

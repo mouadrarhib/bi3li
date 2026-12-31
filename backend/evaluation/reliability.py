@@ -63,6 +63,7 @@ def main() -> int:
         default="all",
     )
     parser.add_argument("--case", action="append")
+    parser.add_argument("--provider", choices=["meta", "gowa"], default="meta")
     parser.add_argument("--grouped", action="store_true", help="Offline grouped V3 fixtures only")
     args = parser.parse_args()
     if args.grouped and not args.offline:
@@ -111,6 +112,8 @@ def main() -> int:
             parser.error("Unknown or unavailable case for this suite/mode.")
     if not cases:
         parser.error("Empty suite")
+    if args.provider == "gowa" and any(c.fault == "partial" for c in cases):
+        parser.error("Select cases other than Meta-only 'partial'; GoWA HTTP faults are ambiguous.")
     if args.replay:
         for case in cases:
             tape = tapes.get(case.name, {})
@@ -149,6 +152,7 @@ def main() -> int:
                 if case in COMPLETENESS_REGRESSION
                 else "regression",
                 raw_control=args.raw_control,
+                whatsapp_provider=args.provider,
                 origin=origin,
                 attempt=args.attempt,
                 **specification(case),
@@ -174,6 +178,7 @@ def main() -> int:
                     headers,
                     row,
                     extractor=GroupedExtractor if args.grouped else DeepSeekExtractor,
+                    whatsapp_provider=args.provider,
                 )
                 if tape and len(row["calls"]) != len(tape["calls"]):
                     raise ValueError("Recording length mismatch")

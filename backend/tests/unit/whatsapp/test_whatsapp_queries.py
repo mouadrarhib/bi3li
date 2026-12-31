@@ -44,7 +44,9 @@ def test_webhook_account_lookup_requires_both_meta_ids_and_active_owner() -> Non
     assert "whatsapp_accounts.phone_number_id = " in sql
     assert "users.is_active IS true" in sql
     assert "whatsapp_accounts.is_active IS true" in sql
-    assert statement.compile().params == {"waba_id_1": "123", "phone_number_id_1": "456"}
+    assert statement.compile().params == {
+        "provider_1": "meta", "waba_id_1": "123", "phone_number_id_1": "456",
+    }
 
 
 def test_reply_queries_are_scoped_to_owner_and_conversation() -> None:

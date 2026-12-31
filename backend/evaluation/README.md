@@ -49,6 +49,15 @@ when authorized synthetic speech is available, test the existing transcription
 pipeline separately against its reference transcript. Do not count transcript
 fixtures as speech recognition results.
 
+Use `--provider gowa` to run selected reply or gallery scenarios with the real
+GoWA adapter over a simulated transport in disposable PostgreSQL. Prepare a
+GoWA report and run `--provider meta --replay <report>` to compare using the same
+completions. The Meta-only `partial` fixture is excluded from GoWA comparisons:
+an ordinary GoWA HTTP send error does not prove rejection. The provider
+integration tests separately exercise signed intake, replay and voice
+download/transcription scheduling. See the
+[GoWA automation report](../../evaluation/gowa/automation-evaluation.md).
+
 ### Authorized DeepSeek runs only
 
 Use `DEEPSEEK_MODEL=deepseek-flash` and `DEEPSEEK_API_KEY` in the local backend

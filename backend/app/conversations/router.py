@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import nullcontext
 from typing import Annotated
 from uuid import UUID
 
@@ -18,6 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse
 from fastapi.routing import APIRoute
 from pydantic import ValidationError
+from pydantic_settings import SettingsError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -60,6 +62,7 @@ from app.db.session import get_db
 from app.operations.dispatch import RecoveryDispatchBlocked
 from app.resource_library.service import LibraryNotFound
 from app.whatsapp.client import WhatsAppCloudClient
+from app.whatsapp.gowa_config import GoWASettings
 from app.whatsapp.media import (
     MAX_MULTIPART_BYTES,
     InvalidMedia,
@@ -163,14 +166,21 @@ class MessageRoute(APIRoute):
 router = APIRouter(prefix="/api/v1/conversations", tags=["conversations"], route_class=MessageRoute)
 
 
-def get_send_settings() -> WhatsAppSettings:
+def get_send_settings() -> WhatsAppSettings | None:
     try:
         settings = WhatsAppSettings()
     except ValidationError:
-        raise HTTPException(503, "WhatsApp sending unavailable", headers=NO_STORE) from None
-    if not settings.outbound_enabled:
-        raise HTTPException(503, "WhatsApp sending is disabled", headers=NO_STORE)
-    return settings
+        settings = None
+    if settings is not None and settings.outbound_enabled:
+        return settings
+    try:
+        gowa = GoWASettings()
+        if gowa.enabled and gowa.outbound_enabled:
+            return None
+    except (ValidationError, SettingsError):
+        pass
+    detail = "WhatsApp sending is disabled" if settings is not None else "WhatsApp sending unavailable"
+    raise HTTPException(503, detail, headers=NO_STORE)
 
 
 @router.get("")
@@ -240,10 +250,10 @@ def send_message(
     response: Response,
     user: Annotated[UserProfile, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
-    settings: Annotated[WhatsAppSettings, Depends(get_send_settings)],
+    settings: Annotated[WhatsAppSettings | None, Depends(get_send_settings)],
     key: Annotated[UUID, Header(alias="Idempotency-Key")],
 ) -> OutgoingMessage:
-    with WhatsAppCloudClient(settings) as client:
+    with (WhatsAppCloudClient(settings) if settings is not None else nullcontext()) as client:
         message, created = send_text(
             db,
             client,
@@ -277,7 +287,7 @@ def send_media_message(
     response: Response,
     user: Annotated[UserProfile, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
-    settings: Annotated[WhatsAppSettings, Depends(get_send_settings)],
+    settings: Annotated[WhatsAppSettings | None, Depends(get_send_settings)],
     storage: Annotated[MediaStorage, Depends(get_media_storage)],
     key: Annotated[UUID, Header(alias="Idempotency-Key")],
     file: Annotated[UploadFile, File()],
@@ -298,7 +308,7 @@ def send_media_message(
                 raise InvalidMedia("Captions cannot contain null characters.")
             if caption is not None and media.type == "audio":
                 raise InvalidMedia("Captions are only supported for images, videos and documents.")
-            with WhatsAppCloudClient(settings) as client:
+            with (WhatsAppCloudClient(settings) if settings is not None else nullcontext()) as client:
                 message, created = send_attachment(
                     db,
                     client,
@@ -336,12 +346,12 @@ def send_saved_resource(
     response: Response,
     user: Annotated[UserProfile, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
-    settings: Annotated[WhatsAppSettings, Depends(get_send_settings)],
+    settings: Annotated[WhatsAppSettings | None, Depends(get_send_settings)],
     storage: Annotated[MediaStorage, Depends(get_media_storage)],
     key: Annotated[UUID, Header(alias="Idempotency-Key")],
 ) -> OutgoingMessage:
     try:
-        with WhatsAppCloudClient(settings) as client:
+        with (WhatsAppCloudClient(settings) if settings is not None else nullcontext()) as client:
             message, created = send_resource_attachment(
                 db,
                 client,

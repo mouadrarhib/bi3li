@@ -4,13 +4,17 @@ import sys
 import warnings
 
 from pydantic import TypeAdapter, ValidationError
+from pydantic_settings import SettingsError
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.auth.schemas import AdminCredentials, NormalizedEmail
 from app.auth.service import DuplicateEmailError, create_admin
-from app.core.config import WhatsAppSettings
+from app.core.config import WhatsAppSettings, normalize_international_number
 from app.db.session import get_session_factory
 from app.whatsapp.client import WhatsAppAPIError, WhatsAppCloudClient
+from app.whatsapp.gowa_client import GoWAConnectionError
+from app.whatsapp.gowa_config import GoWASettings, SlotID
+from app.whatsapp.gowa_service import associate_gowa
 from app.whatsapp.service import WhatsAppAssociationError, associate_account, check_connection
 
 
@@ -134,6 +138,31 @@ def run_associate_whatsapp(email: str) -> int:
     return 0
 
 
+def run_associate_gowa(email: str, slot: str, number: str) -> int:
+    try:
+        email = TypeAdapter(NormalizedEmail).validate_python(email)
+        slot = TypeAdapter(SlotID).validate_python(slot)
+        number = normalize_international_number(number)
+        settings = GoWASettings()
+        if not settings.enabled or slot not in settings.devices:
+            raise ValueError
+    except (ValidationError, SettingsError, ValueError):
+        print("Invalid or disabled GoWA configuration or association inputs.", file=sys.stderr)
+        return 1
+    try:
+        if input(f"Associate the already-linked GoWA slot {slot} with {email}? Type yes: ") != "yes":
+            return 1
+        with get_session_factory()() as db:
+            associate_gowa(db, settings, slot=slot, email=email, number=number)
+    except (EOFError, KeyboardInterrupt):
+        return 1
+    except (GoWAConnectionError, WhatsAppAPIError, WhatsAppAssociationError, SQLAlchemyError):
+        print("GoWA association failed: check the slot, expected phone, owner and database.", file=sys.stderr)
+        return 1
+    print("Existing GoWA account associated. No pairing or sending was performed.")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Bi3Li local administration")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -142,6 +171,10 @@ def main() -> int:
     commands.add_parser("check-whatsapp")
     associate = commands.add_parser("associate-whatsapp")
     associate.add_argument("--email", required=True, help="Email of the existing user")
+    gowa = commands.add_parser("associate-gowa")
+    gowa.add_argument("--email", required=True)
+    gowa.add_argument("--slot", required=True)
+    gowa.add_argument("--number", required=True, help="Expected number already paired to this slot")
     args = parser.parse_args()
     if args.command == "create-admin":
         return run_create_admin()
@@ -149,6 +182,8 @@ def main() -> int:
         return run_create_admin(is_admin=False)
     if args.command == "check-whatsapp":
         return run_check_whatsapp()
+    if args.command == "associate-gowa":
+        return run_associate_gowa(args.email, args.slot, args.number)
     return run_associate_whatsapp(args.email)
 
 

@@ -19,7 +19,6 @@ from app.conversations.service import (
     send_resource_attachment,
     send_text,
 )
-from app.core.config import WhatsAppSettings
 from app.customer_intelligence.persistence import PersistentConversationAnalysis
 from app.operations.dispatch import RecoveryDispatchBlocked
 from app.reply_suggestions import automatic_queries as queries
@@ -28,8 +27,9 @@ from app.reply_suggestions.service import contextual_vehicle_evidence, needs_hum
 from app.resource_library.queries import catalog_vehicles, lock_shareable_items
 from app.resource_library.schemas import CatalogResource, ItemView
 from app.resource_library.service import LibraryNotFound, ResourceLibrary
-from app.whatsapp.client import WhatsAppCloudClient
+from app.whatsapp.automatic_target import AutomaticSettings, GoWAAutomaticTarget
 from app.whatsapp.media import InvalidMedia, MediaStorage
+from app.whatsapp.provider import MessagingProvider
 
 logger = getLogger("uvicorn.error.bi3li.automatic_sending")
 
@@ -47,7 +47,7 @@ class AutomaticCandidate:
 
 def prepared_activation(
     sessions: sessionmaker[Session],
-    settings: WhatsAppSettings,
+    settings: AutomaticSettings,
     *,
     user_id: UUID,
     conversation_id: UUID,
@@ -72,8 +72,8 @@ def record_withdrawal(
 
 def send_prepared(
     sessions: sessionmaker[Session],
-    client: WhatsAppCloudClient,
-    settings: WhatsAppSettings,
+    client: MessagingProvider | None,
+    settings: AutomaticSettings,
     storage: MediaStorage,
     candidate: AutomaticCandidate,
     result: SuggestedReply,
@@ -87,7 +87,11 @@ def send_prepared(
     photos = result._automatic_photos
     catalog_send = result._catalog_send
     with sessions.begin() as db:
-        if candidate.ai_queued_at is not None and not allow_automatic_dispatch(db, user_id, candidate.ai_queued_at):
+        if isinstance(settings, GoWAAutomaticTarget) and candidate.ai_queued_at is None:
+            return
+        if candidate.ai_queued_at is not None and not allow_automatic_dispatch(
+            db, user_id, candidate.ai_queued_at
+        ):
             return
         if queries.activation(db, user_id, settings) != candidate.started:
             logger.info("automatic_send source_message_id=%s outcome=stopped", source_id)
@@ -112,7 +116,9 @@ def send_prepared(
             raise AutomaticDispatchBlocked("consent_withdrawn")
         if lock_inbound_version(db, **scope) != candidate.read_version:
             raise AutomaticDispatchBlocked("outdated")
-        if candidate.ai_queued_at is not None and not allow_automatic_dispatch(db, user_id, candidate.ai_queued_at):
+        if candidate.ai_queued_at is not None and not allow_automatic_dispatch(
+            db, user_id, candidate.ai_queued_at
+        ):
             raise AutomaticDispatchBlocked("stopped")
         if not queries.matches_test_target(db, user_id, conversation_id, settings):
             raise AutomaticDispatchBlocked("unauthorized")
