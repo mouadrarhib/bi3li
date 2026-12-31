@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { CaretDownIcon, ChatsCircleIcon, CheckIcon, MagnifyingGlassIcon, TagIcon } from "@phosphor-icons/react";
-import { Link, useLocation } from "react-router";
+import { Link } from "react-router";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Spinner } from "../../components/ui/Spinner";
@@ -82,7 +82,6 @@ export function ConversationList(props: ListProps) {
     catalog, onLabelFilter, onManageLabels,
   } = props;
   const scroll = useRef<HTMLDivElement>(null);
-  const location = useLocation();
   const position = useRef(0);
   const filterKey = JSON.stringify(filters);
   const previousFilter = useRef(filterKey);
@@ -170,7 +169,8 @@ export function ConversationList(props: ListProps) {
         <ul className="inbox-threads">
           {conversations?.map((item) => (
             <li key={item.id}>
-              <Link className="inbox-thread" to={{ pathname: `/conversations/${item.id}`, search: location.search }}
+              <Link className="inbox-thread" to={{ pathname: `/conversations/${item.id}`,
+                search: filters.label ? `?${new URLSearchParams({ label_id: filters.label })}` : "" }}
                 data-unread={item.unread > 0}
                 aria-current={item.id === activeId ? "page" : undefined}>
                 <ContactAvatar name={item.contact.name} />

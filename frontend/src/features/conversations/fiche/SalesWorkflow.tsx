@@ -29,7 +29,7 @@ function localDate(value: string | null) {
   return local.toISOString().slice(0, 16);
 }
 
-type Props = { data: Fiche; reload: () => void; onError: (error: unknown) => void };
+type Props = { data: Fiche; reload: () => void; onError: (error: unknown) => void; targetId?: string };
 type EditorProps = Props & { initial: SalesEntry; id: string | null; done: () => void };
 
 function Editor({ data, initial, id, reload, onError, done }: EditorProps) {
@@ -131,14 +131,14 @@ function Editor({ data, initial, id, reload, onError, done }: EditorProps) {
   </form>;
 }
 
-function RecordRow({ record, data, onEdit, editing }: {
-  record: SalesRecord; data: Fiche; onEdit: () => void; editing: boolean;
+function RecordRow({ record, data, onEdit, editing, targeted }: {
+  record: SalesRecord; data: Fiche; onEdit: () => void; editing: boolean; targeted: boolean;
 }) {
   const { entry } = record;
   const index = data.opportunities.findIndex((project) => project.id === entry.opportunity_id);
   const blocked = entry.kind === "task" && entry.action === "callback" && active(entry.status)
     && data.sales?.callback_permission !== true;
-  return <li className="fiche-sales-record">
+  return <li className="fiche-sales-record" data-action-target={targeted ? "" : undefined}>
     <div className="fiche-sales-heading">
       <div><strong dir="auto">{entry.title}</strong>
         <small>{statusLabels[entry.status]}{entry.kind === "task" && ` · ${actionLabels[entry.action]}`}
@@ -181,6 +181,7 @@ export function SalesWorkflow(props: Props) {
         {!records.length && <p className="fiche-muted">{tasks ? "Aucune action enregistrée." : "Aucun document suivi."}</p>}
         {records.length > 0 && <ul className="fiche-sales-list">
           {records.map((record) => <RecordRow key={record.id} record={record} data={data} editing={Boolean(editing)}
+            targeted={record.id === props.targetId}
             onEdit={() => setEditing({ entry: record.entry, id: record.id })} />)}
         </ul>}
         {editing?.entry.kind === kind && <Editor key={editing.id ?? kind} {...props} initial={editing.entry}

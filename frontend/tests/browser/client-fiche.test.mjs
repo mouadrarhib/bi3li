@@ -12,7 +12,252 @@ const id = (n) => `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`;
 const first = id(101), second = id(102), sourceId = id(103), accountId = id(104);
 const at = "2026-01-07T12:00:00Z";
 const account = { id: accountId, phone_number: "+12025550100", display_name: "Ventes", is_active: true };
+const queueModel = id(301), queueLabel = id(302), queueTask = id(303);
 const source = { message_id: sourceId, part: "text", revision: 1, excerpt: "J’habite à Rabat.", timestamp: at, speaker: "customer", mode: "explicit" };
+
+test("Notifications update live and preserve a draft and Client Fiche edit", async (t) => {
+  const { page, dialog, notify, reconnect, records, sends, messageReads } =
+    await inbox(t, { width: 390, notifications: true });
+  const bell = page.getByRole("button", { name: "Notifications", exact: true });
+  const center = page.getByRole("dialog", { name: "Notifications", exact: true });
+  const draft = page.getByRole("textbox", { name: "Message", exact: true });
+  const count = (text) => center.getByText(text, { exact: true }).waitFor();
+  await draft.fill("Mon brouillon reste disponible.");
+  await bell.click();
+  await center.getByText("Rappel bloqué · Autorisation refusée").waitFor();
+  await count("1 non lue");
+  await center.getByRole("button", { name: "Marquer lue", exact: true }).click();
+  await count("0 non lues");
+  await center.getByRole("button", { name: "Non lues", exact: true }).click();
+  await center.getByText("Aucune notification non lue.").waitFor();
+  await center.getByRole("button", { name: "Toutes", exact: true }).click();
+  await center.getByRole("button", { name: "Marquer non lue", exact: true }).click();
+  await count("1 non lue");
+  await center.getByRole("button", { name: "Tout marquer comme lu" }).click();
+  await count("0 non lues");
+  assert.equal(records.get(first).sales.records[0].entry.status, "scheduled");
+  notify(1);
+  await count("1 non lue");
+  await center.getByRole("link", { name: /Rappel de financement/ }).click();
+  await dialog.locator("[data-action-target]").getByRole("button", { name: "Modifier : Rappel de financement" }).click();
+  const edit = dialog.getByRole("form", { name: "Modifier une action" });
+  const notes = edit.getByRole("textbox", { name: /Notes/ });
+  await notes.fill("Édition locale");
+  const readsBeforeNotification = messageReads.length;
+  const refresh = page.waitForResponse((response) => response.url().endsWith("/api/v1/notifications/unread"));
+  notify(2);
+  await refresh;
+  assert.equal(await notes.inputValue(), "Édition locale");
+  assert.equal(messageReads.length, readsBeforeNotification);
+  await edit.getByRole("button", { name: "Fermer l’édition" }).click();
+  await dialog.getByRole("button", { name: "Fermer le dossier" }).click();
+  assert.equal(await draft.inputValue(), "Mon brouillon reste disponible.");
+  await page.getByRole("button", { name: "Retour aux notifications" }).click();
+  await count("2 non lues");
+  reconnect();
+  notify(3, false);
+  await count("3 non lues");
+  await center.getByRole("button", { name: "Fermer les notifications" }).click();
+  assert.equal(await draft.inputValue(), "Mon brouillon reste disponible.");
+  assert.deepEqual(sends, []);
+});
+
+for (const width of [360, 390, 430, 768, 1440]) {
+  for (const theme of ["light", "dark"]) {
+    test(`Notifications fit ${width}px in ${theme} mode`, async (t) => {
+      const { page } = await inbox(t, { width, theme, notifications: true });
+      const bell = page.getByRole("button", { name: "Notifications", exact: true });
+      const target = await bell.boundingBox();
+      assert.ok(target && target.height >= 44 && target.width >= 44);
+      await bell.click();
+      const center = page.getByRole("dialog", { name: "Notifications", exact: true });
+      await center.getByText("Rappel de financement", { exact: true }).waitFor();
+      const layout = await center.evaluate((element) => ({
+        width: globalThis.document.documentElement.scrollWidth,
+        left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right,
+        dialogWidth: element.scrollWidth, dialogClientWidth: element.clientWidth,
+      }));
+      assert.equal(layout.width, width);
+      assert.ok(layout.left >= 0 && layout.right <= width);
+      assert.equal(layout.dialogWidth, layout.dialogClientWidth);
+      const screenshotDir = env.BI3LI_NOTIFICATION_SCREENSHOTS;
+      if (screenshotDir && (width === 390 || width === 1440)) {
+        await mkdir(screenshotDir, { recursive: true });
+        await page.evaluate(() => globalThis.document.fonts.ready);
+        await page.screenshot({ path: join(screenshotDir, `notifications-${width}-${theme}.png`) });
+      }
+    });
+  }
+}
+
+test("Pilotage keeps exact counts, restores its position, and reuses the existing resolution controls", async (t) => {
+  const { page, dialog, queueQueries, setExternalAction, event, reconnect, failQueue } =
+    await inbox(t, { pilotage: true, width: 390 });
+  const heading = page.getByRole("heading", { name: /File d’actions/ });
+  const more = page.getByRole("button", { name: "Afficher plus d’actions" });
+  const back = page.getByRole("link", { name: "Retour au pilotage" });
+  const waitCount = (total) => page.getByRole("heading", { name: `File d’actions ${total} actions` }).waitFor();
+  await waitCount(9);
+  await page.getByRole("button", { name: "Filtres", exact: true }).click();
+  await page.getByLabel("Compte WhatsApp").selectOption(accountId);
+  await page.getByLabel("Étiquette").selectOption(queueLabel);
+  await page.getByRole("combobox", { name: "Modèle", exact: true }).selectOption(queueModel);
+  await page.getByLabel("Étape de vente").selectOption("proposal");
+  await page.getByLabel("Type d’action").selectOption("callback");
+  await page.getByRole("heading", { name: "File d’actions 1 action" }).waitFor();
+  assert.deepEqual(queueQueries.at(-1), {
+    account_id: accountId, label_id: queueLabel, model_id: queueModel,
+    sales_stage: "proposal", action_type: "callback",
+  });
+  await page.getByText("Rappel bloqué · Autorisation refusée").waitFor();
+  await page.getByLabel("Type d’action").selectOption("");
+  await waitCount(9);
+  const filterURL = page.url();
+  await more.click();
+  const task = page.getByRole("link", { name: /Confirmer la disponibilité/ });
+  await task.scrollIntoViewIfNeeded();
+  assert.equal(await heading.innerText(), "File d’actions 9 actions");
+  assert.equal(queueQueries.at(-1).cursor, "next");
+  const scroll = page.locator(".commercial-main");
+  const top = await scroll.evaluate((element) => element.scrollTop);
+  assert.ok(top > 0);
+  await task.click();
+  assert.equal(new URL(page.url()).pathname, `/conversations/${first}`);
+  const editor = dialog.getByRole("button", { name: "Modifier : Confirmer la disponibilité" });
+  await editor.waitFor();
+  assert.equal(await editor.evaluate((element) => element.closest("li").hasAttribute("data-action-target")), true);
+  await editor.click();
+  const form = dialog.getByRole("form", { name: "Modifier une action" });
+  await form.getByLabel("Statut").selectOption("completed");
+  await form.getByRole("button", { name: "Enregistrer" }).click();
+  await dialog.getByText("Terminé · Suivi commercial", { exact: false }).waitFor();
+  await dialog.getByRole("button", { name: "Fermer le dossier" }).click();
+  await back.click();
+  await waitCount(8);
+  assert.equal(page.url(), filterURL);
+  assert.ok(Math.abs(await scroll.evaluate((element) => element.scrollTop) - top) < 100);
+  await page.getByRole("link", { name: /Demande pour trois véhicules/ }).click();
+  await dialog.locator("[data-action-target] details[open] > summary").waitFor();
+  await dialog.getByRole("button", { name: "Fermer le dossier" }).click();
+  await back.click();
+  await waitCount(8);
+  await page.getByRole("link", { name: /Financement demandé/ }).click();
+  const assistance = page.getByRole("dialog", { name: "Assistance humaine" });
+  await assistance.getByRole("button", { name: "Résoudre l’assistance" }).click();
+  await assistance.getByText("Assistance résolue").waitFor();
+  await assistance.getByRole("button", { name: "Fermer", exact: true }).click();
+  await back.click();
+  await waitCount(7);
+  setExternalAction(false);
+  event();
+  await waitCount(6);
+  await page.getByRole("link", { name: "Pilotage", exact: true }).click();
+  assert.equal(new URL(page.url()).search, "");
+  failQueue(true);
+  await page.reload();
+  await page.getByRole("alert").getByText("Impossible de charger les actions.").waitFor();
+  assert.equal(await page.getByLabel("Nombre indisponible").count(), 4);
+  failQueue(false);
+  await page.getByRole("button", { name: "Réessayer", exact: true }).click();
+  await waitCount(6);
+  const beforeReconnect = queueQueries.length;
+  const reload = page.waitForResponse((response) => response.url().includes("/api/v1/commercial/actions"));
+  reconnect();
+  setExternalAction(true);
+  await reload;
+  await waitCount(7);
+  await page.locator(".commercial-sync").waitFor({ state: "hidden" });
+  assert.ok(queueQueries.length > beforeReconnect);
+  await page.goto(`${origin}/conversations/${first}?action=assistance&record=999`);
+  await assistance.getByText(/Cette demande d’assistance n’est plus disponible/).waitFor();
+  assert.equal(await assistance.getByRole("button", { name: "Résoudre l’assistance" }).count(), 0);
+});
+
+test("Activité commerciale filters the period, opens paginated records, and keeps the operational queue", async (t) => {
+  const { page, dialog, summaryQueries, failSummary } = await inbox(t, { width: 390, pilotage: true });
+  await page.getByRole("heading", { name: "File d’actions 9 actions" }).waitFor();
+  assert.equal(summaryQueries.length, 0);
+  await page.getByRole("link", { name: "Activité commerciale", exact: true }).click();
+  await page.getByRole("button", { name: "Nouveaux clients 2" }).waitFor();
+  await page.getByLabel("Période d’activité").selectOption("custom");
+  await page.getByRole("button", { name: "Messages non lus 4" }).waitFor();
+  await page.getByLabel("Du", { exact: true }).fill("2025-02-01");
+  await page.getByLabel("Au", { exact: true }).fill("2025-02-02");
+  await page.getByRole("button", { name: "Appliquer" }).click();
+  await page.getByRole("button", { name: "Nouveaux clients 0" }).waitFor();
+  await page.getByRole("button", { name: "Filtres", exact: true }).click();
+  await page.getByLabel("Compte WhatsApp").selectOption(accountId);
+  await page.getByRole("button", { name: "Messages non lus 4" }).waitFor();
+  assert.deepEqual(summaryQueries.at(-1), {
+    account_id: accountId, period: "custom", start_date: "2025-02-01", end_date: "2025-02-02",
+  });
+  await page.getByRole("button", { name: "Proposition 2" }).click();
+  const details = page.getByRole("dialog", { name: "Proposition" });
+  await details.getByText("2 au total").waitFor();
+  await details.getByRole("button", { name: "Afficher plus de résultats" }).click();
+  await details.getByRole("link", { name: /Amine/ }).waitFor();
+  await details.getByRole("link", { name: /Sara/ }).click();
+  assert.match(page.url(), /[?&]action=fiche_project&/);
+  await dialog.locator("[data-action-target]").getByRole("heading", { name: "Projet d’achat 1" }).waitFor();
+  await dialog.getByRole("button", { name: "Fermer le dossier" }).click();
+  await page.getByRole("link", { name: "Retour au pilotage" }).click();
+  await details.getByText("2 au total").waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("start_date"), "2025-02-01");
+  await details.getByRole("button", { name: "Fermer le détail" }).click();
+  await page.getByRole("link", { name: "À traiter", exact: true }).click();
+  await page.getByRole("heading", { name: "File d’actions 9 actions" }).waitFor();
+  failSummary(true);
+  await page.getByRole("link", { name: "Activité commerciale", exact: true }).click();
+  await page.getByText("Activité commerciale indisponible.").waitFor();
+  assert.ok(await page.getByLabel("Nombre indisponible").count() > 0);
+  failSummary(false);
+  await page.getByRole("button", { name: "Réessayer" }).click();
+  await page.getByRole("button", { name: "Proposition 2" }).waitFor();
+});
+
+for (const width of [360, 390, 430, 768, 1440]) {
+  for (const theme of ["light", "dark"]) {
+    test(`Pilotage fits ${width}px in ${theme} mode`, async (t) => {
+      const { page } = await inbox(t, { width, theme, pilotage: true });
+      await page.getByRole("heading", { name: "File d’actions 9 actions" }).waitFor();
+      const layout = await page.evaluate(() => ({
+        width: globalThis.document.documentElement.scrollWidth,
+        queueWidth: globalThis.document.querySelector(".commercial-main").scrollWidth,
+        queueClientWidth: globalThis.document.querySelector(".commercial-main").clientWidth,
+        nav: [...globalThis.document.querySelectorAll(".workspace-nav a")].map((link) => ({
+          width: link.getBoundingClientRect().width, height: link.getBoundingClientRect().height,
+        })),
+      }));
+      assert.equal(layout.width, width);
+      assert.equal(layout.queueWidth, layout.queueClientWidth);
+      assert.equal(layout.nav.length, 4);
+      assert.ok(layout.nav.every((target) => target.width >= 44 && target.height >= 44));
+      const screenshotDir = env.BI3LI_COMMERCIAL_SCREENSHOTS;
+      if (screenshotDir && (width === 390 || width === 1440)) {
+        await mkdir(screenshotDir, { recursive: true });
+        await page.evaluate(() => globalThis.document.fonts.ready);
+        await page.screenshot({ path: join(screenshotDir, `pilotage-${width}-${theme}.png`) });
+      }
+      if (width < 768) {
+        await page.getByRole("button", { name: "Filtres", exact: true }).click();
+        const expanded = await page.locator(".commercial-main").evaluate((main) => [main.scrollWidth, main.clientWidth]);
+        assert.equal(expanded[0], expanded[1]);
+      }
+      await page.getByRole("link", { name: "Activité commerciale", exact: true }).click();
+      await page.getByRole("button", { name: "Proposition 2" }).waitFor();
+      const reportingLayout = await page.locator(".commercial-main").evaluate((main) => ({
+        width: main.scrollWidth, client: main.clientWidth,
+        buttons: [...main.querySelectorAll(".activity-indicators button")].map((button) => button.getBoundingClientRect().height),
+      }));
+      assert.equal(reportingLayout.width, reportingLayout.client);
+      assert.ok(reportingLayout.buttons.every((height) => height >= 44));
+      if (screenshotDir && (width === 390 || width === 1440)) {
+        await page.locator(".commercial-main").evaluate((main) => main.scrollTo(0, 0));
+        await page.screenshot({ path: join(screenshotDir, `pilotage-activity-${width}-${theme}.png`) });
+      }
+    });
+  }
+}
 function addSales(record) {
   record.sales = {
     summary: {
@@ -119,7 +364,8 @@ after(async () => {
   await server?.close();
 });
 
-async function inbox(t, { width = 1440, theme = "light", fail = false, delayFirst = false } = {}) {
+async function inbox(t, { width = 1440, theme = "light", fail = false, delayFirst = false, pilotage = false,
+  notifications = false } = {}) {
   const page = await browser.newPage({
     viewport: { width, height: width < 768 ? 820 : 900 }, hasTouch: width < 768, colorScheme: theme,
     reducedMotion: "reduce",
@@ -130,6 +376,37 @@ async function inbox(t, { width = 1440, theme = "light", fail = false, delayFirs
   let socket, connections = 0;
   const sends = [], forbidden = [], reads = [], chatReads = [], messageReads = [], updates = [], search = [];
   let assistance = null;
+  let failQueue = false;
+  let summaryUnavailable = false;
+  let externalAction = true;
+  const queueQueries = [];
+  const summaryQueries = [];
+  const notices = [];
+  let notificationEventId = 850;
+  if (notifications) {
+    const fiche = records.get(first);
+    addSales(fiche);
+    const entry = { kind: "task", action: "callback", title: "Rappel de financement",
+      opportunity_id: id(114), notes: null, status: "scheduled", due_at: at };
+    fiche.sales.records.push({ id: queueTask, entry, history: [{ entry, recorded_at: at }] });
+    notices.push({
+      id: id(800), kind: "callback_due", customer: "Sara El Mansouri", account: "Ventes",
+      title: entry.title, conversation_id: first, control: "fiche_sales_record", record_id: queueTask,
+      published_at: at, due_at: at, read_at: null, state: "active", call_status: "refused",
+    });
+  }
+  const signalNotifications = () => socket.send(JSON.stringify({
+    type: "notifications.updated", data: {}, timestamp: at, event_id: id(notificationEventId++),
+  }));
+  if (pilotage) {
+    const fiche = records.get(first);
+    addSales(fiche);
+    const entry = { kind: "task", action: "follow_up", title: "Confirmer la disponibilité",
+      opportunity_id: id(114), notes: null, status: "pending", due_at: null };
+    fiche.sales.records.push({ id: queueTask, entry, history: [{ entry, recorded_at: at }] });
+    assistance = { status: "active", revision: 1, opened_at: at,
+      triggers: [{ message_id: sourceId, reason: "financing_requested", revision: 1, created_at: at }] };
+  }
   let release;
   const hold = new Promise((resolve) => { release = resolve; });
   t.after(release);
@@ -151,14 +428,105 @@ async function inbox(t, { width = 1440, theme = "light", fail = false, delayFirs
     const message = (message_id, content) => ({ id: message_id, direction: "inbound", message_type: "text", content,
       attachments: [], status: "received", idempotency_key: null, message_timestamp: at, reply_to: null, reply_to_id: null });
     if (path === "/api/v1/auth/me") return json({ id: id(100), email: "ventes@example.test", full_name: "Conseiller Bi3Li" });
+    if (path === "/api/v1/notifications/unread") return json({ unread: notices.filter((row) => !row.read_at).length });
+    if (path === "/api/v1/notifications") {
+      const unread = notices.filter((row) => !row.read_at);
+      return json({ unread: unread.length, next_cursor: null,
+        items: (url.searchParams.get("unread_only") === "true" ? unread : notices).slice().reverse() });
+    }
+    if (path === "/api/v1/notifications/read-all" && req.method() === "POST") {
+      notices.forEach((row) => { row.read_at = at; });
+      signalNotifications();
+      return route.fulfill({ status: 204 });
+    }
+    const notification = notices.find((row) => path === `/api/v1/notifications/${row.id}`);
+    if (notification && req.method() === "PATCH") {
+      notification.read_at = req.postDataJSON().read ? at : null;
+      signalNotifications();
+      return route.fulfill({ status: 204 });
+    }
     if (path === "/api/v1/whatsapp/accounts") return json([account]);
     if (path === "/api/v1/labels") return json([{
       id: "system:human_assistance", name: "Assistance humaine", color: "amber", kind: "system",
-      customer_count: assistance ? 1 : 0,
-    }]);
+      customer_count: assistance?.status === "active" ? 1 : 0,
+    }, ...(pilotage ? [{ id: queueLabel, name: "Flotte", kind: "custom", color: "teal", customer_count: 1 }] : [])]);
     if (path === "/api/v1/account/automatic-sending") return json({ enabled: false, test_recipient_configured: false, activity: [] });
     if (path === "/api/v1/conversations") return list([details(first), details(second)]);
-    if (path === "/api/v1/vehicles") return json([]);
+    if (path === "/api/v1/vehicle-models") return json(pilotage
+      ? [{ id: queueModel, make: "Renault", model: "Trafic", archived: false, cover_id: null }] : []);
+    if (path === "/api/v1/commercial/summary" && pilotage) {
+      if (summaryUnavailable) return json({}, 503);
+      const filters = Object.fromEntries(url.searchParams);
+      summaryQueries.push(filters);
+      const custom = filters.period === "custom";
+      return json({ as_of: at, window: {
+        start_date: custom ? filters.start_date : "2026-01-01", end_date: custom ? filters.end_date : "2026-01-07",
+      }, activity: {
+        new_customers: custom ? 0 : 2, active_conversations: custom ? 0 : 2,
+        outcomes: { won: custom ? 0 : 1, lost: 0 },
+      }, current: {
+        unread_messages: 4, unread_conversations: 2, assistance_customers: 1, assistance_conversations: 1,
+        pending_quotations: 1, documents: { requested: 1, received: 0 },
+        payment_methods: { cash: 1, financing: 0, leasing: 0, other: 0, mixed: 0, unspecified: 1 },
+        sales_stages: { new: 0, qualified: 0, test_drive: 0, proposal: 2, negotiation: 0, unassigned: 0 },
+        vehicle_interests: [
+          { bucket: `model:${queueModel}`, count: 1, label: "Renault Trafic" },
+          { bucket: "unknown", count: 1, label: null },
+        ],
+      } });
+    }
+    if (path === "/api/v1/commercial/summary/sales_stages" && pilotage) {
+      const cursor = url.searchParams.get("cursor");
+      return json({ metric: "sales_stages", bucket: url.searchParams.get("bucket"), total: 2,
+        next_cursor: cursor ? null : "detail-next", items: [{
+          id: cursor ? "row-b" : "row-a", customer: { profile_name: cursor ? "Amine" : "Sara E." },
+          account, label: null, recorded_at: null, count: 1,
+          conversation_id: first, control: "fiche_project", record_id: id(114),
+        }] });
+    }
+    if (path === "/api/v1/commercial/actions" && pilotage) {
+      if (failQueue) return json({}, 503);
+      const params = url.searchParams;
+      queueQueries.push(Object.fromEntries(params));
+      const project = { id: id(114), sales_stage: "proposal",
+        vehicles: [{ id: id(116), model: "Renault Trafic", model_id: queueModel }] };
+      const make = (number, action_type, priority, title, overrides = {}) => ({
+        id: `action:${number}`, customer: { id: id(112), profile_name: "Sara El Mansouri", phone_number: "+12025550101" },
+        account, conversation_id: first, action_type, priority, title, project, vehicle_id: null,
+        due_at: priority === "undated" ? null : priority === "overdue" ? "2026-01-06T17:00:00Z"
+          : priority === "today" ? "2026-01-07T14:00:00Z" : "2026-01-12T09:30:00Z",
+        assistance_reasons: [], callback_permission: null,
+        navigation: { path: `/conversations/${first}`, control: "fiche_sales_record", record_id: id(number) },
+        ...overrides,
+      });
+      const rows = [
+        make(310, "callback", "overdue", "Rappeler au sujet du financement", {
+          callback_permission: { status: "refused", blocked: true, reason: "permission_refused" },
+        }),
+        make(311, "quotation", "today", "Préparer le devis flotte"),
+        ...(assistance.status === "active" ? [make(312, "assistance", "undated", null, {
+          project: null, assistance_reasons: ["financing_requested"],
+          navigation: { path: `/conversations/${first}`, control: "assistance", record_id: "1" },
+        })] : []),
+        make(132, "quotation_request", "undated", "Demande pour trois véhicules", {
+          navigation: { path: `/conversations/${first}`, control: "fiche_quotation", record_id: id(132) },
+        }),
+        ...(records.get(first).sales.records[0].entry.status === "pending"
+          ? [make(303, "follow_up", "undated", "Confirmer la disponibilité")] : []),
+        make(313, "await_information", "undated", "Confirmer le montant de l’apport"),
+        make(314, "document_receipt", "undated", "Justificatif de revenus"),
+        ...(externalAction ? [make(315, "document_verification", "undated", "Contrôler le dossier de financement")] : []),
+        make(316, "follow_up", "upcoming", "Faire le point sur la livraison"),
+      ].filter((action) => !params.has("action_type") || action.action_type === params.get("action_type"));
+      const cursor = params.get("cursor");
+      return json({
+        as_of: at, timezone: "Africa/Casablanca", items: cursor ? rows.slice(4) : rows.slice(0, 4),
+        next_cursor: !cursor && rows.length > 4 ? "next" : null,
+        counts: { total: rows.length, by_priority: Object.fromEntries(
+          ["overdue", "today", "undated", "upcoming"].map((priority) => [priority, rows.filter((item) => item.priority === priority).length]),
+        ) },
+      });
+    }
     if (path.endsWith("/picker/groups")) {
       search.push(url.searchParams.get("q"));
       return json([{ resource, item_count: 1, photo_count: 1 }]);
@@ -171,6 +539,11 @@ async function inbox(t, { width = 1440, theme = "light", fail = false, delayFirs
     if (records.has(conversation)) {
       const record = records.get(conversation);
       if (suffix === "/prepared-reply") return json({ status: "idle" });
+      if (pilotage && suffix === "/assistance/resolve" && req.method() === "POST") {
+        assert.equal(req.postDataJSON().revision, assistance.revision);
+        assistance = { ...assistance, status: "resolved", revision: assistance.revision + 1 };
+        return json(assistance);
+      }
       if (suffix === "") { chatReads.push(conversation); return json(details(conversation)); }
       if (suffix === "/messages" && req.method() === "GET") {
         messageReads.push(conversation);
@@ -231,10 +604,14 @@ async function inbox(t, { width = 1440, theme = "light", fail = false, delayFirs
     return json({ detail: "Not mocked" }, 404);
   });
   const open = () => page.getByRole("button", { name: "Ouvrir la fiche client" }).click();
-  await page.goto(`${origin}/conversations/${first}`);
+  await page.goto(`${origin}${pilotage ? "/pilotage" : `/conversations/${first}`}`);
   const dialog = page.getByRole("dialog", { name: "Dossier de conversation" });
   return {
     page, dialog, open, records, sends, forbidden, reads, chatReads, messageReads, updates, search, release,
+    queueQueries, summaryQueries,
+    failQueue(value) { failQueue = value; },
+    failSummary(value) { summaryUnavailable = value; },
+    setExternalAction(active) { externalAction = active; records.get(first).revision++; },
     event(conversation = first) {
       socket.send(JSON.stringify({
         type: "fiche.updated", event_id: id(150 + records.get(conversation).revision),
@@ -252,6 +629,14 @@ async function inbox(t, { width = 1440, theme = "light", fail = false, delayFirs
       }));
     },
     reconnect() { socket.close(); },
+    notify(index, send = true) {
+      notices.push({
+        id: id(800 + index), title: `Document de suivi ${index}`, kind: "document_verification",
+        conversation_id: second, customer: "Amine", account: "Ventes", control: "fiche_sales_record",
+        record_id: id(820 + index), published_at: at, due_at: null, read_at: null, state: "active", call_status: null,
+      });
+      if (send) signalNotifications();
+    },
     connections: () => connections,
   };
 }

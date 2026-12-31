@@ -47,11 +47,12 @@ class FicheSnapshot:
 
 def _restore(
     conversation_id: UUID,
-    entries: Sequence[IntelligenceEntry],
+    entries: Sequence[IntelligenceEntry | queries.FicheLedgerRow],
     *,
     incoming: tuple[str, InboxSource] | None = None,
     include_audit: bool = True,
     include_legacy_city: bool = True,
+    reuse_verified_bindings: bool = False,
 ) -> tuple[ConversationAnalysis, list[Review | ManualCity]]:
     """Verify receipts in commit order, then project eligible evidence in inbox order."""
     sources = {
@@ -99,18 +100,21 @@ def _restore(
             text=entry.source_text,
             reply_to=entry.reply_to,
         )
-        accepted = CustomerIntelligenceV2.model_validate_json(
-            json.dumps(
-                {"schema_version": "2", "operations": [op.payload for op in entry.operations]}
+        if reuse_verified_bindings and not entry.operation_count:
+            review = Review(message, (), tuple(entry.issues))
+        else:
+            accepted = CustomerIntelligenceV2.model_validate_json(
+                json.dumps(
+                    {"schema_version": "2", "operations": [op.payload for op in entry.operations]}
+                )
             )
-        )
-        review = bind_receipt(
-            message,
-            accepted,
-            tuple(entry.issues),
-            sources[message.source_message_id],
-            receipt_catalog(str(conversation_id), message, receipts),
-        )
+            review = bind_receipt(
+                message,
+                accepted,
+                tuple(entry.issues),
+                sources[message.source_message_id],
+                receipt_catalog(str(conversation_id), message, receipts),
+            )
         if [op.key for op in review.operations] != [op.operation_key for op in entry.operations]:
             raise ValueError("Stored intelligence operations failed verification.")
         if include_audit and entry.reference_audit:
@@ -122,8 +126,37 @@ def _restore(
         receipts.append(review)
         history.append(review)
         timeline.append(review)
-    analysis.restore(timeline, frozenset(failed))
+    analysis.restore(timeline, frozenset(failed), reuse_verified_bindings=reuse_verified_bindings)
     return analysis, history
+
+
+def restore_fiche_snapshot(
+    conversation_id: UUID,
+    entries: Sequence[IntelligenceEntry | queries.FicheLedgerRow],
+    *,
+    reuse_verified_bindings: bool = False,
+) -> FicheSnapshot:
+    """Build the same committed snapshot for a single or batched ledger read."""
+    analysis, history = _restore(
+        conversation_id, entries, include_audit=False, include_legacy_city=False,
+        reuse_verified_bindings=reuse_verified_bindings,
+    )
+    originals = iter(history)
+    records = []
+    for entry in entries:
+        if entry.manual_edit is None:
+            records.append(next(originals))
+        elif entry.manual_edit.get("kind") == "sales_entry":
+            records.append(ManualSalesEdit(
+                entry.manual_request_id, entry.user_id, entry.created_at,
+                ManualSalesChange.model_validate(entry.manual_edit),
+            ))
+        else:
+            records.append(ManualEdit(
+                entry.manual_request_id, entry.user_id, entry.created_at,
+                ManualChange.model_validate(entry.manual_edit),
+            ))
+    return FicheSnapshot(analysis.state, records, len(entries))
 
 
 class PersistentConversationAnalysis:
@@ -194,25 +227,7 @@ class PersistentConversationAnalysis:
             db, user_id=self._user_id, conversation_id=self._conversation_id,
             include_audit=False, for_update=for_update,
         )
-        analysis, history = _restore(
-            self._conversation_id, entries, include_audit=False, include_legacy_city=False
-        )
-        originals = iter(history)
-        records = []
-        for entry in entries:
-            if entry.manual_edit is None:
-                records.append(next(originals))
-            elif entry.manual_edit.get("kind") == "sales_entry":
-                records.append(ManualSalesEdit(
-                    entry.manual_request_id, entry.user_id, entry.created_at,
-                    ManualSalesChange.model_validate(entry.manual_edit),
-                ))
-            else:
-                records.append(ManualEdit(
-                    entry.manual_request_id, entry.user_id, entry.created_at,
-                    ManualChange.model_validate(entry.manual_edit),
-                ))
-        return FicheSnapshot(analysis.state, records, len(entries))
+        return restore_fiche_snapshot(self._conversation_id, entries)
 
     def append_manual_edit(
         self, db: Session, *, position: int, request_id: UUID, change: ManualChange

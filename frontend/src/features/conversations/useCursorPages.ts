@@ -21,10 +21,13 @@ export function useCursorPages<T extends { id: string }, Context = never>(
   load: (cursor: string | null, signal: AbortSignal) => Promise<LoadedPage<T, Context>>,
   onError: (error: unknown) => void,
   onItems?: (items: T[]) => void,
+  initialDepth = 1,
+  enabled = true,
 ) {
   const [view, setView] = useState<View<T, Context>>();
   const actions = useRef<{ refresh: () => void; more: () => void } | null>(null);
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     const { signal } = controller;
     let snapshot: Snapshot<T, Context> | null = null;
@@ -42,7 +45,7 @@ export function useCursorPages<T extends { id: string }, Context = never>(
         let next = first.next;
         let depth = 1;
         const items = [...first.items];
-        const previousDepth = snapshot?.depth ?? 1;
+        const previousDepth = snapshot?.depth ?? initialDepth;
         while (next && depth < previousDepth && !signal.aborted) {
           const older = await load(next, signal);
           items.push(...older.items);
@@ -101,7 +104,7 @@ export function useCursorPages<T extends { id: string }, Context = never>(
       controller.abort();
       actions.current = null;
     };
-  }, [load, onError, onItems, scope]);
+  }, [enabled, initialDepth, load, onError, onItems, scope]);
 
   const refresh = useCallback(() => actions.current?.refresh(), []);
   const more = useCallback(() => actions.current?.more(), []);

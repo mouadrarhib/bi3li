@@ -8,6 +8,7 @@ from app.customer_intelligence.fiche_schemas import (
     FicheEvent,
     FicheField,
     FicheOpportunity,
+    FicheQuotation,
     FicheVehicle,
 )
 from app.customer_intelligence.manual import InvalidFieldEdit, ManualSalesEdit
@@ -119,16 +120,39 @@ def _known(field: FicheField | None) -> bool:
     )
 
 
+def effective_payment_method(plan: FicheField | None, vehicle: FicheField | None) -> FicheField | None:
+    # A locked empty or disputed vehicle value blocks the shared plan default.
+    if vehicle and (vehicle.value is not None or vehicle.locked or vehicle.status == "disputed"):
+        return vehicle
+    return plan
+
+
 def _highlights(fields: list[FicheField], names: tuple[str, ...]) -> list[str]:
     available = {field.field: field for field in fields if _known(field)}
     return [available[name].id for name in names if name in available]
 
 
-def _closed(project: FicheOpportunity) -> bool:
-    return any(
-        field.field == "sales_stage" and _known(field) and field.value in ("won", "lost")
-        for field in project.fields
-    )
+def closed_stage(field: FicheField) -> bool:
+    return field.field == "sales_stage" and _known(field) and field.value in ("won", "lost")
+
+
+def actionable_quotations(
+    quotations: Iterable[FicheQuotation],
+    open_projects: set[str],
+    inactive_vehicles: set[str],
+) -> list[FicheQuotation]:
+    result = []
+    for quote in quotations:
+        owner = quote.request.owner
+        project_id = owner.opportunity_id or (owner.id if owner.kind == "opportunity" else None)
+        if (
+            quote.status == "open"
+            and not quote.historical
+            and owner.id not in inactive_vehicles
+            and (project_id is None or project_id in open_projects)
+        ):
+            result.append(quote)
+    return result
 
 
 def _uses_financing(field: FicheField | None) -> bool:
@@ -191,13 +215,7 @@ def _missing(project: FicheOpportunity, vehicles: list[FicheVehicle]) -> list[Mi
         require("model", facts.get("model"), vehicle)
         if not _known(method) and has_scoped_method:
             require("payment_method", specific, vehicle)
-        # A locked empty or disputed vehicle value is not permission to promote a plan value.
-        effective = (
-            specific
-            if specific
-            and (specific.value is not None or specific.locked or specific.status == "disputed")
-            else method
-        )
+        effective = effective_payment_method(method, specific)
         if (
             not shared_qualification
             and _uses_financing(effective)
@@ -254,7 +272,7 @@ def build_assistance(
                 ][-4:],
             )
         )
-        if not _closed(project):
+        if not any(closed_stage(field) for field in project.fields):
             actionable.add(project.id)
             missing.extend(_missing(project, vehicles))
 
@@ -284,14 +302,8 @@ def build_assistance(
     ]
     unanswered = [event.id for event in fiche.unanswered_questions if relevant_event(event)]
     recommendation = None
-    quote = next(
-        (
-            quote
-            for quote in reversed(fiche.quotations)
-            if quote.status == "open" and not quote.historical and relevant_event(quote.request)
-        ),
-        None,
-    )
+    quotes = actionable_quotations(fiche.quotations, actionable, inactive_vehicles)
+    quote = quotes[-1] if quotes else None
     call = next(
         (
             event

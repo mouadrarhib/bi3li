@@ -299,6 +299,27 @@ def _remove_conflicts(accepted: dict[str, Bound], issues: list[str]) -> None:
             del accepted[key]
 
 
+def reuse_local_receipt(receipt: Review) -> Review | None:
+    """Reuse immutable binding when the receipt has no dependencies on the replay prefix."""
+    operations = {item.key: item for item in receipt.operations}
+    for item in receipt.operations:
+        op = item.operation
+        if (
+            not isinstance(op, (CreateOpportunity, CreateVehicle, SetFact, RecordEvent))
+            or op.context_sources
+            or any(
+                key is not None and key not in operations
+                for key in (*item.scope, *item.compared, item.quotation_id)
+            )
+        ):
+            return None
+    # Binding already checked source citations, local declarations and operation keys.
+    # Preserve the conflict check; mutable sales preconditions are still checked by admit().
+    issues = list(receipt.issues)
+    _remove_conflicts(operations, issues)
+    return Review(receipt.message, tuple(operations.values()), tuple(issues))
+
+
 def review(
     message: Message,
     proposals: Proposals,

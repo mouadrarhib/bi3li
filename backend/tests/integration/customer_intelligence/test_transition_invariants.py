@@ -10,6 +10,8 @@ from sqlalchemy import select
 from app.conversations.models import Message as InboxMessage
 from app.customer_intelligence.decisions import customer_summary, lead_score
 from app.customer_intelligence.models import IntelligenceEntry
+from app.customer_intelligence.persistence import restore_fiche_snapshot
+from app.customer_intelligence.queries import load_entries, load_fiche_entries
 from app.customer_intelligence.schemas import Message
 from tests.unit.customer_intelligence.wire import (
     CAR,
@@ -292,6 +294,47 @@ def test_delayed_voice_at_original_position_revalidates_following_corrections_an
     analysis.reopen().set_manual_city("Agadir", request_id=uuid4())
     submit(analysis, 5, fact("preferred_language", "ar"))
     assert analysis.reopen().state.city.value == "Agadir"
+
+
+@pytest.mark.parametrize("replace_voice", [False, True])
+def test_queue_replay_matches_fiche_after_delivery_failure_and_empty_transcript_revision(
+    analysis, replace_voice,
+):
+    submit(analysis, 10, voice=True)
+    context = [{"source_message_id": "10", "source_part": "voice_transcript", "revision": 1}]
+    request = submit(
+        analysis, 20, plan(), car(), fact("model", "Rabat", CAR),
+        event("call_requested", context_sources=context),
+        event("quotation_request", {**CAR, **NEW_QUOTE}, context_sources=context),
+    )
+    scope = {"opportunity_id": request.keys["plan"], "vehicle_id": request.keys["car"]}
+    submit(analysis, 25, fact("model", "Tanger", scope, **change("correct_fact", request.keys["op2"])))
+    submit(
+        analysis, 30, event("quotation_delivered", {**scope, "quotation_id": request.keys["op4"]}),
+        seller=True,
+    )
+    stage(analysis, 30, seller=True, status="failed")
+    if replace_voice:
+        submit(analysis, 10, voice=True, revision=2)
+
+    thread = analysis.conversation_id
+    with analysis.sessions() as db:
+        reference = restore_fiche_snapshot(
+            thread, load_entries(db, user_id=analysis.user_id, conversation_id=thread),
+        )
+        optimized = restore_fiche_snapshot(
+            thread, load_fiche_entries(db, user_id=analysis.user_id, conversation_ids=[thread]),
+            reuse_verified_bindings=True,
+        )
+
+    assert optimized == reference
+    assert optimized.state.vehicles[scope["vehicle_id"]]["model"].value == "Tanger"
+    quote = optimized.state.quotations.get(request.keys["op4"])
+    if replace_voice:
+        assert quote is None and optimized.state.calls_allowed is None
+    else:
+        assert quote is not None and quote.status == "open"
+        assert optimized.state.calls_allowed is True
 
 
 @pytest.mark.parametrize("status", ["pending", "failed"])

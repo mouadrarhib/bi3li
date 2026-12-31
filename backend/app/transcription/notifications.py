@@ -14,6 +14,7 @@ from app.assistance.queries import ASSISTANCE_CHANNEL
 from app.core.config import DatabaseSettings
 from app.customer_intelligence.queries import FICHE_CHANNEL
 from app.db.session import get_session_factory
+from app.notifications.queries import NOTIFICATIONS_CHANNEL as COMMERCIAL_CHANNEL
 from app.realtime.manager import connection_manager
 from app.realtime.schemas import (
     AssistanceEvent,
@@ -21,6 +22,7 @@ from app.realtime.schemas import (
     ConversationEventData,
     FicheEvent,
     FicheEventData,
+    NotificationsEvent,
     PreparationEvent,
     TranscriptionEvent,
     TranscriptionEventData,
@@ -87,6 +89,14 @@ def relay_assistance_notification(payload: str) -> None:
     connection_manager.publish(user_id, AssistanceEvent(data=data))
 
 
+def relay_commercial_notification(payload: str) -> None:
+    try:
+        user_id = UUID(payload)
+    except ValueError:
+        return
+    connection_manager.publish(user_id, NotificationsEvent())
+
+
 def _listen(
     stop: Event,
     *,
@@ -94,6 +104,7 @@ def _listen(
     preparations: bool = False,
     fiches: bool = False,
     assistance: bool = False,
+    commercial_notifications: bool = False,
 ) -> None:
     channels = {}
     if transcriptions:
@@ -104,6 +115,8 @@ def _listen(
         channels[FICHE_CHANNEL] = relay_fiche_notification
     if assistance:
         channels[ASSISTANCE_CHANNEL] = relay_assistance_notification
+    if commercial_notifications:
+        channels[COMMERCIAL_CHANNEL] = relay_commercial_notification
     reconnecting = False
     while not stop.is_set():
         try:
@@ -136,8 +149,9 @@ async def transcription_notifications_lifespan(
     preparations: bool = False,
     fiches: bool = False,
     assistance: bool = False,
+    commercial_notifications: bool = False,
 ) -> AsyncIterator[None]:
-    if not enabled and not preparations and not fiches and not assistance:
+    if not enabled and not preparations and not fiches and not assistance and not commercial_notifications:
         yield
         return
     stop = Event()
@@ -149,6 +163,7 @@ async def transcription_notifications_lifespan(
             preparations=preparations,
             fiches=fiches,
             assistance=assistance,
+            commercial_notifications=commercial_notifications,
         )
     )
     try:

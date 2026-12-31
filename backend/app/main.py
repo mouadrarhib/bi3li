@@ -9,12 +9,15 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.auth.router import router as auth_router
+from app.commercial.router import router as commercial_router
+from app.commercial.worker import commercial_projection_lifespan
 from app.conversations.router import router as conversations_router
 from app.core.config import ASRAutomationSettings, Settings
 from app.customer_intelligence.router import router as customer_intelligence_router
 from app.customer_intelligence.worker import intelligence_lifespan
 from app.db.session import get_db
 from app.labels.router import router as labels_router
+from app.notifications.router import router as notifications_router
 from app.realtime.router import router as realtime_router
 from app.reply_suggestions.router import router as reply_suggestions_router
 from app.reply_suggestions.router import settings_router as reply_settings_router
@@ -38,10 +41,12 @@ async def lifespan(app: FastAPI):
         auto_transcribe = False
     async with (
         media_worker_lifespan(app, auto_transcribe=auto_transcribe),
+        commercial_projection_lifespan(),
         intelligence_lifespan(),
         reply_preparation_lifespan(auto_transcribe=auto_transcribe) as preparations,
         transcription_notifications_lifespan(
-            auto_transcribe, preparations=preparations, fiches=True, assistance=True
+            auto_transcribe, preparations=preparations, fiches=True, assistance=True,
+            commercial_notifications=True,
         ),
     ):
         yield
@@ -49,9 +54,11 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title=Settings().app_name, lifespan=lifespan)
 app.include_router(auth_router)
+app.include_router(commercial_router)
 app.include_router(conversations_router)
 app.include_router(customer_intelligence_router)
 app.include_router(labels_router)
+app.include_router(notifications_router)
 app.include_router(realtime_router)
 app.include_router(reply_suggestions_router)
 app.include_router(reply_settings_router)

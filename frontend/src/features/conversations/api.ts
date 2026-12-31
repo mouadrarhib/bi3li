@@ -16,7 +16,7 @@ export type CatalogLabel = Label & { customerCount: number };
 export type LabelFields = Pick<Label, "name" | "color">;
 export type Assistance = {
   status: "active" | "resolved"; revision: number; openedAt: string;
-  triggers: { messageId: string; reason: string; triggeredAt: string }[];
+  triggers: { messageId: string; reason: string; triggeredAt: string; revision: number }[];
 };
 type Preview = { id: string; direction: "inbound" | "outbound"; type: string; text: string | null };
 export type Conversation = {
@@ -114,7 +114,8 @@ function assistance(value: unknown): Assistance {
       const trigger = record(entry);
       const messageId = string(trigger.message_id);
       if (!isConversationId(messageId)) throw new ApiContractError();
-      return { messageId, reason: string(trigger.reason), triggeredAt: timestamp(trigger.created_at) };
+      return { messageId, reason: string(trigger.reason), triggeredAt: timestamp(trigger.created_at),
+        revision: count(trigger.revision) };
     }),
   };
 }

@@ -7,6 +7,7 @@ import { Button } from "../../../components/ui/Button";
 import { Alert } from "../../../components/ui/Feedback";
 import { Spinner } from "../../../components/ui/Spinner";
 import { ApiError } from "../../../lib/api";
+import type { ActionTarget } from "../actionTarget";
 import { getFiche, type Fiche, type FicheEvent, type FicheField, type Opportunity, type Vehicle } from "./api";
 import { FicheFieldRow, Source, type EvidenceNavigation } from "./FicheFieldRow";
 import { SalesWorkflow } from "./SalesWorkflow";
@@ -15,6 +16,7 @@ import "./fiche.css";
 
 type Props = {
   conversationId: string; refreshKey: number; onError: (error: unknown) => void; onSource: EvidenceNavigation;
+  actionTarget?: ActionTarget;
 };
 type ContentProps = Omit<Props, "refreshKey"> & { data: Fiche; reload: () => void };
 const identity = ["first_name", "last_name", "city", "profession", "company_name", "neighborhood", "customer_type",
@@ -56,10 +58,13 @@ function Fields({ items, props }: { items: FicheField[]; props: ContentProps }) 
     reload={props.reload} onError={props.onError} onSource={props.onSource} />)}</div>;
 }
 
-function Projects({ data, children }: { data: Fiche; children: (opportunity: Opportunity) => ReactNode }) {
+function Projects({ data, children, targetId }: {
+  data: Fiche; children: (opportunity: Opportunity) => ReactNode; targetId?: string;
+}) {
   if (!data.opportunities.length) return <p className="fiche-muted">Aucun projet d’achat renseigné.</p>;
-  return data.opportunities.map((opportunity, index) => <section className="fiche-project" key={opportunity.id}>
-    <h4>Projet d’achat {index + 1}</h4>
+  return data.opportunities.map((opportunity, index) => <section className="fiche-project" key={opportunity.id}
+    data-action-target={opportunity.id === targetId ? "" : undefined}>
+    <h4 tabIndex={opportunity.id === targetId ? -1 : undefined}>Projet d’achat {index + 1}</h4>
     {children(opportunity)}
   </section>);
 }
@@ -106,7 +111,9 @@ function Quotations({ props }: { props: ContentProps }) {
     <h4>Devis</h4>
     {!props.data.quotations.length && <p className="fiche-muted">Aucun devis suivi.</p>}
     <ul className="fiche-events">{props.data.quotations.map((item) => (
-      <li key={item.id}><details>
+      <li key={item.id} data-action-target={props.actionTarget?.control === "fiche_quotation" &&
+        props.actionTarget.recordId === item.id ? "" : undefined}><details
+        open={props.actionTarget?.control === "fiche_quotation" && props.actionTarget.recordId === item.id || undefined}>
         <summary>{labels[item.status]}{item.historical ? " · Historique" : ""}</summary>
         <Source value={item.request.evidence} onSource={props.onSource} />
         {item.outcome && <Source value={item.outcome.evidence} onSource={props.onSource} />}
@@ -284,8 +291,9 @@ function FicheContent(props: ContentProps) {
         </VehicleGroup>
       </>}</Projects>
     </Section>
-    <Section icon={CalendarCheckIcon} title="Suivi commercial">
-      <Projects data={data}>{(project) => <>
+    <Section icon={CalendarCheckIcon} title="Suivi commercial"
+      defaultOpen={props.actionTarget?.control === "fiche_quotation" || props.actionTarget?.control === "fiche_project" || undefined}>
+      <Projects data={data} targetId={props.actionTarget?.control === "fiche_project" ? props.actionTarget.recordId : undefined}>{(project) => <>
         <Fields items={values(project.fields, progressFields)} props={props} />
         <VehicleGroup data={data} project={project}>{(vehicle) =>
           <Fields items={values(vehicle.fields, progressFields)} props={props} />}
@@ -294,8 +302,9 @@ function FicheContent(props: ContentProps) {
       <EventList items={[...data.sales_progress, ...data.other_events]} props={props} empty="Aucun événement commercial relevé." />
       <Quotations props={props} />
     </Section>
-    <Section icon={SignpostIcon} title="Actions et relances">
-      <SalesWorkflow data={data} reload={props.reload} onError={props.onError} />
+    <Section icon={SignpostIcon} title="Actions et relances" defaultOpen={props.actionTarget?.control === "fiche_sales_record" || undefined}>
+      <SalesWorkflow data={data} reload={props.reload} onError={props.onError}
+        targetId={props.actionTarget?.control === "fiche_sales_record" ? props.actionTarget.recordId : undefined} />
       <Fields items={data.follow_up_fields} props={props} />
       <EventList items={data.follow_up} props={props} empty="Aucun rappel ou engagement relevé." />
       <Projects data={data}>{(project) => <>
@@ -311,7 +320,7 @@ function FicheContent(props: ContentProps) {
   </>;
 }
 
-export function ClientFichePanel({ conversationId, refreshKey, onError, onSource }: Props) {
+export function ClientFichePanel({ conversationId, refreshKey, onError, onSource, actionTarget }: Props) {
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<{ data?: Fiche; error?: boolean }>();
   const reload = () => {
@@ -330,12 +339,33 @@ export function ClientFichePanel({ conversationId, refreshKey, onError, onSource
     });
     return () => controller.abort();
   }, [conversationId, refreshKey, retry, onError]);
+  const data = result?.data;
+  const targets = actionTarget?.control === "fiche_sales_record" ? data?.sales?.records
+    : actionTarget?.control === "fiche_quotation" ? data?.quotations
+    : actionTarget?.control === "fiche_project" ? data?.opportunities : undefined;
+  const target = targets?.find(({ id }) => id === actionTarget?.recordId);
+  const targetId = target?.id;
   return <div className="fiche" lang="fr">
     {!result && <p className="fiche-loading" role="status"><Spinner /> Chargement de la fiche client…</p>}
     {result?.error && <Alert tone="error">Impossible d’actualiser la fiche client.
       <Button variant="quiet" onClick={reload}>Réessayer</Button>
     </Alert>}
-    {result?.data && <FicheContent data={result.data} conversationId={conversationId}
-      reload={reload} onError={onError} onSource={onSource} />}
+    {data && <>
+      {actionTarget && !target && <Alert>Cet élément n’est plus disponible dans la fiche.</Alert>}
+      <div key={targetId} ref={targetId ? scrollToAction : undefined}>
+        <FicheContent data={data} conversationId={conversationId}
+          reload={reload} onError={onError} onSource={onSource} actionTarget={actionTarget} />
+      </div>
+    </>}
   </div>;
+}
+
+function scrollToAction(container: HTMLDivElement | null) {
+  if (!container) return;
+  const frame = requestAnimationFrame(() => {
+    const row = container.querySelector("[data-action-target]");
+    row?.scrollIntoView({ block: "start" });
+    row?.querySelector<HTMLElement>("[tabindex='-1'], button, summary")?.focus({ preventScroll: true });
+  });
+  return () => cancelAnimationFrame(frame);
 }

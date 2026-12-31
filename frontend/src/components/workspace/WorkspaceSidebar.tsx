@@ -1,9 +1,10 @@
-import { BooksIcon, ChatsCircleIcon, ShieldCheckIcon } from "@phosphor-icons/react";
+import { BooksIcon, ChatsCircleIcon, ListChecksIcon, ShieldCheckIcon } from "@phosphor-icons/react";
 import { Link } from "react-router";
+import { NotificationButton } from "../../features/notifications/NotificationButton";
 import { initials } from "../../lib/initials";
 import "./workspace.css";
 
-export function WorkspaceSidebar({ name, active }: { name: string; active: "inbox" | "resources" | "account" }) {
+export function WorkspaceSidebar({ name, active }: { name: string; active: "inbox" | "resources" | "account" | "commercial" }) {
   return (
     <aside className="workspace-sidebar">
       <Link className="auth-logo workspace-brand" to="/conversations" aria-label="Bi3Li conversations">
@@ -15,9 +16,13 @@ export function WorkspaceSidebar({ name, active }: { name: string; active: "inbo
         <Link to="/conversations" aria-current={active === "inbox" ? "page" : undefined}>
           <ChatsCircleIcon size={22} weight={active === "inbox" ? "duotone" : "regular"} aria-hidden="true" /><span>Inbox</span>
         </Link>
+        <Link to="/pilotage" aria-current={active === "commercial" ? "page" : undefined}>
+          <ListChecksIcon size={22} weight={active === "commercial" ? "duotone" : "regular"} aria-hidden="true" /><span>Pilotage</span>
+        </Link>
         <Link to="/resources" aria-current={active === "resources" ? "page" : undefined}>
           <BooksIcon size={22} weight={active === "resources" ? "duotone" : "regular"} aria-hidden="true" /><span>Resources</span>
         </Link>
+        <NotificationButton />
         <Link to="/dashboard" aria-current={active === "account" ? "page" : undefined}>
           <ShieldCheckIcon size={22} weight={active === "account" ? "duotone" : "regular"} aria-hidden="true" /><span>Account</span>
         </Link>

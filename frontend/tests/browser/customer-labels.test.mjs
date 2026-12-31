@@ -84,6 +84,7 @@ async function fixture(t, { width = 1440, theme = "light", chat = false } = {}) 
     const scoped = threads.filter((thread) => !query.has("account_id") || thread.account.id === query.get("account_id"));
     if (path === "/api/v1/auth/me") return json({ id: id(40), email: "test@example.test", full_name: "Conseiller Bi3Li" });
     if (path === "/api/v1/whatsapp/accounts") return json(accounts);
+    if (path === "/api/v1/notifications/unread") return json({ unread: 0 });
     if (path === "/api/v1/account/automatic-sending" && method === "GET") {
       return json({ enabled: false, test_recipient_configured: false, activity: [] });
     }

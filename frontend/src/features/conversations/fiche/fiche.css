@@ -3,6 +3,13 @@
   overflow-wrap: anywhere;
 }
 
+.fiche [data-action-target] {
+  background: var(--primary-soft);
+  outline: 1px solid var(--focus);
+  border-radius: var(--radius-sm);
+  scroll-margin-block-start: var(--space-2);
+}
+
 .fiche-intro {
   padding: var(--space-5) var(--space-4) var(--space-4);
   background: var(--surface);

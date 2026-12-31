@@ -22,6 +22,14 @@ export const router = createBrowserRouter([
       },
       { path: "/dashboard", element: <AuthGate screen="dashboard"><DashboardPage /></AuthGate> },
       {
+        path: "/pilotage",
+        hydrateFallbackElement: <Spinner label="Chargement du pilotage" />,
+        lazy: async () => {
+          const { CommercialPage } = await import("../features/commercial/CommercialPage");
+          return { element: <AuthGate screen="commercial"><CommercialPage /></AuthGate> };
+        },
+      },
+      {
         path: "/resources/:resourceId?",
         hydrateFallbackElement: <Spinner label="Loading resources" />,
         lazy: async () => {

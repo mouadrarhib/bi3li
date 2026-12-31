@@ -1,6 +1,7 @@
 """Build the public dossier from a single conversation's verified ledger projection."""
 
 from collections import defaultdict
+from dataclasses import dataclass
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.customer_intelligence import queries
 from app.customer_intelligence.city_review import review_city
-from app.customer_intelligence.evidence import Bound
+from app.customer_intelligence.evidence import Bound, Review
 from app.customer_intelligence.fiche_schemas import (
     ClientFiche,
     EditFicheField,
@@ -40,9 +41,16 @@ from app.customer_intelligence.manual import (
     manual_value,
 )
 from app.customer_intelligence.persistence import FicheSnapshot, PersistentConversationAnalysis
-from app.customer_intelligence.sales import build_assistance, sales_records, validate_sales_change
+from app.customer_intelligence.sales import (
+    actionable_quotations,
+    build_assistance,
+    closed_stage,
+    sales_records,
+    validate_sales_change,
+)
 from app.customer_intelligence.sales_schemas import (
     ManualSalesChange,
+    SalesRecord,
     SavedSalesEntry,
     SaveSalesEntry,
 )
@@ -412,6 +420,24 @@ class _FicheProjection:
             for key, quote in self.state.quotations.items()
         ]
 
+    def inactive_scopes(self) -> tuple[set[str], set[str]]:
+        inactive_vehicles = {
+            item.key
+            for record in self.snapshot.records if isinstance(record, Review)
+            for item in record.operations
+            if item.operation.operation == "create_vehicle" and item.key not in self.current
+        }
+        projects_with_current_vehicles = {
+            owner_id for vehicle_id, owner_id in self.state.vehicle_owners.items()
+            if vehicle_id not in inactive_vehicles
+        }
+        inactive_projects = {
+            key for key in self.state.opportunities
+            if key not in projects_with_current_vehicles
+            and not self.state.is_current(self.state.history[key])
+        }
+        return inactive_projects, inactive_vehicles
+
     def history(self) -> list[FicheChange]:
         changes: dict[str, FicheChange] = {}
         for record in self.snapshot.records:
@@ -498,6 +524,60 @@ class _FicheProjection:
         return FicheFieldHistory(revision=self.snapshot.revision, current=current, history=changes)
 
 
+@dataclass(frozen=True)
+class QueueProject:
+    stage: FicheField
+    vehicle_models: dict[str, FicheField]
+    active: bool
+    payment_method: FicheField
+    vehicle_payments: list[FicheField]
+
+
+@dataclass(frozen=True)
+class FicheSalesQueue:
+    projects: dict[str, QueueProject]
+    quotations: list[FicheQuotation]
+    records: list[SalesRecord]
+    callback_permission: bool | None
+
+
+def project_sales_queue(conversation_id: UUID, snapshot: FicheSnapshot) -> FicheSalesQueue:
+    """Reuse fiche decisions without constructing a full public dossier or history."""
+    fiche = _FicheProjection(conversation_id, snapshot)
+    inactive_projects, inactive_vehicles = fiche.inactive_scopes()
+    models: dict[str, dict[str, FicheField]] = defaultdict(dict)
+    payments: dict[str, list[FicheField]] = defaultdict(list)
+    for key, values in fiche.state.vehicles.items():
+        if key not in inactive_vehicles:
+            owner = fiche.owners["vehicle", key]
+            project_id = fiche.state.vehicle_owners[key]
+            models[project_id][key] = fiche._field(owner, "model", values.get("model"))
+            payments[project_id].append(
+                fiche._field(owner, "payment_method", values.get("payment_method")),
+            )
+    projects = {
+        key: QueueProject(
+            fiche._field(fiche.owners["opportunity", key], "sales_stage", None),
+            models[key], key not in inactive_projects,
+            fiche._field(fiche.owners["opportunity", key], "payment_method", values.get("payment_method")),
+            payments[key],
+        )
+        for key, values in fiche.state.opportunities.items()
+    }
+    open_projects = {
+        key for key, project in projects.items()
+        if project.active and not closed_stage(project.stage)
+    }
+    records = sales_records(
+        record for record in snapshot.records if isinstance(record, ManualSalesEdit)
+    )
+    return FicheSalesQueue(
+        projects,
+        actionable_quotations(fiche.quotations(), open_projects, inactive_vehicles),
+        list(records.values()), snapshot.state.permission("call"),
+    )
+
+
 def read_fiche(
     sessions: sessionmaker[Session], *, user_id: UUID, conversation_id: UUID
 ) -> ClientFiche:
@@ -540,15 +620,7 @@ def read_fiche(
         history=history,
     )
     state = snapshot.state
-    inactive_vehicles = {
-        change.id for change in history
-        if change.action == "create_vehicle" and change.id not in fiche.current
-    }
-    inactive_projects = {
-        project.id for project in opportunities
-        if not state.is_current(state.history[project.id])
-        and all(vehicle.id in inactive_vehicles for vehicle in project.vehicles)
-    }
+    inactive_projects, inactive_vehicles = fiche.inactive_scopes()
     result.sales = build_assistance(
         result, list(sales_records(
             record for record in snapshot.records if isinstance(record, ManualSalesEdit)

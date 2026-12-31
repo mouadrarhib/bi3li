@@ -3,13 +3,17 @@ import {
   WarningCircleIcon, WhatsappLogoIcon,
 } from "@phosphor-icons/react";
 import {
-  lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState,
+  lazy, memo, Suspense, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState,
   type FormEvent,
 } from "react";
-import { Link, useLocation } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { Button } from "../../components/ui/Button";
 import { Spinner } from "../../components/ui/Spinner";
-import { ApiError } from "../../lib/api";
+import { ApiError, isRecord } from "../../lib/api";
+import { readActionTarget } from "./actionTarget";
+import { NotificationButton } from "../notifications/NotificationButton";
+import { NotificationContext } from "../notifications/notificationContext";
+import { DraftContext } from "./draftContext";
 import { isResourceMedia, type Item, type ResourceMedia } from "../resources/api";
 import { useLibraryQuery } from "../resources/useLibraryQuery";
 import { attachmentUrl, getConversation, listMessages, markRead, type Conversation, type DeliveryUpdate, type Message } from "./api";
@@ -174,6 +178,13 @@ type Props = {
 
 export function ChatPanel(props: Props) {
   const location = useLocation();
+  const navigate = useNavigate();
+  const [actionTarget] = useState(() => readActionTarget(location.search));
+  const notifications = useContext(NotificationContext);
+  const drafts = useContext(DraftContext);
+  const fromNotification = isRecord(location.state) && typeof location.state.notification === "string";
+  const pilotageSearch = isRecord(location.state) && typeof location.state.pilotageSearch === "string"
+    ? location.state.pilotageSearch : undefined;
   const { id, preview, revision, inboundRevision, preparationRevision, ficheRevision, confirmed = emptyMessages, deliveryUpdates, reconcile, sending, unconfirmed, sendError,
     onError, onRead, send, sendAttachment, sendResources, sendReply, batch, resumeResources, discardResources,
     checkSend, uploadProgress } = props;
@@ -323,10 +334,19 @@ export function ChatPanel(props: Props) {
     }
   }, [active, atBottom, details]);
 
-  const [draft, setDraft] = useState<TextDraft>({ text: "", sourceIds: [] });
-  const draftResources = useRef(new Map<string, { reviewId: string; resourceId: string }>());
+  const [draft, setDraft] = useState<TextDraft>(() => drafts?.get(id)?.draft ?? { text: "", sourceIds: [] });
+  const [draftResources] = useState(() =>
+    drafts?.get(id)?.resources ?? new Map<string, { reviewId: string; resourceId: string }>(),
+  );
+  useLayoutEffect(() => {
+    if (!drafts) return;
+    if (draft.text || draft.sourceIds.length) drafts.set(id, { draft, resources: draftResources });
+    else drafts.delete(id);
+  }, [draft, draftResources, drafts, id]);
   const draftInput = useRef<HTMLTextAreaElement>(null);
-  const [pickerTab, setPickerTab] = useState<SidebarTab>();
+  const [pickerTab, setPickerTab] = useState<SidebarTab | undefined>(
+    actionTarget && actionTarget.control !== "assistance" ? "fiche" : undefined,
+  );
   const [sourceId, setSourceId] = useState<string>();
   const [sourceNotice, setSourceNotice] = useState("");
   const { loadingMore, error: historyError, more: loadOlder } = history;
@@ -374,11 +394,11 @@ export function ChatPanel(props: Props) {
     event.preventDefault();
     if (!canSend || !send(id, draft, restore)) return;
     const selected = draft.sourceIds.flatMap((itemId) => {
-      const item = draftResources.current.get(itemId);
+      const item = draftResources.get(itemId);
       return item && item.reviewId === activeReview ? [item.resourceId] : [];
     });
     if (selected.length) reportFeedback(activeReview, selected);
-    draftResources.current.clear();
+    draftResources.clear();
     setDraft({ text: "", sourceIds: [] });
     jumpToLatest();
   }
@@ -413,8 +433,8 @@ export function ChatPanel(props: Props) {
   function insertResourceText(item: Item) {
     if (!item.text || (!draft.sourceIds.includes(item.id) && draft.sourceIds.length >= 10)) return false;
     const text = item.text;
-    if (activeReview) draftResources.current.set(item.id, { reviewId: activeReview, resourceId: item.resource_id });
-    else draftResources.current.delete(item.id);
+    if (activeReview) draftResources.set(item.id, { reviewId: activeReview, resourceId: item.resource_id });
+    else draftResources.delete(item.id);
     setDraft((current) => ({
       text: current.text ? `${current.text}\n\n${text}` : text,
       sourceIds: [...new Set([...current.sourceIds, item.id])],
@@ -426,10 +446,20 @@ export function ChatPanel(props: Props) {
   return (
     <section className="inbox-chat" aria-label="Conversation">
       <header className="inbox-chat-head">
+        {fromNotification ? <button className="ui-icon-button" type="button" aria-label="Retour aux notifications"
+          onClick={() => { void navigate(-1); notifications?.open(); }}><ArrowLeftIcon size={23} /></button> :
+        actionTarget || pilotageSearch !== undefined ? <Link className="ui-icon-button" to={{ pathname: "/pilotage", search: pilotageSearch }}
+          onClick={(event) => {
+            if (pilotageSearch !== undefined && event.button === 0 && !event.metaKey && !event.ctrlKey &&
+                !event.shiftKey && !event.altKey) {
+              event.preventDefault();
+              void navigate(-1);
+            }
+          }} aria-label="Retour au pilotage" title="Retour au pilotage"><ArrowLeftIcon size={23} /></Link> :
         <Link className="ui-icon-button inbox-back" to={{ pathname: "/conversations", search: location.search }}
           replace aria-label="Back to conversations">
           <ArrowLeftIcon size={23} />
-        </Link>
+        </Link>}
         {contact && <ContactAvatar name={contact.contact.name} />}
         <div className="inbox-chat-title">
           <h2 dir="auto" tabIndex={-1} ref={heading}>{contact ? contactName(contact) : "Conversation"}</h2>
@@ -451,8 +481,10 @@ export function ChatPanel(props: Props) {
         <button className="ui-icon-button" type="button" title="Fiche client" aria-label="Ouvrir la fiche client" aria-haspopup="dialog"
           onClick={() => setPickerTab("fiche")}><IdentificationCardIcon size={22} aria-hidden="true" /></button>
         <StopAutomaticSending onError={onError} />
+        <NotificationButton compact />
       </header>
       {labelSummary && <ConversationLabels conversation={labelSummary} assistance={assistance}
+        assistanceTarget={actionTarget?.control === "assistance" ? actionTarget.recordId : undefined}
         catalog={props.catalog} changed={props.onLabelsChanged} onError={onError} messages={messages}
         onSource={(messageId) => { setSourceNotice(""); setSourceId(messageId); }} />}
       <div className="inbox-timeline-frame">
@@ -556,7 +588,7 @@ export function ChatPanel(props: Props) {
               disabled={!details?.account.active} placeholder={details?.account.active ? "Write a message…" : "Messaging unavailable"}
               onChange={(event) => {
                 const text = event.target.value;
-                if (!text.trim()) draftResources.current.clear();
+                if (!text.trim()) draftResources.clear();
                 setDraft((current) => ({ text, sourceIds: text.trim() ? current.sourceIds : [] }));
               }}
               onKeyDown={(event) => {
@@ -578,7 +610,7 @@ export function ChatPanel(props: Props) {
         <ResourcePicker
           conversationId={id}
           recipient={contact ? contactName(contact) : "this conversation"}
-          initialTab={pickerTab} ficheRevision={ficheRevision} onError={onError}
+          initialTab={pickerTab} ficheRevision={ficheRevision} onError={onError} actionTarget={actionTarget}
           onSource={(messageId) => { setSourceNotice(""); setSourceId(messageId); }}
           close={() => setPickerTab(undefined)} insertText={insertResourceText}
           send={(items) => {

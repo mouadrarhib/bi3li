@@ -75,6 +75,15 @@ class ContactLabelsEvent(EventEnvelope[ContactLabelsEventData]):
     type: Literal["contact.labels_updated"] = "contact.labels_updated"
 
 
+class NotificationsEventData(BaseModel):
+    """Invalidate the recipient's REST snapshot without exposing notification content."""
+
+
+class NotificationsEvent(EventEnvelope[NotificationsEventData]):
+    type: Literal["notifications.updated"] = "notifications.updated"
+    data: NotificationsEventData = Field(default_factory=NotificationsEventData)
+
+
 type RealtimeEvent = (
     MessageEvent
     | ConversationEvent
@@ -84,4 +93,5 @@ type RealtimeEvent = (
     | LabelEvent
     | ContactLabelsEvent
     | AssistanceEvent
+    | NotificationsEvent
 )

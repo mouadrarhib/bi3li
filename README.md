@@ -1245,6 +1245,29 @@ export PATH="$pg/usr/bin:$PATH"
 export LD_LIBRARY_PATH="$pg/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ```
 
+### Pilotage and the commercial operational queue
+
+Open **Pilotage** (`/pilotage`) from the workspace navigation. The action queue
+links to the existing conversation controls. **Activité commerciale** shows
+period activity and the current pipeline with drilldowns. The corresponding
+endpoints are `GET /api/v1/commercial/actions`, `GET /api/v1/commercial/summary`
+and `GET /api/v1/commercial/summary/{metric}`.
+Apply `python -m alembic upgrade head` from `backend/` before
+starting the API. The projection worker backfills in bounded batches; run
+`python -m app.commercial.refresh --max-batches 20` from `backend/` to process
+an explicit batch budget. See the [API contract, metric definitions and recovery
+commands](docs/commercial-operational-queue.md#incremental-postgresql-projection).
+
+### In-app commercial notifications
+
+Open **Alertes** from workspace navigation or the mobile conversation header.
+The notification center shows unread counts and links to existing assistance
+and Client Fiche controls. Apply `python -m alembic upgrade head` before
+starting the API. The existing commercial worker processes reminders from
+PostgreSQL. See the [notification rules and mobile push audit](docs/commercial-notifications.md).
+See the [commercial verification closeout](docs/commercial-verification.md)
+for combined workflow tests, performance measurements, and local deployment checks.
+
 ### Client fiche API
 
 See the [Milestone 9 closeout](docs/ai/client-fiche.md) for capabilities,

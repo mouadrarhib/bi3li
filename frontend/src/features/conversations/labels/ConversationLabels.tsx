@@ -6,15 +6,7 @@ import { Input } from "../../../components/ui/Input";
 import { resolveAssistance, setContactLabel, type Assistance, type Conversation, type Message } from "../api";
 import { CatalogStatus, CustomChips, LabelChip, LabelDialog, type CatalogView } from "./LabelUI";
 import { useLabelAction } from "./useLabelAction";
-
-const reasonLabels: Readonly<Record<string, string>> = {
-  salesperson_review: "Intervention du conseiller",
-  callback_requested: "Rappel demandé",
-  quotation_requested: "Devis demandé",
-  pricing_or_negotiation: "Prix ou négociation",
-  financing_requested: "Financement demandé",
-  resource_unavailable: "Ressource à trouver",
-};
+import { reasonLabels } from "../actionTarget";
 const date = new Intl.DateTimeFormat("fr", { dateStyle: "medium", timeStyle: "short" });
 
 function AssignLabels({ conversation, catalog, changed, close, onError }: {
@@ -65,15 +57,23 @@ function AssignLabels({ conversation, catalog, changed, close, onError }: {
   </LabelDialog>;
 }
 
-function AssistanceDialog({ id, assistance, messages, changed, close, onError, onSource }: {
+function AssistanceDialog({ id, assistance, messages, changed, close, onError, onSource, target }: {
   id: string; assistance: Assistance | null; messages: readonly Message[]; changed: () => void;
   close: () => void; onError: (error: unknown) => void; onSource: (messageId: string) => void;
+  target?: string;
 }) {
   const action = useLabelAction(onError);
   // Keep a successful resolution visible until REST catches up. A higher revision always wins.
   const [resolved, setResolved] = useState<Assistance>();
   const [conflictedRevision, setConflictedRevision] = useState<number>();
   const current = !resolved || (assistance && assistance.revision >= resolved.revision) ? assistance : resolved;
+  // The API orders the triggers by revision; the first trigger opened this episode.
+  const differentEpisode = target !== undefined && target !== String(current?.triggers[0]?.revision);
+  if (differentEpisode) return <LabelDialog title="Assistance humaine" busy={action.busy} close={close}>
+    <div className="library-dialog-body">
+      <p>Cette demande d’assistance n’est plus disponible. Fermez cette fenêtre pour consulter la conversation à jour.</p>
+    </div>
+  </LabelDialog>;
   const sources = new Map<string, { reasons: string[]; triggeredAt: string }>();
   for (const trigger of current?.triggers ?? []) {
     const reason = Object.hasOwn(reasonLabels, trigger.reason)
@@ -126,11 +126,12 @@ function AssistanceDialog({ id, assistance, messages, changed, close, onError, o
   </LabelDialog>;
 }
 
-export function ConversationLabels({ conversation, assistance, catalog, messages, changed, onError, onSource }: {
+export function ConversationLabels({ conversation, assistance, catalog, messages, changed, onError, onSource, assistanceTarget }: {
   conversation: Conversation; assistance: Assistance | null; catalog: CatalogView; messages: readonly Message[];
   changed: () => void; onError: (error: unknown) => void; onSource: (messageId: string) => void;
+  assistanceTarget?: string;
 }) {
-  const [open, setOpen] = useState<"labels" | "assistance">();
+  const [open, setOpen] = useState<"labels" | "assistance" | "target" | undefined>(assistanceTarget ? "target" : undefined);
   const close = () => setOpen(undefined);
   const empty = !conversation.labels.length && assistance?.status !== "active";
   return <>
@@ -147,7 +148,7 @@ export function ConversationLabels({ conversation, assistance, catalog, messages
     </section>
     {open === "labels" && <AssignLabels conversation={conversation} catalog={catalog}
       changed={changed} onError={onError} close={close} />}
-    {open === "assistance" && <AssistanceDialog id={conversation.id} assistance={assistance} messages={messages}
-      changed={changed} onError={onError} onSource={onSource} close={close} />}
+    {(open === "assistance" || open === "target") && <AssistanceDialog id={conversation.id} assistance={assistance} messages={messages}
+      changed={changed} onError={onError} onSource={onSource} close={close} target={open === "target" ? assistanceTarget : undefined} />}
   </>;
 }

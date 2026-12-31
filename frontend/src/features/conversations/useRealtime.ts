@@ -12,16 +12,19 @@ const eventTypes = new Set([
   "assistance.updated",
 ]);
 
-export function useRealtime(
-  onSync: (changes: {
-    conversations: ReadonlySet<string>;
-    transcriptions: ReadonlySet<string>;
-    preparations: ReadonlySet<string>;
-    fiches: ReadonlySet<string>;
-    assistance: ReadonlySet<string>;
-    labelCatalog: boolean;
-    labelSummaries: boolean;
-  } | null) => void,
+export type RealtimeChanges = {
+  conversations: ReadonlySet<string>;
+  transcriptions: ReadonlySet<string>;
+  preparations: ReadonlySet<string>;
+  fiches: ReadonlySet<string>;
+  assistance: ReadonlySet<string>;
+  labelCatalog: boolean;
+  labelSummaries: boolean;
+  notifications: boolean;
+};
+
+export function useRealtimeConnection(
+  onSync: (changes: RealtimeChanges | null) => void,
   onExpired: () => void,
   onDelivery: (update: DeliveryUpdate) => void,
   onInbound: (conversationId: string) => void,
@@ -46,7 +49,7 @@ export function useRealtime(
     const emptyChanges = () => ({
       conversations: new Set<string>(), transcriptions: new Set<string>(), preparations: new Set<string>(),
       fiches: new Set<string>(), assistance: new Set<string>(),
-      labelCatalog: false, labelSummaries: false,
+      labelCatalog: false, labelSummaries: false, notifications: false,
     });
     let changed = emptyChanges();
 
@@ -71,9 +74,10 @@ export function useRealtime(
           || typeof frame.event_id !== "string" || typeof frame.timestamp !== "string"
           || !isRecord(frame.data)) return;
         const labelChange = labelInvalidation(frame.type, frame.data);
+        const notificationChange = frame.type === "notifications.updated";
         const conversationId = typeof frame.data.conversation_id === "string"
           && isConversationId(frame.data.conversation_id) ? frame.data.conversation_id : undefined;
-        if (!labelChange && (!eventTypes.has(frame.type) || !conversationId)) return;
+        if (!notificationChange && !labelChange && (!eventTypes.has(frame.type) || !conversationId)) return;
 
         const isTranscription = frame.type === "transcription.completed" || frame.type === "transcription.failed";
         let eventKey = frame.event_id;
@@ -96,7 +100,9 @@ export function useRealtime(
           const oldest = seen.values().next().value;
           if (oldest !== undefined) seen.delete(oldest);
         }
-        if (labelChange) {
+        if (notificationChange) {
+          changed.notifications = true;
+        } else if (labelChange) {
           changed.labelCatalog = true;
           if (labelChange === "summaries") changed.labelSummaries = true;
         } else if (conversationId) {

@@ -15,6 +15,7 @@ import { libraryError, useLibraryQuery } from "../resources/useLibraryQuery";
 import { AudioPlayer } from "./media/AudioPlayer";
 import "./resource-picker.css";
 import { ClientFichePanel } from "./fiche/ClientFichePanel";
+import type { ActionTarget } from "./actionTarget";
 import type { EvidenceNavigation } from "./fiche/FicheFieldRow";
 
 export type SidebarTab = "resources" | "fiche";
@@ -127,12 +128,13 @@ function PickerGroupItems({ resourceId, filters, selected, blocked, toggle, inse
 
 export default function ResourcePicker({
   conversationId, recipient, initialTab, ficheRevision, onSource, onError, close, insertText,
-  send, sendBlocked, sendNotice,
+  send, sendBlocked, sendNotice, actionTarget,
 }: {
   conversationId: string; recipient: string; close: () => void; insertText: (item: Item) => boolean;
   initialTab: SidebarTab; ficheRevision: number; onSource: EvidenceNavigation; onError: (error: unknown) => void;
   send: (items: readonly ResourceMedia[]) => boolean;
   sendBlocked: boolean; sendNotice?: string;
+  actionTarget?: ActionTarget;
 }) {
   const { expireSession } = useAuth();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -434,7 +436,7 @@ export default function ResourcePicker({
       <div className="inbox-picker-fiche" role="tabpanel" id={`${title}-fiche`}
         aria-labelledby={`${title}-fiche-tab`} hidden={tab !== "fiche"}>
         {ficheOpened && <ClientFichePanel key={conversationId} conversationId={conversationId}
-          refreshKey={ficheRevision} onError={onError} onSource={(messageId) => {
+          refreshKey={ficheRevision} onError={onError} actionTarget={actionTarget} onSource={(messageId) => {
             if (vehicleRequest.current) return;
             dialog.current?.close();
             onSource(messageId);

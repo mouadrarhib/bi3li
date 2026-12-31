@@ -8,7 +8,7 @@ from pydantic import TypeAdapter
 
 from app.customer_intelligence.automatic_review import safe_for_automatic_review
 from app.customer_intelligence.contract import Proposals, parse_output, validate_catalog_resolutions
-from app.customer_intelligence.evidence import InboxSource, Review, review
+from app.customer_intelligence.evidence import InboxSource, Review, reuse_local_receipt, review
 from app.customer_intelligence.provider import (
     ContextualExtractor,
     ExtractionError,
@@ -109,7 +109,11 @@ class ConversationAnalysis:
         )
 
     def restore(
-        self, history: Sequence[Review | ManualCity], failed_delivery_ids: frozenset[UUID]
+        self,
+        history: Sequence[Review | ManualCity],
+        failed_delivery_ids: frozenset[UUID],
+        *,
+        reuse_verified_bindings: bool = False,
     ) -> None:
         """Keep original receipts for retries, but only replay the latest eligible sources."""
         self.failed_delivery_ids = failed_delivery_ids
@@ -126,7 +130,9 @@ class ConversationAnalysis:
             for r in self._receipts.values()
             if self._inbox[r.message.source_message_id].message_id not in failed_delivery_ids
         )
-        self._replay([], sorted(timeline, key=self._time))
+        self._replay(
+            [], sorted(timeline, key=self._time), reuse_verified_bindings=reuse_verified_bindings,
+        )
 
     def _previous(self, message: Message) -> Review | None:
         if message.key not in self._receipts:
@@ -197,7 +203,11 @@ class ConversationAnalysis:
         return deepcopy(result)
 
     def _replay(
-        self, records: list[Review | ManualCity], suffix: Sequence[Review | ManualCity]
+        self,
+        records: list[Review | ManualCity],
+        suffix: Sequence[Review | ManualCity],
+        *,
+        reuse_verified_bindings: bool = False,
     ) -> None:
         # Revalidate only previously accepted evidence against its chronological prefix.
         # A delayed message, transcript change or delivery failure can invalidate later links.
@@ -206,16 +216,25 @@ class ConversationAnalysis:
                 records.append(later)
                 continue
             later = self._receipts[later.message.key]
+            if reuse_verified_bindings and not later.operations:
+                # Still retain the message and its revision as context for later reviews.
+                # An empty committed receipt has no transitions or orphan declarations to check.
+                records.append(later)
+                continue
             linked = {
                 key
                 for item in later.operations
                 for key in (*item.scope, *item.compared)
                 if key != item.key
             }
+            referenced = frozenset(alias for alias, key in later.keys.items() if key in linked)
+            if reuse_verified_bindings and (verified := reuse_local_receipt(later)) is not None:
+                records.append(admit(records, project(records), verified, referenced))
+                continue
             prior = Proposals(
                 tuple(item.operation for item in later.operations),
                 later.issues,
-                frozenset(alias for alias, key in later.keys.items() if key in linked),
+                referenced,
             )
             records.append(self._validate(records, later.message, prior))
         self._positions = {
