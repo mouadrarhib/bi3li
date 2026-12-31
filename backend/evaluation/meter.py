@@ -1,6 +1,7 @@
 """One pre-flight ledger per run, including worker retries and failed requests."""
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from time import perf_counter
 
@@ -48,6 +49,9 @@ class Exchange:
         live: httpx.HTTPTransport | None,
         tape: list[dict] | None,
         calls: list[dict],
+        *,
+        extraction_fixture: Callable[[dict], str] | None = None,
+        extraction_only: bool = False,
     ):
         self.case, self.budget, self.live = case, budget, live
         self.tape, self.calls = tape, calls
@@ -55,6 +59,8 @@ class Exchange:
         self.truncated = False
         self.grouped = False
         self.on_reply = lambda: None
+        self.extraction_fixture = extraction_fixture
+        self.extraction_only = extraction_only
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         payload = json.loads(request.content)
@@ -72,6 +78,8 @@ class Exchange:
             if "automatic_items" in context
             else "reply"
         )
+        if self.extraction_only and phase != "extraction":
+            raise RuntimeError("Unexpected non-extraction request")
         index = len(self.calls)
         if self.truncated and self.tape is not None and index == len(self.tape):
             raise BudgetStop
@@ -86,6 +94,7 @@ class Exchange:
             "http_status": 503,
             "raw_json": None,
             "finish_reason": None,
+            "request_bytes": len(request.content),
         }
         started = perf_counter()
         if self.live is not None:
@@ -139,6 +148,10 @@ class Exchange:
                 saved = self.tape[index]
                 if saved["phase"] != phase or saved.get("attempt", self.attempt) != self.attempt:
                     raise ValueError("Recording stage mismatch")
+                if self.extraction_only and any(
+                    saved[key] != row[key] for key in ("context", "model", "thinking", "max_tokens")
+                ):
+                    raise ValueError("Recorded extraction context or settings mismatch")
                 for key in ("raw_json", "finish_reason", "usage", "http_status"):
                     row[key] = saved[key]
                 result = replay_response(row)
@@ -147,7 +160,9 @@ class Exchange:
                     row.update(
                         http_status=200,
                         finish_reason="stop",
-                        raw_json=reconstructed(self.case, context, phase),
+                        raw_json=self.extraction_fixture(context)
+                        if self.extraction_fixture
+                        else reconstructed(self.case, context, phase),
                     )
                     if self.grouped and phase == "extraction":
                         row["raw_json"] = grouped_sample(row["raw_json"])

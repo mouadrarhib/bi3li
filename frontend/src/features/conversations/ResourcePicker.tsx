@@ -1,4 +1,4 @@
-import { BooksIcon, CaretDownIcon, CaretRightIcon, CheckIcon, FunnelSimpleIcon, MagnifyingGlassIcon, StarIcon, XIcon } from "@phosphor-icons/react";
+import { BooksIcon, CaretDownIcon, CaretRightIcon, CheckIcon, FunnelSimpleIcon, IdentificationCardIcon, MagnifyingGlassIcon, StarIcon, XIcon } from "@phosphor-icons/react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { Button } from "../../components/ui/Button";
 import { Alert } from "../../components/ui/Feedback";
@@ -14,6 +14,10 @@ import { contentLanguage, itemIcons, Options } from "../resources/LibraryControl
 import { libraryError, useLibraryQuery } from "../resources/useLibraryQuery";
 import { AudioPlayer } from "./media/AudioPlayer";
 import "./resource-picker.css";
+import { ClientFichePanel } from "./fiche/ClientFichePanel";
+import type { EvidenceNavigation } from "./fiche/FicheFieldRow";
+
+export type SidebarTab = "resources" | "fiche";
 
 const sentDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -121,8 +125,12 @@ function PickerGroupItems({ resourceId, filters, selected, blocked, toggle, inse
   </>;
 }
 
-export default function ResourcePicker({ conversationId, recipient, close, insertText, send, sendBlocked, sendNotice }: {
+export default function ResourcePicker({
+  conversationId, recipient, initialTab, ficheRevision, onSource, onError, close, insertText,
+  send, sendBlocked, sendNotice,
+}: {
   conversationId: string; recipient: string; close: () => void; insertText: (item: Item) => boolean;
+  initialTab: SidebarTab; ficheRevision: number; onSource: EvidenceNavigation; onError: (error: unknown) => void;
   send: (items: readonly ResourceMedia[]) => boolean;
   sendBlocked: boolean; sendNotice?: string;
 }) {
@@ -131,6 +139,9 @@ export default function ResourcePicker({ conversationId, recipient, close, inser
   const pressedBackdrop = useRef(false);
   const listScroll = useRef<HTMLDivElement>(null);
   const title = useId();
+  const [tab, setTab] = useState<SidebarTab>(initialTab);
+  const [ficheOpened, setFicheOpened] = useState(initialTab === "fiche");
+  const [resourcesOpened, setResourcesOpened] = useState(initialTab === "resources");
   const [filters, setFilters] = useState<SearchFilters>({});
   const [search, setSearch] = useState("");
   const [view, setView] = useState<"all" | "favorites" | "recent">("all");
@@ -145,7 +156,7 @@ export default function ResourcePicker({ conversationId, recipient, close, inser
   const vehicleRequest = useRef<AbortController | null>(null);
   const photoRequest = useRef<AbortController | null>(null);
   const loadPreference = useCallback((signal: AbortSignal) => loadPickerVehicle(conversationId, signal), [conversationId]);
-  const preference = useLibraryQuery(loadPreference, expireSession);
+  const preference = useLibraryQuery(loadPreference, expireSession, resourcesOpened);
   const currentModel = chosenModel ?? preference.data ?? "";
   const pickerFilters = useMemo(() => ({
     ...filters, conversation_id: conversationId,
@@ -156,8 +167,8 @@ export default function ResourcePicker({ conversationId, recipient, close, inser
   }), [conversationId, currentModel, filters, view]);
   const load = useCallback((signal: AbortSignal) => loadPickerGroups(pickerFilters, offset, signal),
     [pickerFilters, offset]);
-  const results = useLibraryQuery(load, expireSession, !preference.loading);
-  const vehicles = useLibraryQuery(loadVehicles, expireSession);
+  const results = useLibraryQuery(load, expireSession, resourcesOpened && !preference.loading);
+  const vehicles = useLibraryQuery(loadVehicles, expireSession, resourcesOpened);
   const models = new Map(vehicles.data?.map((vehicle) => [vehicle.id, vehicle]));
   const selecting = Boolean(selectingPhotos);
 
@@ -268,6 +279,12 @@ export default function ResourcePicker({ conversationId, recipient, close, inser
     if (send([...selected.values()])) dialog.current?.close();
   }
 
+  function selectTab(next: SidebarTab) {
+    setTab(next);
+    if (next === "fiche") setFicheOpened(true);
+    else setResourcesOpened(true);
+  }
+
   return <dialog className="inbox-picker" ref={dialog} aria-labelledby={title} onClose={close}
     onPointerDown={(event) => { pressedBackdrop.current = event.button === 0 && isBackdrop(event); }}
     onPointerCancel={() => { pressedBackdrop.current = false; }}
@@ -279,12 +296,30 @@ export default function ResourcePicker({ conversationId, recipient, close, inser
     onCancel={(event) => { if (vehicleRequest.current) event.preventDefault(); }}>
     <div className="inbox-picker-layout">
       <header className="inbox-picker-heading">
-        <span className="inbox-picker-mark"><BooksIcon size={23} weight="duotone" aria-hidden="true" /></span>
-        <div><h2 id={title}>Resources</h2><p>Customer-facing items for <bdi>{recipient}</bdi></p>
-          <p>Internal items stay in the library.</p></div>
-        <button className="ui-icon-button" type="button" aria-label="Close resources" disabled={savingVehicle}
+        <span className="inbox-picker-mark"><IdentificationCardIcon size={23} weight="duotone" aria-hidden="true" /></span>
+        <div lang="fr"><h2 id={title}>Dossier de conversation</h2><p dir="auto">{recipient}</p></div>
+        <button className="ui-icon-button" type="button" aria-label="Fermer le dossier" disabled={savingVehicle}
           onClick={() => dialog.current?.close()}><XIcon size={21} /></button>
       </header>
+      <div className="inbox-picker-tabs" role="tablist" aria-label="Dossier de conversation" lang="fr">
+        {(["resources", "fiche"] as const).map((option) => {
+          const Icon = option === "resources" ? BooksIcon : IdentificationCardIcon;
+          return <button type="button" key={option} id={`${title}-${option}-tab`} role="tab"
+            aria-controls={`${title}-${option}`} aria-selected={tab === option} tabIndex={tab === option ? 0 : -1}
+            onClick={() => selectTab(option)}
+            onKeyDown={(event) => {
+              const next = event.key === "Home" ? "resources" : event.key === "End" ? "fiche"
+                : event.key === "ArrowLeft" || event.key === "ArrowRight"
+                  ? option === "resources" ? "fiche" : "resources" : undefined;
+              if (!next) return;
+              event.preventDefault();
+              selectTab(next);
+              document.getElementById(`${title}-${next}-tab`)?.focus();
+            }}><Icon size={18} aria-hidden="true" />{option === "resources" ? "Ressources" : "Fiche client"}</button>;
+        })}
+      </div>
+      <div className="inbox-picker-pane" role="tabpanel" id={`${title}-resources`}
+        aria-labelledby={`${title}-resources-tab`} hidden={tab !== "resources"}>
       <div className="inbox-picker-scroll" ref={listScroll}>
         <div className="inbox-picker-views" role="group" aria-label="Resource views">
           {(["all", "favorites", "recent"] as const).map((option) => (
@@ -395,6 +430,16 @@ export default function ResourcePicker({ conversationId, recipient, close, inser
           </Button>
         </div>
       </footer>
+      </div>
+      <div className="inbox-picker-fiche" role="tabpanel" id={`${title}-fiche`}
+        aria-labelledby={`${title}-fiche-tab`} hidden={tab !== "fiche"}>
+        {ficheOpened && <ClientFichePanel key={conversationId} conversationId={conversationId}
+          refreshKey={ficheRevision} onError={onError} onSource={(messageId) => {
+            if (vehicleRequest.current) return;
+            dialog.current?.close();
+            onSource(messageId);
+          }} />}
+      </div>
     </div>
   </dialog>;
 }

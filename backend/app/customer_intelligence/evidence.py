@@ -11,6 +11,8 @@ from app.customer_intelligence.contract import Proposals
 from app.customer_intelligence.local_references import Normalization, normalize_local_references
 from app.customer_intelligence.schemas import (
     ActionEvent,
+    BankRelationshipFact,
+    ClearFact,
     ComparisonEvent,
     CorrectEvent,
     CorrectFact,
@@ -26,6 +28,7 @@ from app.customer_intelligence.schemas import (
     QuotationOwner,
     RecordEvent,
     ReferenceCatalog,
+    ScopedPurchaseFact,
     SetFact,
     Source,
     creation_order,
@@ -110,12 +113,17 @@ def _allowed(op: Operation, message: Message) -> bool:
         return kind in {"salesperson_commitment", "appointment_proposed"}
     if op.modality != "asserted":
         return False
+    if isinstance(payload, ScopedPurchaseFact) and payload.field != "intended_usage":
+        expected = "salesperson" if payload.field == "salesperson_reported_progress" else "customer"
+        return message.speaker == expected and payload.value in op.evidence
     if message.speaker == "salesperson":
         return kind in {
             "salesperson_commitment",
             "quotation_delivered",
             "appointment_proposed",
-        } or (op.operation in {"resolve_event", "retract"})
+        } or isinstance(op, ClearFact) or op.operation in {"resolve_event", "retract"}
+    if isinstance(payload, BankRelationshipFact):
+        return payload.value in op.evidence
     if isinstance(payload, ActionEvent) and payload.kind == "action_requested":
         # A generic action cannot stand in for an owned quotation or call consent.
         return payload.action not in {"quotation", "call"}

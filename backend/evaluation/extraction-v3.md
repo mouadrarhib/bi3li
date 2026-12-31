@@ -6,6 +6,40 @@ The schema describes the response, not the context or the database. It is not
 sent with the prompt. Configuration selects one protocol before the request.
 V3 changes extraction only. A reply recommendation is a separate existing stage.
 
+## Automotive completeness examples
+
+Given `v1` = Express and `v2` = Master in the same plan, quantities and uses
+retain independent owners. With “2 Express pour livraison et Master pour
+transport du personnel” as new evidence:
+
+```json
+{"v":3,"items":[
+  {"type":"fact","field":"quantity","on":"v1","value":2,"q":"2 Express","by":"customer","mode":"asserted","p":0.97},
+  {"type":"fact","field":"intended_usage","on":"v1","value":"livraison","q":"Express pour livraison","by":"customer","mode":"asserted","p":0.97},
+  {"type":"fact","field":"intended_usage","on":"v2","value":"transport du personnel","q":"Master pour transport du personnel","by":"customer","mode":"asserted","p":0.97}
+]}
+```
+
+Master quantity is unknown. `on:"o1"` represents plan-wide evidence only.
+An update such as “Finalement 3 Express” uses `"correct":"f2"` in place of
+`"on"` if `f2` was issued for the Express quantity. The compiler inherits the
+owner from the target. An update does not recompute any stated plan total.
+
+For “Ma banque dit que mon dossier est accepté”, with `o1` the purchase:
+
+```json
+{"v":3,"items":[
+  {"type":"fact","field":"financing_application_status","on":"o1","value":"approval_reported","q":"Ma banque dit que mon dossier est accepté","by":"customer","mode":"asserted","p":0.97}
+]}
+```
+
+Bank relationship and activity are conversation-scoped reports. Eligibility
+support and progress are cited observations; progress is writeable in the
+extraction contract only for its corresponding speaker. `lender_decision`,
+`financing_eligibility` and authoritative `sales_stage` are salesperson-only
+fiche edits and are outside the extraction contract. Historical V2 stage and
+funding observations still replay as customer reports.
+
 ## Wire format
 
 Return `{"v":3,"items":[]}` if there is no new supported evidence. Each item
@@ -47,6 +81,18 @@ still require valid V2 transitions. `type:"clear"` requires `target:"fN"`;
 with an issued prior target for erroneous evidence only. A missing, mismatched
 or stale correction never becomes a new claim. A fresh explicit customer
 decision is distinct from a correction.
+
+For facts, a different value by itself is a new assertion, not evidence that
+the previous claim should be replaced. Submit it for the same owner without
+`correct`; the ledger can retain it as disputed. A customer can explicitly
+correct a prior claim (it was wrong) or establish that circumstances changed
+(it was true earlier). Both use the existing `correct` handle for a clearly
+identified current fact of the same field and owner, and retain the older
+evidence. Cite what establishes the replacement. If the customer names a
+different prior value, do not redirect to whichever handle happens to be
+current. Only admit a standalone assertion if the source supports it separately.
+The backend checks literal evidence, references and applicability, not the
+meaning of natural-language correction cues.
 
 One `type:"vehicle"` item declares the vehicle and, if named, records the model.
 The required `model` is its exact literal citation. A longer `q` must occur

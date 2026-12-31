@@ -262,6 +262,186 @@
       "title": "AppointmentEvent",
       "type": "object"
     },
+    "BankAccountActivityFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "const": "bank_account_activity",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "enum": [
+            "active",
+            "inactive",
+            "no_account"
+          ],
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "BankAccountActivityFact",
+      "type": "object"
+    },
+    "BankRelationshipFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "const": "bank_relationship",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 120,
+          "minLength": 1,
+          "pattern": "^[^\\x00]+$",
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "BankRelationshipFact",
+      "type": "object"
+    },
     "CityFact": {
       "additionalProperties": false,
       "properties": {
@@ -1100,6 +1280,114 @@
       "title": "EmailFact",
       "type": "object"
     },
+    "FinancingApplicationFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "const": "financing_application_status",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "enum": [
+            "not_submitted",
+            "submitted",
+            "under_review",
+            "withdrawn",
+            "approval_reported",
+            "decline_reported"
+          ],
+          "title": "Value",
+          "type": "string"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "FinancingApplicationFact",
+      "type": "object"
+    },
     "FinancingDurationFact": {
       "additionalProperties": false,
       "properties": {
@@ -1892,8 +2180,6 @@
             "general_inquiry",
             "pricing_request",
             "financing_inquiry",
-            "financing_blocked",
-            "financing_approved",
             "deferred",
             "ready_to_purchase",
             "test_drive_request",
@@ -2494,7 +2780,6 @@
           "enum": [
             "purchase_timeline",
             "purchase_motivation",
-            "intended_usage",
             "decision_maker"
           ],
           "title": "Field",
@@ -2532,6 +2817,108 @@
         "value"
       ],
       "title": "PurchaseDetailFact",
+      "type": "object"
+    },
+    "QuantityFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "const": "quantity",
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "exclusiveMinimum": 0,
+          "maximum": 2147483647,
+          "title": "Value",
+          "type": "integer"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "QuantityFact",
       "type": "object"
     },
     "QuotationEvent": {
@@ -2749,115 +3136,6 @@
       "title": "QuotationRequest",
       "type": "object"
     },
-    "ReportedStageFact": {
-      "additionalProperties": false,
-      "properties": {
-        "p": {
-          "maximum": 1,
-          "minimum": 0,
-          "title": "P",
-          "type": "number"
-        },
-        "by": {
-          "enum": [
-            "customer",
-            "salesperson"
-          ],
-          "title": "By",
-          "type": "string"
-        },
-        "mode": {
-          "enum": [
-            "asserted",
-            "question",
-            "planned",
-            "inferred"
-          ],
-          "title": "Mode",
-          "type": "string"
-        },
-        "ctx": {
-          "anyOf": [
-            {
-              "items": {
-                "pattern": "^h[1-8]$",
-                "type": "string"
-              },
-              "maxItems": 8,
-              "minItems": 1,
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Ctx"
-        },
-        "q": {
-          "maxLength": 8192,
-          "minLength": 1,
-          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
-          "title": "Q",
-          "type": "string"
-        },
-        "type": {
-          "const": "fact",
-          "title": "Type",
-          "type": "string"
-        },
-        "correct": {
-          "default": null,
-          "maxLength": 12,
-          "pattern": "^f[1-9][0-9]*$",
-          "title": "Correct",
-          "type": "string"
-        },
-        "field": {
-          "const": "sales_stage",
-          "title": "Field",
-          "type": "string"
-        },
-        "value": {
-          "enum": [
-            "new",
-            "qualified",
-            "test_drive",
-            "proposal",
-            "negotiation",
-            "won",
-            "lost"
-          ],
-          "title": "Value",
-          "type": "string"
-        },
-        "on": {
-          "anyOf": [
-            {
-              "maxLength": 12,
-              "pattern": "^[ovn][1-9][0-9]*$",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "On"
-        }
-      },
-      "required": [
-        "p",
-        "by",
-        "mode",
-        "q",
-        "type",
-        "field",
-        "value"
-      ],
-      "title": "ReportedStageFact",
-      "type": "object"
-    },
     "Retract": {
       "additionalProperties": false,
       "properties": {
@@ -2931,6 +3209,114 @@
         "target"
       ],
       "title": "Retract",
+      "type": "object"
+    },
+    "ScopedPurchaseFact": {
+      "additionalProperties": false,
+      "properties": {
+        "p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "P",
+          "type": "number"
+        },
+        "by": {
+          "enum": [
+            "customer",
+            "salesperson"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "asserted",
+            "question",
+            "planned",
+            "inferred"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "ctx": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^h[1-8]$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ctx"
+        },
+        "q": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "^[^\\x00]*[^\\s\\x00][^\\x00]*$",
+          "title": "Q",
+          "type": "string"
+        },
+        "type": {
+          "const": "fact",
+          "title": "Type",
+          "type": "string"
+        },
+        "correct": {
+          "default": null,
+          "maxLength": 12,
+          "pattern": "^f[1-9][0-9]*$",
+          "title": "Correct",
+          "type": "string"
+        },
+        "field": {
+          "enum": [
+            "intended_usage",
+            "eligibility_support",
+            "customer_reported_progress",
+            "salesperson_reported_progress"
+          ],
+          "title": "Field",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 500,
+          "minLength": 1,
+          "pattern": "^[^\\x00]+$",
+          "title": "Value",
+          "type": "string"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "maxLength": 12,
+              "pattern": "^[ovn][1-9][0-9]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "On"
+        }
+      },
+      "required": [
+        "p",
+        "by",
+        "mode",
+        "q",
+        "type",
+        "field",
+        "value"
+      ],
+      "title": "ScopedPurchaseFact",
       "type": "object"
     },
     "TradeInFact": {
@@ -3405,8 +3791,6 @@
                   "deferred": "#/$defs/OpportunityEvent",
                   "engaged": "#/$defs/OpportunityEvent",
                   "financing": "#/$defs/DetailEvent",
-                  "financing_approved": "#/$defs/OpportunityEvent",
-                  "financing_blocked": "#/$defs/OpportunityEvent",
                   "financing_discussion_request": "#/$defs/OpportunityEvent",
                   "financing_inquiry": "#/$defs/OpportunityEvent",
                   "funds_available": "#/$defs/OpportunityEvent",
@@ -3471,6 +3855,8 @@
             "fact": {
               "discriminator": {
                 "mapping": {
+                  "bank_account_activity": "#/$defs/BankAccountActivityFact",
+                  "bank_relationship": "#/$defs/BankRelationshipFact",
                   "brand": "#/$defs/VehicleNameFact",
                   "budget_max": "#/$defs/MoneyFact",
                   "budget_min": "#/$defs/MoneyFact",
@@ -3478,16 +3864,19 @@
                   "color": "#/$defs/VehicleNameFact",
                   "company_name": "#/$defs/ProfileNameFact",
                   "current_vehicle": "#/$defs/ProfileDetailFact",
+                  "customer_reported_progress": "#/$defs/ScopedPurchaseFact",
                   "customer_type": "#/$defs/CustomerTypeFact",
                   "decision_maker": "#/$defs/PurchaseDetailFact",
                   "desired_options": "#/$defs/OptionsFact",
                   "down_payment": "#/$defs/MoneyFact",
+                  "eligibility_support": "#/$defs/ScopedPurchaseFact",
                   "email": "#/$defs/EmailFact",
+                  "financing_application_status": "#/$defs/FinancingApplicationFact",
                   "financing_duration": "#/$defs/FinancingDurationFact",
                   "first_name": "#/$defs/ProfileNameFact",
                   "fuel_type": "#/$defs/FuelFact",
                   "has_trade_in": "#/$defs/TradeInFact",
-                  "intended_usage": "#/$defs/PurchaseDetailFact",
+                  "intended_usage": "#/$defs/ScopedPurchaseFact",
                   "interest_level": "#/$defs/InterestFact",
                   "is_competitor": "#/$defs/CompetitorFact",
                   "last_name": "#/$defs/ProfileNameFact",
@@ -3500,7 +3889,8 @@
                   "profession": "#/$defs/ProfileNameFact",
                   "purchase_motivation": "#/$defs/PurchaseDetailFact",
                   "purchase_timeline": "#/$defs/PurchaseDetailFact",
-                  "sales_stage": "#/$defs/ReportedStageFact",
+                  "quantity": "#/$defs/QuantityFact",
+                  "salesperson_reported_progress": "#/$defs/ScopedPurchaseFact",
                   "transmission": "#/$defs/TransmissionFact",
                   "trim": "#/$defs/VehicleNameFact"
                 },
@@ -3524,6 +3914,12 @@
                 },
                 {
                   "$ref": "#/$defs/ProfileDetailFact"
+                },
+                {
+                  "$ref": "#/$defs/BankRelationshipFact"
+                },
+                {
+                  "$ref": "#/$defs/BankAccountActivityFact"
                 },
                 {
                   "$ref": "#/$defs/VehicleNameFact"
@@ -3553,13 +3949,19 @@
                   "$ref": "#/$defs/FinancingDurationFact"
                 },
                 {
+                  "$ref": "#/$defs/FinancingApplicationFact"
+                },
+                {
+                  "$ref": "#/$defs/QuantityFact"
+                },
+                {
+                  "$ref": "#/$defs/ScopedPurchaseFact"
+                },
+                {
                   "$ref": "#/$defs/TradeInFact"
                 },
                 {
                   "$ref": "#/$defs/PurchaseDetailFact"
-                },
-                {
-                  "$ref": "#/$defs/ReportedStageFact"
                 }
               ]
             },
@@ -3589,6 +3991,8 @@
           {
             "discriminator": {
               "mapping": {
+                "bank_account_activity": "#/$defs/BankAccountActivityFact",
+                "bank_relationship": "#/$defs/BankRelationshipFact",
                 "brand": "#/$defs/VehicleNameFact",
                 "budget_max": "#/$defs/MoneyFact",
                 "budget_min": "#/$defs/MoneyFact",
@@ -3596,16 +4000,19 @@
                 "color": "#/$defs/VehicleNameFact",
                 "company_name": "#/$defs/ProfileNameFact",
                 "current_vehicle": "#/$defs/ProfileDetailFact",
+                "customer_reported_progress": "#/$defs/ScopedPurchaseFact",
                 "customer_type": "#/$defs/CustomerTypeFact",
                 "decision_maker": "#/$defs/PurchaseDetailFact",
                 "desired_options": "#/$defs/OptionsFact",
                 "down_payment": "#/$defs/MoneyFact",
+                "eligibility_support": "#/$defs/ScopedPurchaseFact",
                 "email": "#/$defs/EmailFact",
+                "financing_application_status": "#/$defs/FinancingApplicationFact",
                 "financing_duration": "#/$defs/FinancingDurationFact",
                 "first_name": "#/$defs/ProfileNameFact",
                 "fuel_type": "#/$defs/FuelFact",
                 "has_trade_in": "#/$defs/TradeInFact",
-                "intended_usage": "#/$defs/PurchaseDetailFact",
+                "intended_usage": "#/$defs/ScopedPurchaseFact",
                 "interest_level": "#/$defs/InterestFact",
                 "is_competitor": "#/$defs/CompetitorFact",
                 "last_name": "#/$defs/ProfileNameFact",
@@ -3618,7 +4025,8 @@
                 "profession": "#/$defs/ProfileNameFact",
                 "purchase_motivation": "#/$defs/PurchaseDetailFact",
                 "purchase_timeline": "#/$defs/PurchaseDetailFact",
-                "sales_stage": "#/$defs/ReportedStageFact",
+                "quantity": "#/$defs/QuantityFact",
+                "salesperson_reported_progress": "#/$defs/ScopedPurchaseFact",
                 "transmission": "#/$defs/TransmissionFact",
                 "trim": "#/$defs/VehicleNameFact"
               },
@@ -3642,6 +4050,12 @@
               },
               {
                 "$ref": "#/$defs/ProfileDetailFact"
+              },
+              {
+                "$ref": "#/$defs/BankRelationshipFact"
+              },
+              {
+                "$ref": "#/$defs/BankAccountActivityFact"
               },
               {
                 "$ref": "#/$defs/VehicleNameFact"
@@ -3671,13 +4085,19 @@
                 "$ref": "#/$defs/FinancingDurationFact"
               },
               {
+                "$ref": "#/$defs/FinancingApplicationFact"
+              },
+              {
+                "$ref": "#/$defs/QuantityFact"
+              },
+              {
+                "$ref": "#/$defs/ScopedPurchaseFact"
+              },
+              {
                 "$ref": "#/$defs/TradeInFact"
               },
               {
                 "$ref": "#/$defs/PurchaseDetailFact"
-              },
-              {
-                "$ref": "#/$defs/ReportedStageFact"
               }
             ]
           },
@@ -3695,8 +4115,6 @@
                 "deferred": "#/$defs/OpportunityEvent",
                 "engaged": "#/$defs/OpportunityEvent",
                 "financing": "#/$defs/DetailEvent",
-                "financing_approved": "#/$defs/OpportunityEvent",
-                "financing_blocked": "#/$defs/OpportunityEvent",
                 "financing_discussion_request": "#/$defs/OpportunityEvent",
                 "financing_inquiry": "#/$defs/OpportunityEvent",
                 "funds_available": "#/$defs/OpportunityEvent",

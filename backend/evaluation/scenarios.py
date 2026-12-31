@@ -304,6 +304,10 @@ def _v3(case: Case, context: dict) -> str:
 
 def reconstructed(case: Case, context: dict, phase: str) -> str:
     """Plausible wire outputs, not captures. Reuse the reviewed V2 builders."""
+    if case.mode == "extraction":
+        from evaluation.completeness import reconstruct
+
+        return reconstruct(case, context)
     if phase == "extraction":
         if "source_message_id" not in context["new_evidence"]:
             return _v3(case, context)

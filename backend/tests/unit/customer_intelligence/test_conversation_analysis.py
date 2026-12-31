@@ -265,7 +265,7 @@ def test_deferral_and_funding_reversal_supersede_old_sales_signals(customer, out
         if mid == 2:
             assert lead_score(analysis.state) == 38
     assert lead_score(analysis.state) == 0
-    assert customer_summary(analysis.state) == "Financing declined\nPurchase deferred"
+    assert customer_summary(analysis.state) == "Customer reports financing declined\nPurchase deferred"
 
 
 def test_summary_renders_only_current_supported_facts_with_units(customer, output):

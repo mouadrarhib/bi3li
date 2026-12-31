@@ -47,11 +47,12 @@ async def transcription_api(tmp_path):
         ),
         patch("app.auth.dependencies.authenticate_session", side_effect=authenticate),
         patch("app.transcription.service.run_ffmpeg_tool") as convert,
+        patch("app.transcription.router.save_manual_transcript") as save,
     ):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
-            yield client, user, db, provider, storage, convert
+            yield client, user, db, provider, storage, convert, save
 
 
 @pytest.mark.parametrize(
@@ -76,7 +77,7 @@ async def transcription_api(tmp_path):
 async def test_transcription_endpoint_enforces_attachment_scope_and_maps_errors(
     transcription_api, case, expected
 ):
-    client, user, db, provider, storage, convert = transcription_api
+    client, user, db, provider, storage, convert, save = transcription_api
     attachment_id = uuid4()
     attachment = MessageAttachment(
         id=attachment_id,
@@ -124,7 +125,12 @@ async def test_transcription_endpoint_enforces_attachment_scope_and_maps_errors(
     if case in {"anonymous", "no_origin", "foreign_origin", "invalid_uuid"}:
         db.scalar.assert_not_called()
     if case == "success":
+        save.assert_called_once()
+        assert save.call_args.kwargs["user_id"] == user.id
+        assert save.call_args.kwargs["attachment_id"] == attachment_id
         result = response.json()
         assert result["text"] == "نعم"
         assert result["language"] == "Darija"
         assert result["processing_duration_seconds"] >= 0
+    else:
+        save.assert_not_called()

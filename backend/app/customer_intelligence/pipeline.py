@@ -50,6 +50,17 @@ def analyze_message(
     *,
     evaluate: bool = False,
 ) -> AnalysisResult:
+    with store.extraction_lock() as locked:
+        return _analyze_locked(locked, message_id, provider, evaluate=evaluate)
+
+
+def _analyze_locked(
+    store: PersistentConversationAnalysis,
+    message_id: UUID,
+    provider: ContextualExtractor,
+    *,
+    evaluate: bool,
+) -> AnalysisResult:
     source = store.prepare_extraction(message_id)
     completion = None
     if isinstance(source, Review):

@@ -167,7 +167,7 @@ def test_signals_drafts_and_loss_follow_actual_time(analysis, order):
         "over_90_days",
         "pricing_request",
     }
-    assert "Financing declined" in customer_summary(state)
+    assert "Customer reports financing declined" in customer_summary(state)
     assert [r.message.source_message_id for r in analysis.reopen().history()] == [
         "1",
         *(str(turns[i][0]) for i in order),

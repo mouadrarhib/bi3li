@@ -532,3 +532,8 @@
   .inbox :is(.inbox-thread, .inbox-segment button, .inbox-compose-box) { transition: none; }
   .inbox-thread:active { transform: none; }
 }
+.inbox-message[tabindex="-1"]:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}

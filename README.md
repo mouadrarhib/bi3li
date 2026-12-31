@@ -1173,6 +1173,17 @@ or network. A failed backend check stops replay. Model label matches and replay
 state checks are reported separately. Live evaluation requires separate approval.
 For full PostgreSQL worker and simulated delivery checks, run
 `python -m evaluation.reliability --offline --output /tmp/bi3li-offline.jsonl`
+
+For extraction and the public Client Fiche only, run
+`python -m evaluation.client_fiche --offline --output /tmp/bi3li-client-fiche-offline.jsonl`
+from `backend/`. See the [dedicated suite](backend/evaluation/README.md#dedicated-client-fiche-evaluation)
+for field-level scores, the offline baseline and the separately authorized live command.
+
+The fiche's **Résumé client** and **Actions et relances** sections use the
+validated projection for sales guidance. Salespeople manage tasks and document
+statuses manually; no reminder or document status contacts a customer or
+determines eligibility. The [Milestone 9.7 gate](backend/evaluation/README.md#milestone-97-sales-assistance-gate)
+checks these workflows in isolated PostgreSQL.
 from `backend/` with the test dependencies and PostgreSQL tools installed.
 See [the evaluation guide](backend/evaluation/README.md) for the contract,
 recording formats and interpretation.
@@ -1221,6 +1232,148 @@ pg="${XDG_DATA_HOME:-$HOME/.local/share}/bi3li/postgresql"
 export PATH="$pg/usr/bin:$PATH"
 export LD_LIBRARY_PATH="$pg/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ```
+
+### Client fiche API
+
+See the [Milestone 9 closeout](docs/ai/client-fiche.md) for capabilities,
+architecture, original evaluation grades and the city safeguard.
+
+`GET /api/v1/conversations/{conversation_id}/fiche` returns the dossier
+for the authenticated owner's conversation. Unknown and other users'
+conversation IDs return `404`. The response is private (`Cache-Control:
+no-store`) and requires neither an extraction job nor an AI provider.
+
+#### Automatic dossier updates
+
+Apply `python -m alembic upgrade head` from `backend/` for revision
+`e920749d541c`. The API process starts a dossier worker when DeepSeek is
+configured and `DEEPSEEK_ENABLED=true`. It processes eligible inbound text
+and stored inbound audio transcripts regardless of the reply-preparation
+setting. Both the background ASR worker and manual transcription endpoint
+can supply completed transcripts. Media-only messages, captions, and
+outgoing messages do not enter this queue. The migration does not backfill
+the inbox; new eligible deliveries can queue while DeepSeek is disabled
+and will be processed when it is enabled. Opening the fiche never calls AI.
+
+Dossier and reply-preparation workers use the same V3/V2 extraction and
+receipts. A PostgreSQL lock serializes extraction within each conversation
+across processes; a second caller reuses the committed receipt for the
+same source revision. Busy background callers defer without consuming a
+retry, and an on-demand analysis returns `409` while another call is in
+progress. Incoming messages and revised transcripts keep their evidence
+and manual overrides in the existing ledger.
+
+After a ledger write commits, the authenticated WebSocket publishes
+`fiche.updated` with `data.conversation_id` and `data.revision`. Clients can
+fetch the current fiche on that event and on reconnect. PostgreSQL
+notifications are not replayed; the GET response and its revision are
+authoritative for recovery.
+
+The durable queue processes each conversation's pending messages in inbox
+order. It gives transient failures up to three dossier attempts,
+with 10- and 20-second backoff. An interrupted claim is available again
+after its two-minute lease. Provider responses that produced a receipt
+retain the existing validation rules, including empty and rejected
+extractions; the queue does not resubmit those receipts. If the provider
+returns a result but the process or database fails before commit, a later
+attempt can incur another call. Reply preparation retains its own retry
+policy. A delayed transcript is replayed at its original message position;
+existing receipts for later turns are not sent back to DeepSeek to fill in
+anything the original extraction omitted.
+
+#### Response and evidence
+
+| Response section | Ownership |
+| --- | --- |
+| `contact` | The WhatsApp contact owns `profile_name` and `phone_number`. These provider values are separate from what the customer says in a conversation. |
+| `profile` | First and last name, city, profession and other profile observations belong to this conversation. Two accounts can share a contact without sharing the extracted profile or ledger. The `email` field can contain a source-local token; it is not a resolved address. |
+| `opportunities` | Each purchasing plan owns its usage, motivation, timeline, trade-in, decision maker and reported sales stage. Each vehicle interest belongs to one plan and owns its model, trim and preferences. |
+| `financing` | Payment method, budget bounds, down payment, monthly payment and duration are listed separately on their recorded plan or vehicle. The API does not fill vehicle fields from the plan, or copy vehicle terms to another vehicle. |
+| `qualification`, `sales_progress`, `quotations`, `follow_up`, `unanswered_questions`, `other_events` | Events retain their conversation, plan or vehicle owner. Quotations keep their request and outcome; historical quotes are marked separately from quote status. Follow-up entries are observations, not assigned tasks or permission to contact. |
+| `history` | Accepted observations and changes in receipt order, including corrections, clears, resolutions, retractions, older transcript revisions and salesperson edits. Rejected proposals and provider diagnostics are excluded. |
+
+Fields have stable IDs within their owner, and `observation_id` links the
+displayed value to its history entry. Cited observations include the inbox
+message UUID, source part, revision, verbatim excerpt and message timestamp.
+An excerpt offset is returned only when recorded. WhatsApp metadata and
+manual edits have no message citation; existing manual edits carry their
+recorded timestamp.
+
+`explicit` denotes an assertion admitted by the ledger, not independent
+verification. `inferred`, `question` and `planned` preserve the recorded mode.
+`unknown` indicates no current value; `disputed` keeps the current value and
+links to later conflicting observations in the same scope. `historical`
+indicates an observation outside the current projection, such as a superseded,
+resolved or retracted item. A supported retraction links to the retracting
+operation. `provider_metadata` identifies WhatsApp-supplied identity. A manual
+city value or locked null is a `manual_override`; the existing ledger does
+not assert that it was independently verified.
+
+#### Manual edits and field history
+
+Apply migration `c4db0f3bc823` with `python -m alembic upgrade head` from
+`backend/` before running the API. It adds a nullable manual-edit payload to
+the existing intelligence ledger. Existing receipts and legacy city changes
+do not need a backfill.
+
+- `GET /api/v1/conversations/{conversation_id}/fiche/fields/{field_id}/history`
+  returns `revision`, the current field, and its history. Use the field ID
+  returned by the fiche. The history links customer corrections to their
+  cited previous values; ordinary extraction receipts may not establish a
+  previous value. A salesperson edit records the authenticated owner, edit
+  time, reason if supplied, before and after values, and lock state.
+- `PATCH /api/v1/conversations/{conversation_id}/fiche/fields/{field_id}`
+  requires an authenticated conversation owner and a trusted `Origin`.
+  For example, `{"action":"set","value":"Salé","expected_revision":12,"reason":"Corrected during review"}`.
+  Use the latest `revision` from the fiche or field history. The version is
+  conversation-wide: any intervening ledger write causes `409`, so reload
+  before resubmitting an edit. The response returns the updated field history.
+
+`set` locks a salesperson-entered value, `clear` locks an empty value, and
+`unlock` removes the lock and restores eligible intelligence. `clear`
+and `unlock` take no `value`. Locked fields show underlying intelligence and
+link to newer conflicting observations where the ledger establishes them.
+City changes are gated separately: `accept_city` and `reject_city` take a
+pending `proposal_id`, not a `value`. Unlocking never promotes a pending city.
+Financing stays with its existing owner. Manual budget bounds must form a
+valid range when set; a later disagreement between a locked bound and
+intelligence is flagged without changing either value.
+
+Fields marked `editable` include profile details, existing opportunity and
+vehicle facts, financing, qualification details, sales stage, and internal
+`next_action` and `follow_up_notes` fields. Manual overrides change the
+fiche and its history. They do not create customer evidence, contact
+permissions, seller dispatches, appointments, quote outcomes, or a catalog
+link. WhatsApp identity and the extracted email token are not editable.
+
+#### Automotive qualification and sales progress
+
+- `quantity` and `intended_usage` can belong to a whole opportunity or one
+  vehicle. An unstated quantity stays unknown. Changing a vehicle quantity
+  does not recalculate or replace a separately stated plan total.
+- `bank_relationship` and `bank_account_activity` are customer reports on the
+  conversation profile. `financing_application_status` belongs to an
+  opportunity or vehicle; `approval_reported` and `decline_reported` are
+  reports, not lender decisions. Only a salesperson can record
+  `lender_decision`, with a `verification_reference` pointing to evidence
+  independently obtained from a lender. Bi3Li records the attestation;
+  it does not itself verify it with a lender.
+- `profession` and `eligibility_support` supply customer-stated context. Only
+  a salesperson can record `financing_eligibility`, with a reason. Profession
+  never sets eligibility automatically.
+- `customer_reported_progress` and `salesperson_reported_progress` retain
+  separate speaker citations. `sales_stage` is the opportunity's manual CRM
+  stage. Older V2 stage observations appear separately as
+  `reported_sales_stage`; unlocking the CRM stage never promotes them.
+
+These extraction fields, sales workflow entries and city decisions reuse
+the JSONB receipt and manual-edit payloads. There is no migration beyond
+the audit, manual-edit and dossier-queue revisions described above.
+
+`POST /api/v1/conversations/{conversation_id}/fiche/sales` saves a salesperson
+task or document status using `expected_revision`, an `entry` payload and an
+optional existing record `id`. The fiche returns the records and their
+history. These mutations do not dispatch anything.
 
 ### On-demand DeepSeek analysis
 

@@ -11,6 +11,7 @@ from app.core.config import ASRSettings
 from app.db.session import get_db
 from app.transcription.errors import ErrorKind, TranscriptionError
 from app.transcription.provider import FihriaProvider, TranscriptionProvider
+from app.transcription.queries import save_manual_transcript
 from app.transcription.schemas import TranscriptionResult
 from app.transcription.service import transcribe_attachment
 from app.whatsapp.media import MediaStorage
@@ -63,5 +64,7 @@ def transcribe_audio_attachment(
         )
     except TranscriptionError as exc:
         raise HTTPException(ERROR_STATUS[exc.kind], str(exc), headers=NO_STORE) from None
+    with db.begin():
+        save_manual_transcript(db, user_id=user.id, attachment_id=attachment_id, result=result)
     response.headers.update(NO_STORE)
     return result

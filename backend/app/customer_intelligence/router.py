@@ -2,7 +2,7 @@ from collections.abc import Iterator
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Response
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
@@ -10,13 +10,104 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.auth.dependencies import get_current_user
 from app.auth.schemas import UserProfile
 from app.core.config import DeepSeekSettings
-from app.customer_intelligence.persistence import PersistentConversationAnalysis
+from app.customer_intelligence.fiche import (
+    edit_field,
+    read_fiche,
+    read_field_history,
+    save_sales_entry,
+)
+from app.customer_intelligence.fiche_schemas import ClientFiche, EditFicheField, FicheFieldHistory
+from app.customer_intelligence.manual import InvalidFieldEdit, StaleFiche
+from app.customer_intelligence.persistence import AnalysisBusy, PersistentConversationAnalysis
 from app.customer_intelligence.pipeline import AnalysisResult, analyze_message
 from app.customer_intelligence.provider import DeepSeekExtractor, ExtractionError, deepseek_client
+from app.customer_intelligence.sales_schemas import SavedSalesEntry, SaveSalesEntry
 from app.db.session import get_session_factory
 
 router = APIRouter(prefix="/api/v1/conversations", tags=["customer intelligence"])
 NO_STORE = {"Cache-Control": "no-store"}
+FieldId = Annotated[str, Path(min_length=1, max_length=150)]
+
+
+@router.get("/{conversation_id}/fiche")
+def get_client_fiche(
+    conversation_id: UUID,
+    response: Response,
+    user: Annotated[UserProfile, Depends(get_current_user)],
+    sessions: Annotated[sessionmaker[Session], Depends(get_session_factory)],
+) -> ClientFiche:
+    response.headers.update(NO_STORE)
+    try:
+        return read_fiche(sessions, user_id=user.id, conversation_id=conversation_id)
+    except LookupError:
+        raise HTTPException(404, "Conversation not found", headers=NO_STORE) from None
+    except (SQLAlchemyError, ValueError):
+        raise HTTPException(503, "Client fiche unavailable", headers=NO_STORE) from None
+
+
+@router.get("/{conversation_id}/fiche/fields/{field_id}/history")
+def get_fiche_field_history(
+    conversation_id: UUID,
+    field_id: FieldId,
+    response: Response,
+    user: Annotated[UserProfile, Depends(get_current_user)],
+    sessions: Annotated[sessionmaker[Session], Depends(get_session_factory)],
+) -> FicheFieldHistory:
+    response.headers.update(NO_STORE)
+    try:
+        return read_field_history(
+            sessions, user_id=user.id, conversation_id=conversation_id, field_id=field_id
+        )
+    except LookupError:
+        raise HTTPException(404, "Client fiche field not found", headers=NO_STORE) from None
+    except (SQLAlchemyError, ValueError):
+        raise HTTPException(503, "Client fiche unavailable", headers=NO_STORE) from None
+
+
+@router.patch("/{conversation_id}/fiche/fields/{field_id}")
+def patch_fiche_field(
+    conversation_id: UUID,
+    field_id: FieldId,
+    request: EditFicheField,
+    response: Response,
+    user: Annotated[UserProfile, Depends(get_current_user)],
+    sessions: Annotated[sessionmaker[Session], Depends(get_session_factory)],
+) -> FicheFieldHistory:
+    response.headers.update(NO_STORE)
+    try:
+        return edit_field(
+            sessions, user_id=user.id, conversation_id=conversation_id,
+            field_id=field_id, request=request,
+        )
+    except LookupError:
+        raise HTTPException(404, "Editable fiche field not found", headers=NO_STORE) from None
+    except StaleFiche as exc:
+        raise HTTPException(409, str(exc), headers=NO_STORE) from None
+    except InvalidFieldEdit as exc:
+        raise HTTPException(422, str(exc), headers=NO_STORE) from None
+    except (SQLAlchemyError, ValueError):
+        raise HTTPException(503, "Client fiche unavailable", headers=NO_STORE) from None
+
+
+@router.post("/{conversation_id}/fiche/sales")
+def post_fiche_sales_entry(
+    conversation_id: UUID,
+    request: SaveSalesEntry,
+    response: Response,
+    user: Annotated[UserProfile, Depends(get_current_user)],
+    sessions: Annotated[sessionmaker[Session], Depends(get_session_factory)],
+) -> SavedSalesEntry:
+    response.headers.update(NO_STORE)
+    try:
+        return save_sales_entry(sessions, user_id=user.id, conversation_id=conversation_id, request=request)
+    except LookupError:
+        raise HTTPException(404, "Client fiche or sales record not found", headers=NO_STORE) from None
+    except StaleFiche as exc:
+        raise HTTPException(409, str(exc), headers=NO_STORE) from None
+    except InvalidFieldEdit as exc:
+        raise HTTPException(422, str(exc), headers=NO_STORE) from None
+    except (SQLAlchemyError, ValueError):
+        raise HTTPException(503, "Client fiche unavailable", headers=NO_STORE) from None
 
 
 def get_deepseek() -> Iterator[DeepSeekExtractor]:
@@ -46,6 +137,8 @@ def analyze_inbox_message(
     response.headers.update(NO_STORE)
     try:
         return analyze_message(store, message_id, provider, evaluate=evaluate)
+    except AnalysisBusy:
+        raise HTTPException(409, "Conversation extraction is in progress", headers=NO_STORE) from None
     except LookupError:
         raise HTTPException(404, "Message not found", headers=NO_STORE) from None
     except ValueError:

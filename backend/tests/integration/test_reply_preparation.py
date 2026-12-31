@@ -7,6 +7,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
+import psycopg
 import pytest
 from fastapi import HTTPException, Response
 from sqlalchemy import func, select
@@ -17,7 +18,12 @@ from app.auth.schemas import UserProfile
 from app.conversations.models import Conversation, Message, MessageAttachment
 from app.conversations.service import send_text
 from app.core.config import WhatsAppSettings
+from app.customer_intelligence.fiche import edit_field, read_fiche
+from app.customer_intelligence.fiche_schemas import EditFicheField
+from app.customer_intelligence.jobs import MAX_ATTEMPTS, process_next_intelligence
+from app.customer_intelligence.models import IntelligenceJob
 from app.customer_intelligence.provider import PROMPT, DeepSeekExtractor
+from app.customer_intelligence.queries import FICHE_CHANNEL, notify_fiche
 from app.reply_suggestions.models import ReplyPreparation
 from app.reply_suggestions.preparation import _claim, process_next_preparation
 from app.reply_suggestions.prompts import SUGGEST_REPLY
@@ -27,6 +33,7 @@ from app.reply_suggestions.service import suggest_reply
 from app.resource_library.models import Resource, ResourceItem
 from app.transcription.jobs import TranscriptionClaim, _finish_claim
 from app.transcription.models import MessageTranscription
+from app.transcription.queries import save_manual_transcript
 from app.transcription.schemas import TranscriptionResult
 from app.whatsapp.client import WhatsAppCloudClient
 from app.whatsapp.media import MediaStorage
@@ -155,6 +162,258 @@ def run(sessions, ai):
         )
 
     return process
+
+
+@pytest.fixture
+def dossier_ai():
+    calls = []
+    extract = Mock(return_value=[])
+
+    def respond(request):
+        payload = json.loads(request.content)
+        system, data = payload["messages"]
+        context = json.loads(data["content"])
+        if "new_evidence" in context:
+            content = context["new_evidence"]["text"]
+            calls.append(("extract", content))
+            items = extract(content)
+            if items is None:
+                return httpx.Response(503)
+            result = {"v": 3, "items": items}
+        else:
+            assert system["content"] == SUGGEST_REPLY
+            calls.append(("reply", context["customer_message"]["text"]))
+            result = {
+                "kind": "follow_up", "language": "fr", "draft": "Bien reçu.",
+                "approved_text_id": None, "supporting_resource_ids": [],
+            }
+        return httpx.Response(200, json={
+            "choices": [{"finish_reason": "stop", "message": {"content": json.dumps(result)}}],
+        })
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        yield DeepSeekExtractor(client, model="mock", thinking="enabled"), calls, extract
+
+
+def mark_dossier_due(sessions, user_id):
+    # Keep each test's jobs ahead of any jobs left by the existing reply-only tests.
+    with sessions.begin() as db:
+        jobs = db.scalars(select(IntelligenceJob).where(
+            IntelligenceJob.user_id == user_id, IntelligenceJob.available_at.is_not(None)
+        ).order_by(IntelligenceJob.available_at)).all()
+        for index, job in enumerate(jobs):
+            job.available_at = datetime(2000, 1, 1, tzinfo=UTC) + timedelta(seconds=index)
+
+
+def city_observation(text):
+    return [{
+        "type": "fact", "field": "city", "value": text, "q": text,
+        "by": "customer", "mode": "asserted", "p": 0.97,
+    }]
+
+
+def test_dossier_processes_duplicate_deliveries_once_after_a_manual_reply(
+    sessions, inbox_factory, dossier_ai
+):
+    inbox = inbox_factory(enabled=False)
+    first, second = incoming(1), incoming(2)
+    now = int(datetime.now(UTC).timestamp())
+    first["timestamp"], second["timestamp"] = str(now - 2), str(now - 1)
+    first["text"]["body"] = "Fès"
+    conversation_id = inbox.incoming(first, second)
+    inbox.incoming(first, second)
+    owner = {"user_id": inbox.user.id, "conversation_id": conversation_id}
+    provider, calls, extract = dossier_ai
+    extract.side_effect = lambda value: city_observation(value) if value == "Fès" else []
+
+    client = Mock(spec=WhatsAppCloudClient)
+    client.send_text.return_value = "mock-dossier-manual-reply"
+    settings = Mock(
+        spec=WhatsAppSettings, waba_id=inbox.waba_id, phone_number_id=inbox.phone_id,
+        authorized_recipient=first["from"],
+    )
+    with sessions() as db:
+        send_text(db, client, settings, **owner, key=uuid4(), content="Bien reçu.")
+        assert db.get(ReplyPreparation, (inbox.user.id, conversation_id)) is None
+    assert read_fiche(sessions, **owner).revision == 0
+    assert calls == []
+
+    mark_dossier_due(sessions, inbox.user.id)
+    assert process_next_intelligence(sessions, provider)
+    assert process_next_intelligence(sessions, provider)
+
+    fiche = read_fiche(sessions, **owner)
+    city = next(field for field in fiche.profile if field.field == "city")
+    assert fiche.revision == 2 and city.value == "Fès" and city.evidence.speaker == "customer"
+    assert calls == [("extract", "Fès"), ("extract", "Message 2")]
+    with sessions() as db:
+        assert [row.available_at for row in db.scalars(
+            select(IntelligenceJob).where(IntelligenceJob.user_id == inbox.user.id)
+        )] == [None, None]
+
+
+def test_concurrent_dossier_and_reply_workers_share_the_same_v3_calls(
+    sessions, inbox_factory, dossier_ai
+):
+    inbox = inbox_factory()
+    conversation_id = inbox.incoming(incoming(1), incoming(2))
+    inbox.ready_at_past(conversation_id)
+    mark_dossier_due(sessions, inbox.user.id)
+    provider, calls, extract = dossier_ai
+    entered, release = Event(), Event()
+
+    def pause_first(text):
+        if text == "Message 1":
+            entered.set()
+            assert release.wait(timeout=10)
+        return []
+
+    def reply():
+        return process_next_preparation(
+            sessions, provider, Mock(spec=MediaStorage), {}, auto_transcribe=False
+        )
+
+    extract.side_effect = pause_first
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(process_next_intelligence, sessions, provider)
+        try:
+            assert entered.wait(timeout=10)
+            assert not process_next_intelligence(sessions, provider)
+            assert reply()
+            assert inbox.read(conversation_id).status == "queued"
+            assert calls == [("extract", "Message 1")]
+            with sessions() as db:
+                job = db.get(ReplyPreparation, (inbox.user.id, conversation_id))
+                assert job.attempts == 0
+        finally:
+            release.set()
+        assert first.result(timeout=10)
+
+    inbox.ready_at_past(conversation_id)
+    assert reply()
+    assert inbox.read(conversation_id).status == "ready"
+    assert process_next_intelligence(sessions, provider)  # Reuses Message 2's committed receipt.
+    assert calls == [("extract", "Message 1"), ("extract", "Message 2"), ("reply", "Message 2")]
+
+
+def test_completed_and_revised_manual_voice_preserve_manual_override(
+    sessions, inbox_factory, dossier_ai
+):
+    inbox = inbox_factory(enabled=False)
+    conversation_id = inbox.incoming(incoming(1, voice=True))
+    owner = {"user_id": inbox.user.id, "conversation_id": conversation_id}
+    provider, calls, extract = dossier_ai
+    extract.side_effect = city_observation
+    with sessions.begin() as db:
+        attachment = db.scalar(select(MessageAttachment).where(
+            MessageAttachment.user_id == inbox.user.id
+        ))
+        attachment_id, message_id = attachment.id, attachment.message_id
+        assert db.get(IntelligenceJob, message_id) is None
+
+    def complete(text):
+        with sessions.begin() as db:
+            save_manual_transcript(
+                db, user_id=inbox.user.id, attachment_id=attachment_id,
+                result=TranscriptionResult(text=text, language="fr", processing_duration_seconds=1),
+            )
+
+    with sessions.begin() as db:
+        token = uuid4()
+        transcription = MessageTranscription(
+            user_id=inbox.user.id, message_id=message_id, attachment_id=attachment_id,
+            model_name="fixture", status="processing", claim_token=token,
+        )
+        db.add(transcription)
+        db.flush()
+        claim = TranscriptionClaim(transcription.id, inbox.user.id, attachment_id, token)
+    with sessions() as db:
+        _finish_claim(
+            db, claim, TranscriptionResult(text="Fès", language="fr", processing_duration_seconds=1)
+        )
+    complete("Fès")
+    mark_dossier_due(sessions, inbox.user.id)
+    assert process_next_intelligence(sessions, provider)
+    fiche = read_fiche(sessions, **owner)
+    city = next(field for field in fiche.profile if field.field == "city")
+    assert city.evidence.part == "voice_transcript" and city.evidence.revision == 1
+    edit_field(
+        sessions, **owner, field_id=city.id,
+        request=EditFicheField(action="set", expected_revision=fiche.revision, value="Rabat"),
+    )
+
+    complete("Salé")
+    mark_dossier_due(sessions, inbox.user.id)
+    assert process_next_intelligence(sessions, provider)
+    reloaded = read_fiche(sessions, **owner)
+    city = next(field for field in reloaded.profile if field.field == "city")
+    assert city.value == "Rabat" and city.locked
+    assert city.intelligence.value == "Salé" and city.intelligence.evidence.revision == 2
+    assert any(change.fact.value == "Fès" and change.status == "historical"
+               for change in reloaded.history if change.fact)
+    assert calls == [("extract", "Fès"), ("extract", "Salé")]
+
+
+def test_failed_and_interrupted_dossier_jobs_recover_without_reextracting_clean_receipts(
+    sessions, inbox_factory, dossier_ai
+):
+    inbox = inbox_factory(enabled=False)
+    conversation_id = inbox.incoming(incoming(1))
+    owner = {"user_id": inbox.user.id, "conversation_id": conversation_id}
+    provider, calls, extract = dossier_ai
+    extract.side_effect = [None, []]
+    mark_dossier_due(sessions, inbox.user.id)
+
+    assert process_next_intelligence(sessions, provider)
+    assert read_fiche(sessions, **owner).revision == 0
+    with sessions.begin() as db:
+        job = db.scalar(select(IntelligenceJob).where(IntelligenceJob.user_id == inbox.user.id))
+        assert job.last_error == "ExtractionError" and job.attempts == 1
+        # Simulate a crash after taking the next lease.
+        job.claim_token = uuid4()
+        job.attempts += 1
+    mark_dossier_due(sessions, inbox.user.id)
+    assert process_next_intelligence(sessions, provider)
+    assert read_fiche(sessions, **owner).revision == 1
+
+    with sessions.begin() as db:
+        job = db.scalar(select(IntelligenceJob).where(IntelligenceJob.user_id == inbox.user.id))
+        # Simulate commit of the receipt immediately before the job acknowledgement was lost.
+        job.claim_token = uuid4()
+        job.attempts = MAX_ATTEMPTS
+        job.available_at = datetime(2000, 1, 1, tzinfo=UTC)
+    assert process_next_intelligence(sessions, provider)
+    assert read_fiche(sessions, **owner).revision == 1
+    with sessions() as db:
+        job = db.scalar(select(IntelligenceJob).where(IntelligenceJob.user_id == inbox.user.id))
+        assert job.last_error is job.available_at is None
+    assert calls == [("extract", "Message 1"), ("extract", "Message 1")]
+
+
+def test_fiche_notification_is_commit_scoped_and_revision_reads_survive_missed_events(
+    postgres, sessions, inbox_factory, dossier_ai
+):
+    inbox = inbox_factory(enabled=False)
+    conversation_id = inbox.incoming(incoming(1), incoming(2))
+    connection_args = postgres.url.translate_connect_args(username="user", database="dbname")
+    connection_args.update(postgres.url.query)
+    mark_dossier_due(sessions, inbox.user.id)
+    provider, _, _ = dossier_ai
+    with psycopg.connect(**connection_args, autocommit=True) as listener:
+        listener.execute("LISTEN bi3li_fiche")
+        with sessions() as db:
+            notify_fiche(db, inbox.user.id, conversation_id, 99)
+            db.rollback()
+        assert not list(listener.notifies(timeout=0.1))
+
+        assert process_next_intelligence(sessions, provider)
+        notification, = list(listener.notifies(timeout=2, stop_after=1))
+        assert notification.channel == FICHE_CHANNEL
+        assert notification.payload == f"{inbox.user.id}:{conversation_id}:1"
+
+    assert process_next_intelligence(sessions, provider)  # No subscriber observed this commit.
+    fiche = read_fiche(sessions, user_id=inbox.user.id, conversation_id=conversation_id)
+    assert fiche.revision == 2
 
 
 def test_rapid_messages_and_webhook_replay_prepare_one_reply(sessions, inbox_factory, run, ai):

@@ -8,18 +8,56 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKeyConstraint,
+    Index,
     SmallInteger,
     String,
     Text,
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.conversations.models import Conversation, Message
 from app.db.base import Base
+
+
+class IntelligenceJob(Base):
+    """One durable work item per inbound message; the ledger owns the result."""
+
+    __tablename__ = "customer_intelligence_jobs"
+
+    message_id: Mapped[UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[UUID]
+    conversation_id: Mapped[UUID]
+    transcript_hash: Mapped[str | None] = mapped_column(String(64))
+    available_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    claim_token: Mapped[UUID | None]
+    attempts: Mapped[int] = mapped_column(SmallInteger, server_default="0")
+    last_error: Mapped[str | None] = mapped_column(String(32))
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["user_id", "conversation_id", "message_id"],
+            [Message.user_id, Message.conversation_id, Message.id],
+            name="fk_intelligence_job_message",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "attempts >= 0 AND (claim_token IS NULL OR available_at IS NOT NULL)",
+            name="ck_intelligence_job_queue_state",
+        ),
+        Index(
+            "ix_intelligence_jobs_due", "available_at", "message_id",
+            postgresql_where=text("available_at IS NOT NULL"),
+        ),
+        Index(
+            "ix_intelligence_jobs_conversation_pending", "conversation_id",
+            postgresql_where=text("available_at IS NOT NULL"),
+        ),
+    )
 
 
 class IntelligenceEntry(Base):
@@ -47,6 +85,7 @@ class IntelligenceEntry(Base):
     operation_count: Mapped[int] = mapped_column(SmallInteger)
     manual_request_id: Mapped[UUID | None]
     manual_city: Mapped[str | None] = mapped_column(String(64))
+    manual_edit: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     inbox: Mapped[Message | None] = relationship(viewonly=True, lazy="raise")
     operations: Mapped[list["IntelligenceOperation"]] = relationship(
         order_by="IntelligenceOperation.ordinal", lazy="raise"
@@ -87,6 +126,11 @@ class IntelligenceEntry(Base):
         ),
         CheckConstraint(
             "position > 0 AND operation_count BETWEEN 0 AND 64", name="ck_intelligence_entry_bounds"
+        ),
+        CheckConstraint(
+            "manual_edit IS NULL OR (manual_request_id IS NOT NULL AND manual_city IS NULL"
+            " AND jsonb_typeof(manual_edit) = 'object')",
+            name="ck_intelligence_entry_manual_edit",
         ),
         CheckConstraint(
             "(manual_request_id IS NOT NULL AND message_id IS NULL AND source_message_id IS NULL"

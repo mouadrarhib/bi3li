@@ -2,7 +2,7 @@
 
 import json
 import logging
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from io import BytesIO
 from time import perf_counter
 from unittest.mock import patch
@@ -216,7 +216,7 @@ def incoming(box: Inbox, turn: Turn, index: int, enqueue: bool):
     mid = box.stage(
         Source(
             source_message_id=str(index),
-            speaker="customer",
+            speaker=getattr(turn, "speaker", "customer"),
             revision=1,
             source_part="voice_transcript" if turn.voice else "text",
             text=turn.text,
@@ -313,7 +313,7 @@ def exercise(
     case = exchange.case
     box = inbox_factory(sessions)(conversation_id=case.key("conversation"))
     dispatch = Dispatch(case, report)
-    settings = seed(box, case, storage, dispatch.images)
+    settings = None if case.mode == "extraction" else seed(box, case, storage, dispatch.images)
     owner = {"user_id": box.user_id, "conversation_id": box.conversation_id}
     report["catalog"] = {str(case.key(f"vehicle-{i}")): name for i, name in enumerate(case.catalog)}
 
@@ -342,7 +342,8 @@ def exercise(
         httpx.Client(
             transport=httpx.MockTransport(exchange), headers=headers, trust_env=False
         ) as client,
-        WhatsAppCloudClient(settings, transport=httpx.MockTransport(dispatch)) as whatsapp,
+        WhatsAppCloudClient(settings, transport=httpx.MockTransport(dispatch))
+        if settings else nullcontext() as whatsapp,
         patch.object(preparation, "send_prepared", observe(preparation.send_prepared, "sending")),
         patch.object(preparation, "analyze_message", observe(analyze_message, "analysis")),
         patch.object(preparation, "suggest_reply", observe(suggest_reply, "suggestion")),
@@ -362,6 +363,12 @@ def exercise(
             client, model="deepseek-flash", thinking="enabled", extraction_version=version
         )
         try:
+            if case.mode == "extraction":
+                for index, turn in enumerate(case.turns):
+                    mid = incoming(box, turn, index, False)
+                    preparation.analyze_message(box.reopen(), mid, provider)
+                report["status"] = "extracted"
+                return
             for index, turn in enumerate(case.turns):
                 historic = case.history and index == 0
                 mid = incoming(box, turn, index, case.mode != "manual" and not historic)

@@ -12,6 +12,7 @@ from app.auth.router import router as auth_router
 from app.conversations.router import router as conversations_router
 from app.core.config import ASRAutomationSettings, Settings
 from app.customer_intelligence.router import router as customer_intelligence_router
+from app.customer_intelligence.worker import intelligence_lifespan
 from app.db.session import get_db
 from app.realtime.router import router as realtime_router
 from app.reply_suggestions.router import router as reply_suggestions_router
@@ -36,8 +37,11 @@ async def lifespan(app: FastAPI):
         auto_transcribe = False
     async with (
         media_worker_lifespan(app, auto_transcribe=auto_transcribe),
+        intelligence_lifespan(),
         reply_preparation_lifespan(auto_transcribe=auto_transcribe) as preparations,
-        transcription_notifications_lifespan(auto_transcribe, preparations=preparations),
+        transcription_notifications_lifespan(
+            auto_transcribe, preparations=preparations, fiches=True
+        ),
     ):
         yield
 

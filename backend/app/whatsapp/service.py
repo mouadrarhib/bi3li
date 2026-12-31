@@ -15,6 +15,7 @@ from app.conversations.queries import (
 )
 from app.conversations.service import apply_delivery_status
 from app.core.config import WhatsAppSettings, normalize_international_number
+from app.customer_intelligence.job_queries import analyzable_text, enqueue_intelligence
 from app.realtime.schemas import (
     ConversationEvent,
     ConversationEventData,
@@ -239,6 +240,10 @@ def persist_incoming_message(
     record_incoming_activity(
         db, user_id=user_id, conversation_id=conversation_id, timestamp=event.timestamp
     )
+    if message_type == "text" and analyzable_text(content):
+        enqueue_intelligence(
+            db, user_id=user_id, conversation_id=conversation_id, message_id=message_id
+        )
     if (message_type == "audio" and media is not None and media.voice is True) or (
         message_type == "text" and content and content.strip()
     ):

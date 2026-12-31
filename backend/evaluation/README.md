@@ -106,6 +106,202 @@ cache hits and reasoning within output; retain the reservation on missing usage.
 These are estimates, not billing data. A cap stop is nonzero and incomplete;
 the cap may not cover all cases. Never automatically resume or raise the limit.
 
+### Client fiche completeness
+
+The [frozen completeness fixtures](completeness.py) separate **two development
+cases (five turns)** from **three held-out cases (seven turns)**. The latter
+have no reconstructed replies and are excluded from `--suite all`. Do not
+use them as prompt examples. The runner uses flat V3 with thinking enabled,
+the production admission and persistence path, then grades freshly reloaded
+PostgreSQL state. It compares values, owners and source turns, and rejects
+unexpected measured facts such as a guessed quantity. This suite only
+extracts evidence; it prepares no replies and makes no dispatches.
+
+```bash
+python -m evaluation.reliability --offline --suite completeness --output /tmp/bi3li-completeness-offline.jsonl
+```
+
+Only after separate authorization, set `AUTHORIZED_USD_CAP` to the approved
+budget and run the complete held-out suite with a new private output path:
+
+```bash
+python -m evaluation.reliability --live --attempt first --suite completeness-unseen --max-usd "$AUTHORIZED_USD_CAP" --output /tmp/bi3li-completeness-first.jsonl
+python -m evaluation.reliability --replay /tmp/bi3li-completeness-first.jsonl --suite completeness-unseen --output /tmp/bi3li-completeness-replay.jsonl
+```
+
+For a budget-stopped recording, add `--case NAME` for each case present in the
+JSONL. This includes the partially recorded case; replay stops at the same
+request boundary without contacting DeepSeek. Leave unrecorded cases out.
+
+The scorer requires at least 95% exact held-out cases (3/3 for this suite),
+complete coverage and zero dispatches. Record first attempts and separately
+authorized retests in different files. The existing unseen workflow suite
+still supplies the eligible-response, resource-selection and dispatch gates;
+the extraction-only suite has no eligible response denominator.
+
+### Dedicated Client Fiche evaluation
+
+`evaluation.client_fiche` is separate from the completeness and reply workflow
+suites. Its [versioned cases](fiche_cases.py) start with empty customer state
+and cover French, Arabic, Darija and Arabizi. There are six reconstructed
+development conversations (26 turns) and three original live holdout
+conversations (15 turns, with no reconstructed completions). Keep the holdout
+out of prompt tuning; keep the first capture separate from any retest.
+
+The runner stages committed synthetic messages, explicitly enqueues incoming
+text into the production dossier queue, and runs the real worker once per
+customer turn. Scripted seller messages are already present in the synthetic
+inbox and use on-demand extraction. This tests dossier processing after
+enqueue, not webhook intake. The runner uses a private migrated PostgreSQL
+cluster, reloads committed receipts and state, and calls the real FastAPI fiche
+GET and PATCH routes with an injected synthetic user. It constructs no reply,
+resource selection or WhatsApp dispatch client and blocks any non-extraction
+DeepSeek request before transport.
+
+```bash
+# From backend/, using the existing virtual environment:
+python -m evaluation.client_fiche --offline --output /tmp/bi3li-client-fiche-offline.jsonl
+python -m evaluation.client_fiche --replay /path/to/client-fiche-first.jsonl \
+  --output /tmp/bi3li-client-fiche-recorded-replay.jsonl
+```
+
+The first JSONL row freezes the inputs and expectations, including a SHA-256
+fingerprint. Each case records raw JSON, strict flat V3 compliance, backend
+admission, PostgreSQL reload, and the API checkpoints and final fiche. Precision
+and recall are reported as `[correct, predicted]` and `[correct, expected]` for
+every field and category. A zero denominator means no coverage in that dimension.
+Exact scoring matches owner, value, source turn and evidence status or correction
+target; value and ownership are also scored separately. Text labels are exact;
+equivalent numerical MAD values compare equally. Missing and unexpected admitted
+observations are listed individually. Raw items rejected by the backend remain in
+the capture and acceptance data, without getting semantic credit. Conflict and
+manual-override checks inspect the API's linked history and hidden-by-override
+automatic value. Offline usage is unavailable, and offline timings measure local
+reconstruction and processing only.
+
+The command exits nonzero on an incomplete or mismatched run. The holdout
+target is at least 95% exact cases (3/3 at this size). Replay requires the
+complete first-attempt holdout report and matching frozen expectations. It
+checks the per-turn conversation context and extraction settings before
+returning each original raw completion from mock transport. The system prompt
+is not sent to a model during replay, and replayed usage is historical.
+The reconstructed run instead supplies independently authored responses to
+development cases. Passing it does not establish that DeepSeek will follow a
+changed prompt. The original holdout grades remain unchanged.
+
+#### Correction and dispute rubric
+
+Freeze each field's owner, the prior evidence turn, and the expected effect
+before running. Score the public value and the ledger link separately:
+
+| Customer evidence | Semantic expectation |
+|---|---|
+| A contradictory assertion supplies a different value without establishing a replacement | Same field and owner, new assertion with a source quote and no revision target; retain the established value and expose the new evidence as disputed at this checkpoint. |
+| The customer explicitly corrects an earlier claim | The replacement must target the specific current fact it corrects, in the same scope, with both evidence turns preserved. A correct final value with a different predecessor still fails the history check. |
+| The customer establishes changed circumstances, such as moving or changing the purchase budget | Advance the value on the same owner with a link to the preceding fact. Keep the former evidence as historical; it was not necessarily wrong when stated. Neither recency nor a new value alone establishes change. |
+| The salesperson already locked a manual value | Update supported customer intelligence and record the conflict under the lock; do not replace the displayed manual value or treat it as customer evidence. |
+
+For a vehicle term, verify the sibling vehicle and opportunity values as well:
+an amount does not become transferable just because the field is allowed at
+both levels. Compare evidence and meaning separately from literal wording:
+shorter source-supported phrasing may be semantically equivalent, but cannot
+excuse a wrong owner, a false replacement or a broken history link. Report
+these adjudications separately; do not rewrite the captured first scores.
+The supplemental `history_checks` checks conflict IDs and revision/source links
+from the public API. It gates reconstructed cases and is reported separately
+from original holdout scoring.
+
+Only after the offline gate passes and with explicit authorization, confirm the
+current Flash pricing, load `DEEPSEEK_API_KEY` securely, and run:
+
+```bash
+DEEPSEEK_ENABLED=true DEEPSEEK_MODEL=deepseek-flash \
+  python -m evaluation.client_fiche --live --attempt first --max-usd 0.25 \
+  --output /tmp/bi3li-client-fiche-first.jsonl
+```
+
+The holdout plans five extraction calls each for `fiche-fleet-holdout`,
+`fiche-finance-holdout`, and `fiche-conflict-holdout`: 15 total and no retries.
+Three comparable prior Flash extraction-only calls with flat V3 and thinking
+enabled averaged 1,385 input tokens (768 cached) and 3,364 output tokens
+(reasoning included). At the shared peak rates that projects to **$0.021 per
+conversation**, or **$0.063 total** (about **$0.067** assuming the same usage
+without caching). This is a small historical sample, not a holdout measurement.
+
+The earlier 15-turn development trace's full 8,192-output-token allowances and
+conservative input reservations came to **$0.202** before reconciliation.
+**$0.25** is the proposed run cap, not expected spend or authorization.
+Live context length can differ; a cap stop is incomplete and does not retry or
+resume automatically. The live report provides usage, latency, and the
+reconciled cost estimate. Use `--attempt retest` and a fresh private output path
+only for a separately authorized retest.
+
+#### Milestone 9.7 sales assistance gate
+
+The reconstructed suite tests the deterministic summary and gap projection,
+manual city overrides, a cash purchase, unanswered customer questions, an
+authorized callback becoming blocked after withdrawal, action completion and
+cancellation, and salesperson-controlled document receipt and verification.
+Mutations exercise the real fiche API and reload the same PostgreSQL ledger.
+The suite records `sales_checks` separately. No action, question, document,
+or recommendation triggers another provider call or any contact.
+
+The prepared live evaluation uses **two separate, authorized invocations**:
+five extraction calls across two fresh conversations (`fresh`, first
+attempt), and five calls on the unresolved city-correction conversation
+(`city-retest`, retest). The fresh expectations cover cash and quotation
+ownership, financing evidence and gaps, and the manual workflow on the
+resulting finance fiche. The retest grades the dispute, correction target
+and visible manual city separately. Neither split retries requests. Run
+only after authorization and pricing confirmation, using explicit approved
+caps for each invocation:
+
+```bash
+DEEPSEEK_ENABLED=true DEEPSEEK_MODEL=deepseek-flash \
+  python -m evaluation.client_fiche --live --sales-split fresh --attempt first \
+  --max-usd "$AUTHORIZED_FRESH_USD_CAP" --output /tmp/bi3li-97-fresh-first.jsonl
+DEEPSEEK_ENABLED=true DEEPSEEK_MODEL=deepseek-flash \
+  python -m evaluation.client_fiche --live --sales-split city-retest --attempt retest \
+  --max-usd "$AUTHORIZED_CITY_USD_CAP" --output /tmp/bi3li-97-city-retest.jsonl
+```
+
+Keep the original capture and its score intact. The prior 15-response
+recording can still be replayed with `--replay`; do not substitute it for a
+retest. Splits and filenames keep previous results, fresh results and retests
+distinct. Document verification in the live suite is a synthetic salesperson
+action, never a claim about financing eligibility.
+
+#### City safeguard: replay versus model accuracy
+
+The public Client Fiche keeps conflicting city observations pending even when
+the extractor emitted `correct`. The established city stays visible as disputed
+and is omitted from the sales summary while unresolved; an explicit salesperson
+override remains visible and labeled as such. Confirming a proposal establishes
+that city and locks it, while refusing a proposal leaves the displayed city
+unchanged. Both decisions are appended to the existing fiche history and link to
+the original proposal and its source. Unlocking does not accept a pending
+proposal. The original extraction operations, including any proposed correction
+target, are retained, and internal extraction state is unchanged.
+
+```bash
+python -m evaluation.client_fiche --replay /path/to/original-first.jsonl \
+  --output /tmp/bi3li-city-first-safeguard.jsonl
+python -m evaluation.client_fiche --replay /path/to/city-retest.jsonl --replay-city-retest \
+  --output /tmp/bi3li-city-retest-safeguard.jsonl
+```
+
+Use the original complete first-attempt capture and the separate completed city
+retest. Read `city_safeguard` separately from `cases_passed`: the safeguard
+checks the protected projection, original evidence/targets, a stale decision,
+confirmation and refusal through the public API. Exact replay uses unchanged
+recorded answers and does not overwrite the original grades; it may still exit
+nonzero for extraction errors. Reconstructed offline checkpoints score the
+protected fiche values separately from the accepted extraction ledger.
+**Automatic city-correction reliability remains unverified.** The safeguard
+mitigates the consequences of DeepSeek's semantic mistakes in the fiche and its
+sales summary; it does not fix the model's understanding or its correction
+targets.
+
 ### Reading the JSONL
 
 Each scenario includes frozen expectations, inputs, catalog, provider context,

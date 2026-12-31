@@ -43,4 +43,14 @@ class PreparationEvent(EventEnvelope[ConversationEventData]):
     type: Literal["reply_preparation.updated"] = "reply_preparation.updated"
 
 
-type RealtimeEvent = MessageEvent | ConversationEvent | TranscriptionEvent | PreparationEvent
+class FicheEventData(ConversationEventData):
+    revision: int = Field(gt=0, le=2**63 - 1)
+
+
+class FicheEvent(EventEnvelope[FicheEventData]):
+    type: Literal["fiche.updated"] = "fiche.updated"
+
+
+type RealtimeEvent = (
+    MessageEvent | ConversationEvent | TranscriptionEvent | PreparationEvent | FicheEvent
+)

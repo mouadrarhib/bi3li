@@ -11,10 +11,13 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import DatabaseSettings
+from app.customer_intelligence.queries import FICHE_CHANNEL
 from app.db.session import get_session_factory
 from app.realtime.manager import connection_manager
 from app.realtime.schemas import (
     ConversationEventData,
+    FicheEvent,
+    FicheEventData,
     PreparationEvent,
     TranscriptionEvent,
     TranscriptionEventData,
@@ -61,12 +64,26 @@ def relay_preparation_notification(payload: str) -> None:
     )
 
 
-def _listen(stop: Event, *, transcriptions: bool = True, preparations: bool = False) -> None:
+def relay_fiche_notification(payload: str) -> None:
+    try:
+        user, conversation, revision = payload.split(":")
+        user_id = UUID(user)
+        data = FicheEventData(conversation_id=UUID(conversation), revision=int(revision))
+    except ValueError:
+        return
+    connection_manager.publish(user_id, FicheEvent(data=data))
+
+
+def _listen(
+    stop: Event, *, transcriptions: bool = True, preparations: bool = False, fiches: bool = False
+) -> None:
     channels = {}
     if transcriptions:
         channels[NOTIFICATION_CHANNEL] = relay_transcription_notification
     if preparations:
         channels[PREPARATION_CHANNEL] = relay_preparation_notification
+    if fiches:
+        channels[FICHE_CHANNEL] = relay_fiche_notification
     reconnecting = False
     while not stop.is_set():
         try:
@@ -97,8 +114,9 @@ async def transcription_notifications_lifespan(
     enabled: bool,
     *,
     preparations: bool = False,
+    fiches: bool = False,
 ) -> AsyncIterator[None]:
-    if not enabled and not preparations:
+    if not enabled and not preparations and not fiches:
         yield
         return
     stop = Event()
@@ -108,6 +126,7 @@ async def transcription_notifications_lifespan(
             stop,
             transcriptions=enabled,
             preparations=preparations,
+            fiches=fiches,
         )
     )
     try:

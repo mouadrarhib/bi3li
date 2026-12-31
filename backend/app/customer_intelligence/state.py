@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
+from uuid import UUID
 
 from pydantic import TypeAdapter
 
@@ -40,6 +41,7 @@ from app.customer_intelligence.schemas import (
 class ManualCity:
     value: str | None
     created_at: datetime | None = field(default=None, compare=False, repr=False)
+    request_id: UUID | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         TypeAdapter(Name | None).validate_python(self.value)

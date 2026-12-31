@@ -1,20 +1,27 @@
 """Transactional V2 processing. The ledger is authoritative; projections are disposable."""
 
 import json
-from collections.abc import Sequence
-from dataclasses import asdict, replace
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from uuid import UUID
 
+from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.conversations.models import Conversation
 from app.conversations.models import Message as InboxMessage
 from app.customer_intelligence import queries
 from app.customer_intelligence.contract import parse_output, proposed_catalog_id
 from app.customer_intelligence.evidence import InboxSource, Review, bind_receipt, receipt_catalog
+from app.customer_intelligence.fiche_schemas import ManualChange
 from app.customer_intelligence.local_references import Normalization
+from app.customer_intelligence.manual import ManualEdit, ManualSalesEdit
 from app.customer_intelligence.models import IntelligenceEntry, IntelligenceOperation
 from app.customer_intelligence.provider import ExtractionInput
+from app.customer_intelligence.sales_schemas import ManualSalesChange
 from app.customer_intelligence.schemas import CustomerIntelligenceV2, Message
 from app.customer_intelligence.service import ConversationAnalysis
 from app.customer_intelligence.state import CustomerState, ManualCity
@@ -25,11 +32,24 @@ from app.resource_library.schemas import CatalogVehicle
 _SENT = {"sent", "delivered", "read"}
 
 
+class AnalysisBusy(ValueError):
+    """Another process is analyzing this conversation."""
+
+
+@dataclass(frozen=True)
+class FicheSnapshot:
+    state: CustomerState
+    records: list[Review | ManualCity | ManualEdit | ManualSalesEdit]
+    revision: int
+
+
 def _restore(
     conversation_id: UUID,
     entries: Sequence[IntelligenceEntry],
     *,
     incoming: tuple[str, InboxSource] | None = None,
+    include_audit: bool = True,
+    include_legacy_city: bool = True,
 ) -> tuple[ConversationAnalysis, list[Review | ManualCity]]:
     """Verify receipts in commit order, then project eligible evidence in inbox order."""
     sources = {
@@ -42,15 +62,28 @@ def _restore(
         sources[handle] = source
     analysis = ConversationAnalysis(str(conversation_id), inbox=sources)
     history: list[Review | ManualCity] = []
+    timeline: list[Review | ManualCity] = []
     receipts: list[Review] = []
     failed: set[UUID] = set()
+    # A new city edit takes over the old city writer. The old receipts remain auditable.
+    city_edit_position = max(
+        (entry.position for entry in entries if entry.manual_edit
+         and entry.manual_edit.get("field") == "city"
+         and entry.manual_edit.get("action") != "reject_city"),
+        default=0,
+    )
     for position, entry in enumerate(entries, 1):
         if entry.position != position or [op.ordinal for op in entry.operations] != list(
             range(entry.operation_count)
         ):
             raise ValueError("Incomplete intelligence ledger.")
+        if entry.manual_edit is not None:
+            continue
         if entry.manual_request_id is not None:
-            history.append(ManualCity(entry.manual_city, entry.created_at))
+            city = ManualCity(entry.manual_city, entry.created_at, entry.manual_request_id)
+            history.append(city)
+            if include_legacy_city and entry.position > city_edit_position:
+                timeline.append(city)
             continue
         if entry.inbox is None:
             raise ValueError("Missing inbox source for stored receipt.")
@@ -78,7 +111,7 @@ def _restore(
         )
         if [op.key for op in review.operations] != [op.operation_key for op in entry.operations]:
             raise ValueError("Stored intelligence operations failed verification.")
-        if entry.reference_audit:
+        if include_audit and entry.reference_audit:
             review = replace(review, normalizations=tuple(
                 Normalization(**change) for change in entry.reference_audit["changes"]
             ))
@@ -86,7 +119,8 @@ def _restore(
             failed.add(entry.inbox.id)
         receipts.append(review)
         history.append(review)
-    analysis.restore(history, frozenset(failed))
+        timeline.append(review)
+    analysis.restore(timeline, frozenset(failed))
     return analysis, history
 
 
@@ -99,6 +133,41 @@ class PersistentConversationAnalysis:
         self._sessions = sessions
         self._user_id = user_id
         self._conversation_id = conversation_id
+
+    @contextmanager
+    def extraction_lock(self) -> Iterator["PersistentConversationAnalysis"]:
+        """Pin one PostgreSQL connection, without keeping a transaction open during AI."""
+        key = int.from_bytes(self._conversation_id.bytes[8:], signed=True)
+        with self._sessions() as db, db.get_bind().connect() as connection:
+            try:
+                with connection.begin():
+                    locked = connection.scalar(
+                        select(func.pg_try_advisory_lock(key)).where(
+                            Conversation.user_id == self._user_id,
+                            Conversation.id == self._conversation_id,
+                        )
+                    )
+            except SQLAlchemyError:
+                connection.invalidate()
+                raise
+            if locked is None:
+                raise LookupError("Conversation not found.")
+            if not locked:
+                raise AnalysisBusy("Conversation extraction is in progress.")
+            try:
+                yield PersistentConversationAnalysis(
+                    sessionmaker(bind=connection),
+                    user_id=self._user_id,
+                    conversation_id=self._conversation_id,
+                )
+            finally:
+                try:
+                    with connection.begin():
+                        connection.execute(select(func.pg_advisory_unlock(key)))
+                except SQLAlchemyError:
+                    # Never return a connection that might still hold the session lock.
+                    connection.invalidate()
+                    raise
 
     def _entries(self, db: Session, *, write: bool = False) -> Sequence[IntelligenceEntry]:
         return queries.load_entries(
@@ -116,6 +185,57 @@ class PersistentConversationAnalysis:
         with self._sessions.begin() as db:
             _, history = _restore(self._conversation_id, self._entries(db))
             return history
+
+    def read_snapshot(self, db: Session, *, for_update: bool = False) -> FicheSnapshot:
+        """Read current state and original receipts together, without private provider audit data."""
+        entries = queries.load_entries(
+            db, user_id=self._user_id, conversation_id=self._conversation_id,
+            include_audit=False, for_update=for_update,
+        )
+        analysis, history = _restore(
+            self._conversation_id, entries, include_audit=False, include_legacy_city=False
+        )
+        originals = iter(history)
+        records = []
+        for entry in entries:
+            if entry.manual_edit is None:
+                records.append(next(originals))
+            elif entry.manual_edit.get("kind") == "sales_entry":
+                records.append(ManualSalesEdit(
+                    entry.manual_request_id, entry.user_id, entry.created_at,
+                    ManualSalesChange.model_validate(entry.manual_edit),
+                ))
+            else:
+                records.append(ManualEdit(
+                    entry.manual_request_id, entry.user_id, entry.created_at,
+                    ManualChange.model_validate(entry.manual_edit),
+                ))
+        return FicheSnapshot(analysis.state, records, len(entries))
+
+    def append_manual_edit(
+        self, db: Session, *, position: int, request_id: UUID, change: ManualChange
+    ) -> ManualEdit:
+        stamp = self.append_manual_record(db, position=position, request_id=request_id, change=change)
+        return ManualEdit(request_id, self._user_id, stamp, change)
+
+    def append_manual_record(
+        self, db: Session, *, position: int, request_id: UUID, change: ManualChange | ManualSalesChange,
+    ) -> datetime:
+        """Append after the caller has locked the conversation and checked its revision."""
+        entry = IntelligenceEntry(
+            user_id=self._user_id,
+            conversation_id=self._conversation_id,
+            position=position,
+            created_at=func.clock_timestamp(),
+            manual_request_id=request_id,
+            manual_edit=change.model_dump(mode="json"),
+            operation_count=0,
+            issues=[],
+        )
+        db.add(entry)
+        db.flush()
+        queries.notify_fiche(db, self._user_id, self._conversation_id, position)
+        return entry.created_at
 
     def state_through(self, db: Session, timestamp: datetime, message_id: UUID) -> CustomerState:
         analysis, _ = _restore(self._conversation_id, self._entries(db))
@@ -304,6 +424,7 @@ class PersistentConversationAnalysis:
                     ],
                 )
             )
+            queries.notify_fiche(db, self._user_id, self._conversation_id, len(entries) + 1)
             return result, True
 
     def set_manual_city(self, city: str | None, *, request_id: UUID) -> None:
@@ -312,7 +433,7 @@ class PersistentConversationAnalysis:
             entries = self._entries(db, write=True)
             for entry in entries:
                 if entry.manual_request_id == request_id:
-                    if entry.manual_city != city:
+                    if entry.manual_edit is not None or entry.manual_city != city:
                         raise ValueError("Conflicting manual request.")
                     return
             analysis, _ = _restore(self._conversation_id, entries)
@@ -328,3 +449,4 @@ class PersistentConversationAnalysis:
                     issues=[],
                 )
             )
+            queries.notify_fiche(db, self._user_id, self._conversation_id, len(entries) + 1)

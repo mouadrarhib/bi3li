@@ -110,6 +110,8 @@ def _observations(payload: object) -> tuple[type[Claim], ...]:
     """Project each discriminated V2 payload, excluding all technical identifiers."""
     variants = []
     for model in get_args(get_args(payload)[0]):
+        if model is v2.ReportedStageFact:
+            continue  # Legacy V2 observations remain readable. The CRM stage is manual-only.
         fields = model.model_fields
         attributes = {
             name: (info.annotation, info)
@@ -118,6 +120,12 @@ def _observations(payload: object) -> tuple[type[Claim], ...]:
         }
         if model is v2.VehicleNameFact:
             attributes["field"] = (Literal["brand", "trim", "color"], ...)
+        if model is v2.OpportunityEvent:
+            kinds = get_args(fields["kind"].annotation)
+            attributes["kind"] = (
+                Literal[*[kind for kind in kinds if kind not in {"financing_approved", "financing_blocked"}]],
+                ...,
+            )
         if "opportunity_id" in fields and model is not v2.ComparisonEvent:
             attributes["on"] = (Scope | None, None)
         if "vehicle_ids" in fields:

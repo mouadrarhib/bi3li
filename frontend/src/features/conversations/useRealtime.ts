@@ -7,7 +7,7 @@ const eventTypes = new Set([
   "message.received", "message.sent", "message.status_updated",
   "conversation.created", "conversation.updated", "conversation.read",
   "transcription.completed", "transcription.failed",
-  "reply_preparation.updated",
+  "reply_preparation.updated", "fiche.updated",
 ]);
 
 export function useRealtime(
@@ -15,6 +15,7 @@ export function useRealtime(
     conversations: ReadonlySet<string>;
     transcriptions: ReadonlySet<string>;
     preparations: ReadonlySet<string>;
+    fiches: ReadonlySet<string>;
   } | null) => void,
   onExpired: () => void,
   onDelivery: (update: DeliveryUpdate) => void,
@@ -39,6 +40,7 @@ export function useRealtime(
     let probed = false;
     const emptyChanges = () => ({
       conversations: new Set<string>(), transcriptions: new Set<string>(), preparations: new Set<string>(),
+      fiches: new Set<string>(),
     });
     let changed = emptyChanges();
 
@@ -74,6 +76,11 @@ export function useRealtime(
           // PostgreSQL notifications can relay the same final state with a new event ID.
           eventKey = `${frame.type}:${transcription_id}`;
         }
+        if (frame.type === "fiche.updated") {
+          const revision = frame.data.revision;
+          if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) return;
+          eventKey = `${frame.type}:${frame.data.conversation_id}:${revision}`;
+        }
         if (seen.has(eventKey)) return;
         seen.add(eventKey);
         if (seen.size > 256) {
@@ -83,6 +90,7 @@ export function useRealtime(
         const conversationId = frame.data.conversation_id;
         if (frame.type === "message.received") inbound(conversationId);
         if (frame.type === "reply_preparation.updated") changed.preparations.add(conversationId);
+        else if (frame.type === "fiche.updated") changed.fiches.add(conversationId);
         else (isTranscription ? changed.transcriptions : changed.conversations).add(conversationId);
         if (frame.type === "message.sent" || frame.type === "message.status_updated") {
           const { message_id, idempotency_key, status } = frame.data;

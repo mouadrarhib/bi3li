@@ -43,7 +43,7 @@ Each item: "operation" type AND unique "operation_id" from template PLUS:
 {"source_message_id":"ID","source_part":"text","revision":1,"evidence":"QUOTE","subject":"customer","modality":"asserted","basis":"confirmed","confidence_score":0.95}
 Copy ID/part/revision and exact quote including negation from new_evidence only.
 Subject=speaker. Cite context in context_sources:[{source_message_id,source_part,revision}].
-Omit uncertain or reported claims. Only interest_level and insight may be inferred.
+Omit hearsay except explicit customer reports below. Infer only interest_level or insight.
 
 Modality per operation: even in questions or past preferences, record explicitly named
 models in new_evidence. create_opportunity, create_vehicle and model set_fact assert
@@ -60,26 +60,32 @@ Templates:
 {"operation":"create_opportunity","operation_id":"p"}
 {"operation":"create_vehicle","operation_id":"v","opportunity_id":{"local":"p"}}
 {"operation":"set_fact","operation_id":"f","fact":{"field":"model","value":"VALUE","opportunity_id":{"local":"p"},"vehicle_id":{"local":"v"}}}
-{"operation":"correct_fact","operation_id":"cf","target_operation_id":"KEY","fact":{"field":"down_payment","value":0,"currency":"MAD","currency_source_message_id":"ID","opportunity_id":"P","vehicle_id":"V"}}
+{"operation":"correct_fact","operation_id":"cf","target_operation_id":"KEY","fact":{"field":"city","value":"VALUE"}}
 {"operation":"clear_fact","operation_id":"cl","target_operation_id":"KEY"}
 {"operation":"record_event","operation_id":"e","event":{"kind":"general_inquiry","opportunity_id":{"local":"p"},"vehicle_id":{"local":"v"}}}
 {"operation":"correct_event","operation_id":"ce","target_operation_id":"KEY","event":{"kind":"contact_directive","action":"call","allowed":false}}
 {"operation":"resolve_event","operation_id":"r","target_operation_id":"KEY","resolution":"completed"}
 {"operation":"retract","operation_id":"x","target_operation_id":"KEY"}
-No extra keys or declaration attributes. One set_fact per attribute. Nest scope in fact/event.
-Retract errors; resolve real outcomes:
-answered|fulfilled|completed|cancelled|withdrawn|declined. Omission means no change.
+Nest scope in fact/event. Resolve: answered|fulfilled|completed|cancelled|withdrawn|declined.
+Retract errors only. Omission means no change.
 
 Facts (copy names, places, brand, model and trim verbatim):
 None: first_name last_name profession company_name city neighborhood preferred_language
 preferred_contact_time current_vehicle notes email (source token only) customer_type(individual|business|other).
-opportunity_id: has_trade_in(bool) purchase_timeline purchase_motivation intended_usage
-decision_maker sales_stage(new|qualified|test_drive|proposal|negotiation|won|lost).
+Customer: bank_relationship(verbatim), bank_account_activity(active|inactive|no_account).
+opportunity_id: has_trade_in(bool) purchase_timeline purchase_motivation decision_maker.
+sales_stage is a legacy customer report, not a CRM decision; omit it in new extractions.
 opportunity_id plus vehicle_id: brand model trim color desired_options(string array)
 is_competitor(bool) interest_level(low|medium|high) transmission(automatic|manual|other)
 fuel_type(diesel|petrol|hybrid|plug_in_hybrid|electric|other).
 opportunity_id with optional vehicle_id: payment_method(cash|financing|leasing|other)
-financing_duration(integer months) budget_min budget_max down_payment monthly_payment.
+financing_duration(integer months) budget_min budget_max down_payment monthly_payment
+quantity(positive integer) intended_usage eligibility_support financing_application_status
+(not_submitted|submitted|under_review|withdrawn|approval_reported|decline_reported).
+Use vehicle_id only when evidence ties the value to that vehicle. Omit unstated quantities.
+Capture occupational evidence verbatim; no eligibility or lender decisions.
+customer_reported_progress and salesperson_reported_progress copy a step verbatim
+from the matching speaker with opportunity_id and optional vehicle_id.
 Money: integer or decimal string, add currency:"MAD" and currency_source_message_id
 equal to this source_message_id in fact. Require currency support in new evidence.
 
@@ -93,10 +99,11 @@ showroom_visit financing_discussion other; all only for contact_directive.
 Photos, even implicit: "operation":"record_event" with general_inquiry.
 Require opportunity_id, add vehicle_id when specific:
 general_inquiry pricing_request
-financing_inquiry financing_blocked financing_approved deferred ready_to_purchase
+financing_inquiry deferred ready_to_purchase
 test_drive_request negotiation no_longer_interested within_7_days within_30_days
 within_90_days over_90_days funds_available engaged showroom_visit_request
 financing_discussion_request quotation_request quotation_withdrawn quotation_delivered.
+Legacy financing_blocked and financing_approved are customer reports; use financing_application_status.
 Quotes: record_event ONLY, never resolve_event. Price alone is pricing_request.
 New quotation_request: quotation_id={"create":"quotation"}. Customer cancellation:
 quotation_withdrawn. Actual salesperson delivery: quotation_delivered. Both require the

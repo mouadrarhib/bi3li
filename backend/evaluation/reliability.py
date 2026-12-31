@@ -19,6 +19,7 @@ from app.customer_intelligence.provider import DeepSeekExtractor
 from app.customer_intelligence.v3_grouped import GroupedExtractor
 from app.whatsapp.media import MediaStorage
 from evaluation.compare import configure_postgres, isolated_postgres
+from evaluation.completeness import COMPLETENESS_HOLDOUT, COMPLETENESS_REGRESSION
 from evaluation.meter import Budget, BudgetStop, Exchange
 from evaluation.scenarios import INJECTED, PREVIOUS, REGRESSION, UNSEEN, Case
 from evaluation.scorecard import expected, grade, summary
@@ -55,7 +56,10 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--suite",
-        choices=["all", "regression", "unseen", "previous", "gallery", "reply", "safety"],
+        choices=[
+            "all", "regression", "unseen", "previous", "gallery", "reply", "safety",
+            "completeness", "completeness-unseen",
+        ],
         default="all",
     )
     parser.add_argument("--case", action="append")
@@ -67,6 +71,10 @@ def main() -> int:
         parser.error("Specify --attempt first or --attempt retest only with --live.")
     if args.raw_control and not args.replay:
         parser.error("--raw-control requires an offline recording")
+    if args.offline and args.suite == "completeness-unseen":
+        parser.error("The completeness holdout has no reconstructed replies; use live or replay.")
+    if args.grouped and args.suite == "completeness":
+        parser.error("The completeness baseline uses flat V3.")
     cases = [
         c
         for c in (*REGRESSION, *UNSEEN, *PREVIOUS)
@@ -75,6 +83,10 @@ def main() -> int:
         or (args.suite == "previous" and c in PREVIOUS)
         or (c in REGRESSION and args.suite in ("regression", c.suite))
     ]
+    if args.suite == "completeness":
+        cases = list(COMPLETENESS_REGRESSION)
+    elif args.suite == "completeness-unseen":
+        cases = list(COMPLETENESS_HOLDOUT)
     tapes = {}
     origin = "reconstructed"
     if args.replay:
@@ -131,6 +143,10 @@ def main() -> int:
                 if case in UNSEEN
                 else "previous"
                 if case in PREVIOUS
+                else "completeness-unseen"
+                if case in COMPLETENESS_HOLDOUT
+                else "completeness"
+                if case in COMPLETENESS_REGRESSION
                 else "regression",
                 raw_control=args.raw_control,
                 origin=origin,
@@ -190,11 +206,20 @@ def main() -> int:
             ("unseen", UNSEEN),
             ("regression", REGRESSION),
             ("previous", PREVIOUS),
+            ("completeness", COMPLETENESS_REGRESSION),
+            ("completeness-unseen", COMPLETENESS_HOLDOUT),
         ):
             split_cases = [c for c in cases if c in group]
             if split_cases:
                 totals[split] = summary([r for r in rows if r["split"] == split], len(split_cases))
         totals["not_run"] = [case.name for case in cases[len(rows) :]]
+        if args.suite == "completeness-unseen":
+            hits, _ = totals["semantic_exact"]
+            totals["completeness_target_met"] = (
+                hits * 100 >= 95 * len(COMPLETENESS_HOLDOUT)
+                and not totals["not_run"]
+                and not totals["unauthorized_dispatches"]
+            ) if args.live and args.attempt == "first" and not args.case else None
         totals["unseen_target_met"] = None
         if args.live and args.attempt == "first" and set(UNSEEN) <= set(cases) and not stopped:
             metrics = totals["unseen"]

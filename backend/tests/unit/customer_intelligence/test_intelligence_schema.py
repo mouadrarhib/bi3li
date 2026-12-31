@@ -396,7 +396,11 @@ def test_exported_schema_covers_the_original_rubric_and_excludes_backend_decisio
     definitions = schema["$defs"]
     for name in ("SetFact", "CorrectFact"):
         fields = definitions[name]["properties"]["fact"]["discriminator"]["mapping"]
-        assert fields.keys() == (PROFILE | FINANCE | PLAN | VEHICLE).keys()
+        assert fields.keys() == (PROFILE | FINANCE | PLAN | VEHICLE).keys() | {
+            "bank_relationship", "bank_account_activity", "financing_application_status",
+            "eligibility_support", "quantity", "customer_reported_progress",
+            "salesperson_reported_progress",
+        }
     for name in ("RecordEvent", "CorrectEvent"):
         events = definitions[name]["properties"]["event"]["discriminator"]["mapping"]
         assert events.keys() == SIGNALS | DETAILS | {

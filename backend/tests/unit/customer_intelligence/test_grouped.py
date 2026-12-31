@@ -117,7 +117,7 @@ def test_nested_and_prior_quotes(customer):
         claim("event", "Stop", kind="vehicle_comparison", vehicles=["n1", "n2"]),
         car("Stop", on="n1"),
         car("Stop", claim("event", "Stop", kind="general_inquiry", on="o1")),
-        car("Stop", claim("fact", "Stop", field="intended_usage", value="Stop")),
+        car("Stop", claim("fact", "Stop", field="purchase_motivation", value="Stop")),
         car("Stop", claim("fact", "Stop", field="color", value="Stop", correct="f1")),
         car("Stop", car("Stop")),
         car("Stop", claim("event", "Stop", kind="call_requested")),

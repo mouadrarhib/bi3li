@@ -9,7 +9,8 @@
   "delivery/1": {
     "labels":{"usage_core":[27,34],"usage_spans":[[13,34],[17,34],[27,34]]},
     "sample":[
-      {"type":"vehicle","model":"إكسبريس","cat":"c1"},
+      {"type":"opportunity"},
+      {"type":"vehicle","model":"إكسبريس","cat":"c1","on":"n1"},
       {"type":"fact","field":"intended_usage","value":"خدمة ديال التوصيل","on":"n1"}
     ]
   },

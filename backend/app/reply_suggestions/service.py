@@ -303,6 +303,8 @@ def needs_human_review(state: CustomerState, burst: set[UUID]) -> bool:
         "financing_inquiry",
         "financing_discussion_request",
         "financing",
+        "financing_approved",
+        "financing_blocked",
         "budget",
     }
     return any(
@@ -311,7 +313,11 @@ def needs_human_review(state: CustomerState, burst: set[UUID]) -> bool:
         and (
             evidence.kind in sensitive_events
             or evidence.field
-            in {"budget_min", "budget_max", "down_payment", "monthly_payment", "financing_duration"}
+            in {
+                "budget_min", "budget_max", "down_payment", "monthly_payment", "financing_duration",
+                "bank_relationship", "bank_account_activity", "financing_application_status",
+                "eligibility_support",
+            }
             or (evidence.field == "payment_method" and evidence.value in {"financing", "leasing"})
             or (
                 evidence.kind == "action_requested"

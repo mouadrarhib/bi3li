@@ -87,8 +87,8 @@ _EVENT_DESCRIPTIONS = {
     "general_inquiry": "Requested information",
     "pricing_request": "Asked for a price",
     "financing_inquiry": "Asked about financing",
-    "financing_blocked": "Financing declined",
-    "financing_approved": "Financing approved",
+    "financing_blocked": "Customer reports financing declined",
+    "financing_approved": "Customer reports financing approved",
     "deferred": "Purchase deferred",
     "ready_to_purchase": "Ready to purchase",
 }
@@ -125,6 +125,11 @@ def _details(fields: dict[str, Bound]) -> str:
         "purchase_timeline",
         "purchase_motivation",
         "intended_usage",
+        "quantity",
+        "financing_application_status",
+        "eligibility_support",
+        "customer_reported_progress",
+        "salesperson_reported_progress",
         "decision_maker",
         "interest_level",
         "is_competitor",
@@ -132,9 +137,8 @@ def _details(fields: dict[str, Bound]) -> str:
     ):
         if name in values:
             value = values[name]
-            details.append(
-                f"{name.replace('_', ' ')}: {', '.join(value) if isinstance(value, list) else value}"
-            )
+            label = "customer-reported stage" if name == "sales_stage" else name.replace("_", " ")
+            details.append(f"{label}: {', '.join(value) if isinstance(value, list) else value}")
     return ", ".join(details)
 
 

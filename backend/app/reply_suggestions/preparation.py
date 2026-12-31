@@ -8,7 +8,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import WhatsAppSettings
-from app.customer_intelligence.persistence import PersistentConversationAnalysis
+from app.customer_intelligence.persistence import AnalysisBusy, PersistentConversationAnalysis
 from app.customer_intelligence.pipeline import analyze_message
 from app.customer_intelligence.provider import DeepSeekExtractor, ExtractionError
 from app.reply_suggestions import queries
@@ -202,6 +202,14 @@ def process_next_preparation(
         )
         if started is not None and result._withdrawn:
             record_withdrawal(sessions, **owner)
+    except AnalysisBusy:
+        with sessions.begin() as db:
+            job = _current_claim(db, claim)
+            if job is not None:
+                job.attempts -= 1
+                _release(job)
+                _transition(db, job, "queued", delay=timedelta(seconds=2))
+        return True
     except (LookupError, ValueError, MessageUnavailable, ExtractionError, OSError) as error:
         failure = type(error).__name__
         result = None

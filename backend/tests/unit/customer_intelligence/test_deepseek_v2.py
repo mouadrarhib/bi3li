@@ -176,7 +176,7 @@ def test_compact_prompt_covers_v2_vocabulary_and_supplies_issued_keys():
         assert '{"facts":[],"events":[]}' not in system["content"]
         schema = CustomerIntelligenceV2.model_json_schema()
         prompt = system["content"]
-        assert "$defs" not in prompt and len(prompt) < 6000
+        assert "$defs" not in prompt and len(prompt) < 6700
         words = set(re.findall(r"\w+", prompt))
         for union in (
             schema["properties"]["operations"]["items"],

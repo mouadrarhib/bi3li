@@ -8,10 +8,25 @@ from sqlalchemy.orm import Session
 
 from app.transcription.notifications import (
     _listen,
+    relay_fiche_notification,
     relay_preparation_notification,
     relay_transcription_notification,
 )
 from app.transcription.queries import NOTIFICATION_CHANNEL
+
+
+def test_fiche_notifications_include_only_owner_scoped_conversation_and_revision():
+    owner, conversation = uuid4(), uuid4()
+    with patch("app.transcription.notifications.connection_manager.publish") as publish:
+        relay_fiche_notification(f"{owner}:{conversation}:0")
+        relay_fiche_notification(f"{owner}:{conversation}:invalid")
+        relay_fiche_notification(f"{owner}:{conversation}:17")
+
+    publish.assert_called_once()
+    user_id, event = publish.call_args.args
+    assert user_id == owner
+    assert event.type == "fiche.updated"
+    assert event.data.model_dump() == {"conversation_id": conversation, "revision": 17}
 
 
 def test_preparation_notifications_send_only_an_owner_scoped_invalidation():

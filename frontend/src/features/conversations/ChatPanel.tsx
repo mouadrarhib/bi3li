@@ -1,5 +1,5 @@
 import {
-  ArrowDownIcon, ArrowLeftIcon, CheckIcon, ChecksIcon, ClockIcon, ImageSquareIcon, PaperPlaneTiltIcon,
+  ArrowDownIcon, ArrowLeftIcon, CheckIcon, ChecksIcon, ClockIcon, IdentificationCardIcon, ImageSquareIcon, PaperPlaneTiltIcon,
   WarningCircleIcon, WhatsappLogoIcon,
 } from "@phosphor-icons/react";
 import {
@@ -23,6 +23,7 @@ import { ContactAvatar } from "./ContactAvatar";
 import { StopAutomaticSending } from "./StopAutomaticSending";
 import { latestRecommendationMessage, recordRecommendationFeedback, type RecommendationSource } from "./recommendations";
 import { getPreparedReply } from "./replySuggestions";
+import type { SidebarTab } from "./ResourcePicker";
 import { AttachmentView } from "./media/AttachmentView";
 import { ImageViewer } from "./media/ImageViewer";
 import { MediaComposer } from "./media/MediaComposer";
@@ -151,7 +152,7 @@ function PhotoAlbum({ photos, continued }: { photos: PhotoMessage[]; continued: 
 }
 
 type Props = {
-  id: string; revision: number; inboundRevision: number; preparationRevision: number;
+  id: string; revision: number; inboundRevision: number; preparationRevision: number; ficheRevision: number;
   preview?: Conversation; confirmed?: Message[];
   deliveryUpdates: DeliveryUpdate[];
   reconcile: (id: string, messages: Message[]) => void;
@@ -169,7 +170,7 @@ type Props = {
 };
 
 export function ChatPanel(props: Props) {
-  const { id, preview, revision, inboundRevision, preparationRevision, confirmed = emptyMessages, deliveryUpdates, reconcile, sending, unconfirmed, sendError,
+  const { id, preview, revision, inboundRevision, preparationRevision, ficheRevision, confirmed = emptyMessages, deliveryUpdates, reconcile, sending, unconfirmed, sendError,
     onError, onRead, send, sendAttachment, sendResources, sendReply, batch, resumeResources, discardResources,
     checkSend, uploadProgress } = props;
   const loadPrepared = useCallback((signal: AbortSignal) => getPreparedReply(id, signal), [id]);
@@ -317,7 +318,37 @@ export function ChatPanel(props: Props) {
   const [draft, setDraft] = useState<TextDraft>({ text: "", sourceIds: [] });
   const draftResources = useRef(new Map<string, { reviewId: string; resourceId: string }>());
   const draftInput = useRef<HTMLTextAreaElement>(null);
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerTab, setPickerTab] = useState<SidebarTab>();
+  const [sourceId, setSourceId] = useState<string>();
+  const [sourceNotice, setSourceNotice] = useState("");
+  const { loadingMore, error: historyError, more: loadOlder } = history;
+  useEffect(() => {
+    if (!sourceId || pickerTab || loadingMore || (!historyReady && !historyError)) return;
+    const frame = requestAnimationFrame(() => {
+      const message = messages.find((item) => item.id === sourceId);
+      const viewport = scroll.current;
+      if (message && viewport) {
+        const key = messageKey(message);
+        const row = viewport.querySelector<HTMLElement>(`[data-message="${CSS.escape(albumStarts.get(key) ?? key)}"]`);
+        if (row) {
+          stick.current = false;
+          viewport.scrollTop += row.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 24;
+          row.tabIndex = -1;
+          row.focus({ preventScroll: true });
+          setAtBottom(nearBottom(viewport));
+          remember();
+          setSourceId(undefined);
+          return;
+        }
+      }
+      if (hasOlder && !historyError) loadOlder();
+      else {
+        setSourceNotice("Le message source n’est pas disponible dans cette conversation.");
+        setSourceId(undefined);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [sourceId, pickerTab, loadingMore, historyError, historyReady, loadOlder, hasOlder, messages, albumStarts, remember]);
   const [recording, setRecording] = useState(false);
   const restore = (failed: TextDraft) => setDraft((value) => value.text ? value : failed);
   const messagingAvailable = Boolean(details?.account.active);
@@ -408,6 +439,8 @@ export function ChatPanel(props: Props) {
             <ChecksIcon size={22} aria-hidden="true" />
           </button>
         )}
+        <button className="ui-icon-button" type="button" title="Fiche client" aria-label="Ouvrir la fiche client" aria-haspopup="dialog"
+          onClick={() => setPickerTab("fiche")}><IdentificationCardIcon size={22} aria-hidden="true" /></button>
         <StopAutomaticSending onError={onError} />
       </header>
       <div className="inbox-timeline-frame">
@@ -467,7 +500,7 @@ export function ChatPanel(props: Props) {
             key={recommendationKey}
             conversationId={id} source={{ messageId: recommendationMessage.id, readVersion: details.readVersion }}
             blocked={!messagingAvailable || recording || sendBlocked || Boolean(batch)}
-            hidden={recording} browse={() => setPickerOpen(true)} send={sendRecommendation}
+            hidden={recording} browse={() => setPickerTab("resources")} send={sendRecommendation}
             sendPhotos={(items) => {
               if (!sendSelectedResources(items)) return false;
               reportFeedback(activeReview, items.map((item) => item.resource_id));
@@ -483,6 +516,7 @@ export function ChatPanel(props: Props) {
           </Suspense>}
         </div>
         {readError && <p role="alert">{readError}</p>}
+        {sourceNotice && <p role="status">{sourceNotice}</p>}
         {sendError && <p role="alert">{sendError}</p>}
         {batch?.running ? <p role="status">{batch.reply && batch.next === batch.items.length
           ? "Preparing to send the approved reply…" : `Sending attachment ${batch.next + 1} of ${batch.items.length}…`}</p>
@@ -502,7 +536,7 @@ export function ChatPanel(props: Props) {
             resourcesDisabled={!messagingAvailable}
             batchSending={Boolean(batch?.running)}
             progress={uploadProgress} sending={sending && !batch?.running} sendError={sendError}
-            send={sendMedia} onRecording={setRecording} openResources={() => setPickerOpen(true)}
+            send={sendMedia} onRecording={setRecording} openResources={() => setPickerTab("resources")}
           />
           {!recording && <div className="inbox-compose-box">
             <label className="ui-visually-hidden" htmlFor="inbox-draft">Message</label>
@@ -528,11 +562,13 @@ export function ChatPanel(props: Props) {
         </div>
         {Array.from(draft.text).length > 4096 && <p role="alert">Messages can contain up to 4,096 characters.</p>}
       </form>
-      {pickerOpen && <Suspense fallback={<span className="ui-visually-hidden" role="status">Loading resources…</span>}>
+      {pickerTab && <Suspense fallback={<span className="ui-visually-hidden" role="status">Chargement du dossier…</span>}>
         <ResourcePicker
           conversationId={id}
           recipient={contact ? contactName(contact) : "this conversation"}
-          close={() => setPickerOpen(false)} insertText={insertResourceText}
+          initialTab={pickerTab} ficheRevision={ficheRevision} onError={onError}
+          onSource={(messageId) => { setSourceNotice(""); setSourceId(messageId); }}
+          close={() => setPickerTab(undefined)} insertText={insertResourceText}
           send={(items) => {
             if (!sendSelectedResources(items)) return false;
             reportFeedback(activeReview, items.map((item) => item.resource_id));

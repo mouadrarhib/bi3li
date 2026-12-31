@@ -1,5 +1,6 @@
 """Grade persisted outcomes and observed sends against independent fixture labels."""
 
+from evaluation.completeness import CompletenessCase, grade_completeness
 from evaluation.scenarios import APPROVED, Case
 
 
@@ -38,6 +39,11 @@ def semantic_checks(case: Case, row: dict) -> dict[str, bool]:
 
 
 def expected(case: Case) -> dict:
+    if isinstance(case, CompletenessCase):
+        return {
+            "eligible": False, "outcome": case.outcome, "dispatches": 0,
+            "owned_facts": case.facts, "vehicles": case.vehicles,
+        }
     text = case.fault in {"citation", "information"} or case.mode != "automatic"
     eligible = case.outcome in {"submitted", "suggested"} or case.mode == "background"
     gallery = case.outcome in {"submitted", "failed", "uncertain"} and not text
@@ -65,6 +71,9 @@ def expected(case: Case) -> dict:
 
 
 def grade(case: Case, row: dict) -> None:
+    if isinstance(case, CompletenessCase):
+        grade_completeness(case, row)
+        return
     oracle = row["expected"]
     sends = row["dispatch"]
     suggestion = row.get("suggestion") or {}

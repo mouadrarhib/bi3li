@@ -1,4 +1,5 @@
 import json
+import re
 from uuid import uuid4
 
 import httpx
@@ -8,6 +9,7 @@ from app.customer_intelligence.provider import DeepSeekExtractor
 from app.customer_intelligence.service import ConversationAnalysis
 from app.customer_intelligence.v3 import adapt
 from app.customer_intelligence.v3_context import snapshot
+from app.customer_intelligence.v3_prompt import V3_PROMPT
 from app.customer_intelligence.v3_schema import Extraction
 from app.customer_intelligence.views import reference_catalog
 from tests.unit.customer_intelligence.wire import CAR, car, encode, event, fact, plan
@@ -37,6 +39,34 @@ def submit(analysis, message, *items):
 
 PLAN = {"type": "opportunity"}
 MODEL = {"type": "vehicle", "on": "n1", "model": "ماستر"}
+
+
+def test_fleet_and_banking_prompt_examples_compile_with_distinct_owners(customer):
+    examples = re.findall(r'With no prior state, for "([^"]+)":\n(\{"v":3,.*\})', V3_PROMPT)
+    assert len(examples) == 2
+    states = []
+    for text, response in examples:
+        message = customer(text)
+        Extraction.model_validate_json(response)
+        compiled = adapt(response, snapshot(message, (), {}, []))
+        analysis = ConversationAnalysis()
+        receipt = analysis.submit(message, compiled.proposals)
+        assert not receipt.issues and compiled.rejected(receipt.keys) == []
+        states.append(analysis.state)
+
+    fleet, banking = states
+    (order,) = fleet.opportunities.values()
+    assert order["quantity"].value == 4
+    assert {
+        vehicle["model"].value: (vehicle["quantity"].value, vehicle["intended_usage"].value)
+        for vehicle in fleet.vehicles.values()
+    } == {"Kumo": (2, "collecte"), "Luma": (2, "chantier")}
+    (purchase,) = banking.opportunities.values()
+    (vehicle,) = banking.vehicles.values()
+    assert purchase["financing_application_status"].value == "not_submitted"
+    assert "financing_application_status" not in vehicle
+    assert banking.profile["bank_relationship"].value == "Banque Sillage"
+    assert banking.profile["bank_account_activity"].value == "active"
 
 
 def test_full_vehicle_quote_preserved_with_distinct_literal_anchors(customer):
@@ -79,13 +109,39 @@ def test_only_fixed_scope_facts_can_omit_a_unique_new_owner(customer):
     color = {"type": "fact", "field": "color", "value": "rouge"}
     usage = {"type": "fact", "field": "intended_usage", "value": "livraison"}
     money = {"type": "fact", "field": "down_payment", "value": 25000, "currency": "MAD"}
-    r = submit(a, msg, vehicle, color, usage)
+    r = submit(a, msg, vehicle, color, usage | {"on": "n1"})
     assert a.state.vehicles[r.keys["n1"]]["color"].value == "rouge"
-    assert a.state.opportunities[r.keys["n1p"]]["intended_usage"].value == "livraison"
-    for claim in (money, color | {"on": "v1"}, usage | {"on": "o1"}, color | {"on": "n9"}):
+    assert a.state.vehicles[r.keys["n1"]]["intended_usage"].value == "livraison"
+    for claim in (money, usage, color | {"on": "v1"}, usage | {"on": "o1"}, color | {"on": "n9"}):
         result = adapt(raw(msg.text, vehicle, claim), snapshot(msg, (), {}, []))
         receipt = ConversationAnalysis().submit(msg, result.proposals)
         assert receipt.issues and result.rejected(receipt.keys) == [1]
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        {"field": "quantity", "value": 0, "on": "n1"},
+        {"field": "quantity", "value": True, "on": "n1"},
+        {"field": "quantity", "value": 3},
+        {"field": "quantity", "value": 3, "on": "n1", "mode": "question"},
+        {"field": "sales_stage", "value": "won", "on": "n1"},
+        {"field": "lender_decision", "value": "approved", "on": "n1"},
+        {"field": "financing_eligibility", "value": "eligible", "on": "n1"},
+        {"field": "salesperson_reported_progress", "value": "3 Express", "on": "n1"},
+        {"field": "bank_relationship", "value": "Unsupported bank"},
+        {"field": "eligibility_support", "value": "Unsupported contract", "on": "n1"},
+    ],
+)
+def test_incomplete_or_unsupported_observations_cannot_fill_fiche_fields(customer, claim):
+    message = customer("3 Express ?")
+    compiled = adapt(raw(message.text, PLAN, {"type": "fact"} | claim),
+                     snapshot(message, (), {}, []))
+    analysis = ConversationAnalysis()
+    receipt = analysis.submit(message, compiled.proposals)
+    assert receipt.issues and compiled.rejected(receipt.keys)[-1] == 1
+    assert not analysis.state.profile
+    assert all(not fields for fields in analysis.state.opportunities.values())
 
 
 def test_ambiguous_vehicle_owner_including_malformed_siblings_is_not_inferred(customer):
@@ -147,6 +203,50 @@ def test_unnamed_vehicle_later_identified_and_corrected_without_reparenting(cust
     assert not correction.issues and list(a.state.vehicles) == [key]
     assert a.state.vehicles[key]["model"].value == "Neris 2"
     assert a.state.vehicles[key]["model"].operation.fact.catalog_vehicle_id is None
+
+
+def test_conflicting_vehicle_fact_is_not_a_correction_target(customer):
+    analysis = ConversationAnalysis()
+    initial = submit(
+        analysis, customer("Deux choix : Clio pour livraison et Sandero pour visites.", "1"),
+        PLAN,
+        {"type": "vehicle", "model": "Clio", "on": "n1"},
+        {"type": "vehicle", "model": "Sandero", "on": "n1"},
+        {"type": "fact", "field": "intended_usage", "value": "livraison", "on": "n2"},
+        {"type": "fact", "field": "intended_usage", "value": "visites", "on": "n3"},
+    )
+    clio, sandero = initial.keys["n2"], initial.keys["n3"]
+    assertion = customer("La Clio est pour la famille.", "2")
+    source = analysis.prepare_extraction(assertion)
+    bound = snapshot(assertion, source.history, reference_catalog(source.state), [])
+    clio_handle = next(key for key in bound.context["vehicles"] if bound.entities[key] == clio)
+    conflict = submit(
+        analysis, assertion,
+        {"type": "fact", "field": "intended_usage", "value": "famille", "on": clio_handle},
+    )
+    assert analysis.state.vehicles[clio]["intended_usage"].value == "livraison"
+    assert analysis.state.conflicts[-1].key == conflict.keys["n1"]
+    message = customer("La Clio servira au dépannage, pas à la livraison.", "3")
+    source = analysis.prepare_extraction(message)
+    bound = snapshot(message, source.history, reference_catalog(source.state), [])
+    handle = next(key for key in bound.context["prior"] if bound.entities[key] == initial.keys["n4"])
+    assert bound.context["prior"][handle]["value"] == "livraison"
+    assert conflict.keys["n1"] not in {
+        bound.entities[key] for key in bound.context["prior"] if key.startswith("f")
+    }
+    replacement = {"type": "fact", "field": "intended_usage", "value": "dépannage", "correct": handle}
+    sandero_handle = next(key for key in bound.context["vehicles"] if bound.entities[key] == sandero)
+    for invalid in (replacement | {"on": sandero_handle}, replacement | {"field": "quantity", "value": 2}):
+        assert not adapt(raw(message.text, invalid), bound).proposals.operations
+
+    correction = submit(analysis, message, replacement)
+
+    current = analysis.state.vehicles[clio]["intended_usage"]
+    assert current.key == correction.keys["n1"]
+    assert current.operation.target_operation_id == initial.keys["n4"]
+    assert current.operation.evidence == message.text
+    assert analysis.state.vehicles[sandero]["intended_usage"].value == "visites"
+    assert analysis.state.history[conflict.keys["n1"]].operation.evidence == "La Clio est pour la famille."
 
 
 @pytest.mark.parametrize(
@@ -211,7 +311,7 @@ def test_multiple_owners_context_and_fixed_scopes(customer):
         first,
         PLAN,
         MODEL,
-        {"type": "fact", "field": "intended_usage", "value": "livraisons", "on": "n2"},
+        {"type": "fact", "field": "intended_usage", "value": "livraisons", "on": "n1"},
         {"type": "vehicle", "model": "Delta", "on": "n1"},
         {"type": "event", "kind": "vehicle_comparison", "vehicles": ["n2", "n4"]},
     )

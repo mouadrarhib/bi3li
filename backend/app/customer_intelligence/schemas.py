@@ -168,6 +168,16 @@ class ProfileDetailFact(_ContractModel):
     value: Detail
 
 
+class BankRelationshipFact(_ContractModel):
+    field: Literal["bank_relationship"]
+    value: ShortText
+
+
+class BankAccountActivityFact(_ContractModel):
+    field: Literal["bank_account_activity"]
+    value: Literal["active", "inactive", "no_account"]
+
+
 class VehicleNameFact(_VehicleTarget):
     field: Literal["brand", "model", "trim", "color"]
     value: ShortText
@@ -227,6 +237,29 @@ class FinancingDurationFact(_OpportunityTarget):
     value: int = Field(gt=0, le=2_147_483_647, description="Number of months.")
 
 
+class FinancingApplicationFact(_OpportunityTarget):
+    """What the customer reports about an application, not a lender decision."""
+
+    field: Literal["financing_application_status"]
+    value: Literal[
+        "not_submitted", "submitted", "under_review", "withdrawn",
+        "approval_reported", "decline_reported",
+    ]
+
+
+class QuantityFact(_OpportunityTarget):
+    field: Literal["quantity"]
+    value: int = Field(gt=0, le=2_147_483_647)
+
+
+class ScopedPurchaseFact(_OpportunityTarget):
+    field: Literal[
+        "intended_usage", "eligibility_support", "customer_reported_progress",
+        "salesperson_reported_progress",
+    ]
+    value: Detail
+
+
 class _PlanOnly(_ContractModel):
     opportunity_id: Reference
 
@@ -237,7 +270,7 @@ class TradeInFact(_PlanOnly):
 
 
 class PurchaseDetailFact(_PlanOnly):
-    field: Literal["purchase_timeline", "purchase_motivation", "intended_usage", "decision_maker"]
+    field: Literal["purchase_timeline", "purchase_motivation", "decision_maker"]
     value: Detail
 
 
@@ -255,6 +288,8 @@ FactPayload = Annotated[
     | CustomerTypeFact
     | LanguageFact
     | ProfileDetailFact
+    | BankRelationshipFact
+    | BankAccountActivityFact
     | VehicleNameFact
     | OptionsFact
     | CompetitorFact
@@ -264,6 +299,9 @@ FactPayload = Annotated[
     | PaymentMethodFact
     | MoneyFact
     | FinancingDurationFact
+    | FinancingApplicationFact
+    | QuantityFact
+    | ScopedPurchaseFact
     | TradeInFact
     | PurchaseDetailFact
     | ReportedStageFact,

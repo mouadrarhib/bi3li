@@ -34,6 +34,7 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
   const [revision, setRevision] = useState(0);
   const [inboundRevision, setInboundRevision] = useState(0);
   const [preparationRevision, setPreparationRevision] = useState(0);
+  const [ficheRevision, setFicheRevision] = useState(0);
   const workspace = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -102,6 +103,9 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
     if (activeId && (!changed || changed.preparations.has(activeId))) {
       setPreparationRevision((current) => current + 1);
     }
+    if (activeId && (!changed || changed.fiches.has(activeId))) {
+      setFicheRevision((current) => current + 1);
+    }
   }, onExpired, (update) => {
     outbox.receive(update);
     setDeliveryUpdates((current) => {
@@ -135,6 +139,7 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
           <ChatPanel
             key={activeId} id={activeId} preview={selected} revision={revision + (sendRevisions[activeId] ?? 0)}
             inboundRevision={inboundRevision} preparationRevision={preparationRevision}
+            ficheRevision={ficheRevision}
             confirmed={outgoing?.messages} sending={outgoing?.sending}
             uploadProgress={outgoing?.uploadProgress} sendAttachment={outbox.sendAttachment}
             sendResources={outbox.sendResources} sendReply={outbox.sendReply}
