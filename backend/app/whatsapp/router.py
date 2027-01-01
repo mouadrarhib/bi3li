@@ -13,6 +13,7 @@ from app.auth.schemas import UserProfile
 from app.core.config import WhatsAppWebhookSettings
 from app.db.session import get_db
 from app.operations.telemetry import record_webhook
+from app.whatsapp.gowa_connection_router import router as gowa_connection_router
 from app.whatsapp.gowa_router import router as gowa_router
 from app.whatsapp.queries import list_whatsapp_accounts
 from app.whatsapp.schemas import IncomingBatch, WhatsAppAccountDetails, read_incoming_batches
@@ -21,6 +22,7 @@ from app.whatsapp.service import process_incoming_batches, process_status_batche
 router = APIRouter(prefix="/api/v1/whatsapp", tags=["whatsapp"])
 MAX_BODY_BYTES = 3 * 1024 * 1024
 router.include_router(gowa_router)
+router.include_router(gowa_connection_router)
 
 
 @router.get("/accounts")

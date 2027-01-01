@@ -10,6 +10,7 @@ import { useAuthAction } from "../auth/hooks/useAuthAction";
 import { RecommendationFeedback } from "./RecommendationFeedback";
 import { ReplyPreparationSettings } from "./ReplyPreparationSettings";
 import { ReplyBatches } from "./ReplyBatches";
+import { WhatsAppConnections } from "./WhatsAppConnections";
 import "./dashboard.css";
 
 const securityActions = {
@@ -107,6 +108,7 @@ export function DashboardPage() {
               </Card>
             </section>
 
+            <WhatsAppConnections key={user.id} />
             <ReplyPreparationSettings />
             <ReplyBatches />
 

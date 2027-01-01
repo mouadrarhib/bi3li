@@ -88,35 +88,51 @@ def _contact_jid(contact: Contact) -> str:
 
 
 def associate_gowa(
-    db: Session, settings: GoWASettings, *, slot: str, email: str, number: str
+    db: Session, settings: GoWASettings, *, slot: str, email: str, number: str,
+    reserve: bool = False,
 ) -> None:
     device = settings.devices.get(slot)
-    if not settings.enabled or device is None:
+    if device is None or not (
+        settings.management_enabled and device.manage_session if reserve
+        else settings.enabled or settings.management_enabled
+    ):
         raise WhatsAppAssociationError("GoWA or the device is not configured.")
     binding = personal_jid(number)
-    with GoWAClient(settings.base_url, slot, device, jid=binding) as client:
-        client.connected_status()
     with db.begin():
         user = get_user_by_email(db, email)
         if user is None or not user.is_active:
             raise WhatsAppAssociationError("No active user was found for that email.")
-        existing = db.scalar(
+        matches = list(db.scalars(
             select(WhatsAppAccount)
             .where(
                 (WhatsAppAccount.phone_number_id == f"gowa:{slot}")
                 | (WhatsAppAccount.phone_number == number)
             )
-            .limit(1)
-        )
-        if existing is not None:
-            if (
-                existing.user_id == user.id
-                and existing.gowa_jid == binding
-                and existing.phone_number_id == f"gowa:{slot}"
-                and existing.is_active
-            ):
-                return
+            .order_by(WhatsAppAccount.id)
+            .with_for_update()
+        ))
+        existing = matches[0] if len(matches) == 1 else None
+        if matches and (
+            existing is None
+            or existing.user_id != user.id
+            or existing.gowa_jid != binding
+            or existing.phone_number_id != f"gowa:{slot}"
+        ):
             raise WhatsAppAssociationError("The GoWA slot or phone already has a binding.")
+        if not reserve:
+            if (
+                existing and existing.gowa_pairing_expires_at
+                and existing.gowa_pairing_expires_at > datetime.now(UTC)
+            ):
+                raise WhatsAppAssociationError("Wait for the current pairing window to end.")
+            with GoWAClient(settings.base_url, slot, device, jid=binding) as client:
+                client.connected_status()
+        if existing is not None:
+            if not reserve:
+                existing.is_active = True
+                existing.gowa_pairing_session_id = None
+                existing.gowa_pairing_expires_at = None
+            return
         db.add(
             WhatsAppAccount(
                 user_id=user.id,
@@ -125,7 +141,7 @@ def associate_gowa(
                 waba_id="",
                 provider="gowa",
                 gowa_jid=binding,
-                is_active=True,
+                is_active=not reserve,
                 display_name="GoWA (experimental)",
             )
         )

@@ -20,6 +20,7 @@ PhoneJID = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{1,14}@s\.whats
 class GoWADeviceSettings(BaseModel):
     api_key: SecretStr
     webhook_secret: SecretStr
+    manage_session: bool = False
     authorized_recipient: str | None = None
     auto_send_test_recipient: str | None = None
 
@@ -49,6 +50,7 @@ class GoWASettings(BaseSettings):
     )
 
     enabled: bool = False
+    management_enabled: bool = False
     outbound_enabled: bool = False
     automatic_enabled: bool = False
     base_url: str = "http://127.0.0.1:30126"

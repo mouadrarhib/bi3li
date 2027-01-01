@@ -50,6 +50,43 @@ returns `ready` only when the scoped GoWA status endpoint succeeds and the
 paired JID matches. It does not use `/health`, which stayed green during the
 observed GoWA PostgreSQL failure.
 
+## Compte → Connexion WhatsApp (v1.0.4)
+
+For an approved private GoWA origin, set `GOWA_MANAGEMENT_ENABLED=true` in
+the **backend-only** configuration. This switch is independent of `GOWA_ENABLED`
+(intake) and the outbound switches. Configure the intended slots under
+`GOWA_DEVICES`. Read-only slots need `whatsapp:read`; to allow pairing,
+reconnection and logout on one specific slot, also grant `whatsapp:session`
+to its device key in GoWA and explicitly set `manage_session: true` on that
+slot in Bi3Li. Keep read-only slots unprivileged. GoWA must require
+authentication on static files and the QR image origin must match
+`GOWA_BASE_URL`.
+
+Use `associate-gowa` above to verify and associate an already connected slot
+without touching its session. To prepare an empty slot, provision its key
+and slot in GoWA and run the same command with `--reserve`. The reservation
+belongs to the named Bi3Li owner and is inactive until verified. The number
+is fixed at reservation time; neither the browser nor a mismatched QR scan
+can change it. Existing associations are never transferred to a different
+owner by either command.
+
+In **Compte → Connexion WhatsApp**, reconnect a disconnected saved session
+or display a QR when no saved session exists. Sign in with your authenticator
+first; if a trusted browser skipped the prompt, sign out using **Forget
+this browser** and sign back in. Keep the page open while pairing so it can
+verify the scan in the same browser session. After the displayed code
+expires, request a new one. If the code was scanned but the verification
+window closed, a private operator can verify the exact number with the
+read-only `associate-gowa` command after the pending window has ended.
+An unexpected number stays unbound; have the operator inspect that specific
+slot before trying again.
+
+Explicit disconnection requires confirmation and recent MFA. It preserves
+the Bi3Li account and its data, disables its GoWA binding and any automatic
+sending opt-in targeting it, and logs out the slot in GoWA. A later verified
+pairing does not reactivate automatic sending. These connection operations
+do not trigger history reconciliation.
+
 ## Integration architecture
 
 `backend/app/whatsapp/provider.py` defines the shared messaging and media

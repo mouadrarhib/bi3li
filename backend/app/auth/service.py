@@ -427,6 +427,13 @@ def authorize_device_session(
     return session
 
 
+def authorize_recent_mfa(
+    db: Session, token: str | None, idle_timeout_seconds: int, recent_mfa_seconds: int
+) -> tuple[UserSession, User, datetime]:
+    """Authorize a sensitive operation inside the caller's transaction."""
+    return _require_recent_mfa_session(db, token, idle_timeout_seconds, recent_mfa_seconds)
+
+
 def authorize_operator(
     db: Session, token: str | None, idle_timeout_seconds: int, *, recent_mfa_seconds: int | None
 ) -> UUID | None:

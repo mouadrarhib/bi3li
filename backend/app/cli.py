@@ -138,28 +138,29 @@ def run_associate_whatsapp(email: str) -> int:
     return 0
 
 
-def run_associate_gowa(email: str, slot: str, number: str) -> int:
+def run_associate_gowa(email: str, slot: str, number: str, *, reserve: bool = False) -> int:
     try:
         email = TypeAdapter(NormalizedEmail).validate_python(email)
         slot = TypeAdapter(SlotID).validate_python(slot)
         number = normalize_international_number(number)
         settings = GoWASettings()
-        if not settings.enabled or slot not in settings.devices:
+        if not (settings.enabled or settings.management_enabled) or slot not in settings.devices:
             raise ValueError
     except (ValidationError, SettingsError, ValueError):
         print("Invalid or disabled GoWA configuration or association inputs.", file=sys.stderr)
         return 1
     try:
-        if input(f"Associate the already-linked GoWA slot {slot} with {email}? Type yes: ") != "yes":
+        action = "Reserve" if reserve else "Associate the already-linked"
+        if input(f"{action} GoWA slot {slot} (+{number}) for {email}? Type yes: ") != "yes":
             return 1
         with get_session_factory()() as db:
-            associate_gowa(db, settings, slot=slot, email=email, number=number)
+            associate_gowa(db, settings, slot=slot, email=email, number=number, reserve=reserve)
     except (EOFError, KeyboardInterrupt):
         return 1
     except (GoWAConnectionError, WhatsAppAPIError, WhatsAppAssociationError, SQLAlchemyError):
         print("GoWA association failed: check the slot, expected phone, owner and database.", file=sys.stderr)
         return 1
-    print("Existing GoWA account associated. No pairing or sending was performed.")
+    print("GoWA slot reserved." if reserve else "Existing GoWA account associated.")
     return 0
 
 
@@ -174,7 +175,8 @@ def main() -> int:
     gowa = commands.add_parser("associate-gowa")
     gowa.add_argument("--email", required=True)
     gowa.add_argument("--slot", required=True)
-    gowa.add_argument("--number", required=True, help="Expected number already paired to this slot")
+    gowa.add_argument("--number", required=True, help="Expected WhatsApp number")
+    gowa.add_argument("--reserve", action="store_true", help="Reserve an unpaired slot for in-app pairing")
     args = parser.parse_args()
     if args.command == "create-admin":
         return run_create_admin()
@@ -183,7 +185,7 @@ def main() -> int:
     if args.command == "check-whatsapp":
         return run_check_whatsapp()
     if args.command == "associate-gowa":
-        return run_associate_gowa(args.email, args.slot, args.number)
+        return run_associate_gowa(args.email, args.slot, args.number, reserve=args.reserve)
     return run_associate_whatsapp(args.email)
 
 

@@ -36,6 +36,12 @@ class WhatsAppAccount(Base):
     waba_id: Mapped[str] = mapped_column(String(255))
     provider: Mapped[str] = mapped_column(String(8), server_default="meta")
     gowa_jid: Mapped[str | None] = mapped_column(String(255), unique=True)
+    gowa_pairing_session_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey(
+            "user_sessions.id", name="fk_whatsapp_accounts_gowa_pairing_session", ondelete="SET NULL"
+        )
+    )
+    gowa_pairing_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     display_name: Mapped[str | None] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

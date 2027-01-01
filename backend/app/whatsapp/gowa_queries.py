@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import Select, delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -28,6 +28,12 @@ def gowa_account(
     if lock:
         statement = statement.with_for_update(of=WhatsAppAccount)
     return db.scalar(statement)
+
+
+def gowa_connections(user_id: UUID) -> Select[tuple[WhatsAppAccount]]:
+    return select(WhatsAppAccount).where(
+        WhatsAppAccount.user_id == user_id, WhatsAppAccount.provider == "gowa"
+    )
 
 
 def contacts_for_aliases(db: Session, account: WhatsAppAccount, aliases: set[str]) -> list[Contact]:

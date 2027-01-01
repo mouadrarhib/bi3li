@@ -1,3 +1,4 @@
+import re
 from collections.abc import Generator
 from datetime import datetime
 from hashlib import sha256
@@ -7,7 +8,7 @@ from urllib.parse import quote, unquote
 from uuid import UUID
 
 import httpx
-from pydantic import AwareDatetime, BaseModel, Field, ValidationError
+from pydantic import AwareDatetime, BaseModel, Field, StrictBool, ValidationError
 
 from app.whatsapp.client import WhatsAppAPIError
 from app.whatsapp.gowa_config import GoWADeviceSettings, PhoneJID
@@ -22,8 +23,18 @@ class GoWAConnectionError(Exception):
 class GoWAStatus(BaseModel):
     device_id: str
     jid: str = ""
-    is_connected: bool
-    is_logged_in: bool
+    is_connected: StrictBool
+    is_logged_in: StrictBool
+
+
+class GoWAPairingImage(BaseModel):
+    device_id: str
+    qr_link: str = Field(max_length=2048)
+    qr_duration: int = Field(strict=True, gt=0, le=60)
+
+
+class GoWAAcknowledgment(BaseModel):
+    pass
 
 
 class GoWAHistoryMessage(BaseModel):
@@ -113,23 +124,72 @@ class GoWAClient:
             payload = response.json()
             if payload["code"] != "SUCCESS":
                 raise ValueError
+            if schema is GoWAAcknowledgment:
+                return schema()
             return schema.model_validate(payload["results"])
-        except (ValueError, KeyError, TypeError, ValidationError):
+        except (ValueError, KeyError, TypeError, ValidationError, AttributeError):
             raise WhatsAppAPIError(operation, "response") from None
 
-    def connected_status(self) -> GoWAStatus:
+    def status(self) -> GoWAStatus:
         # This DB-backed, device-key-scoped endpoint fails during the observed
         # PostgreSQL outage even when GoWA /health answers 200.
         status = self._request("GET", f"/devices/{self.slot}/status", GoWAStatus)
+        if status.device_id != self.slot:
+            raise GoWAConnectionError
+        return status
+
+    def connected_status(self) -> GoWAStatus:
+        status = self.status()
         if (
-            status.device_id != self.slot
-            or not status.is_connected
+            not status.is_connected
             or not status.is_logged_in
             or not status.jid
             or (self.jid is not None and status.jid != self.jid)
         ):
             raise GoWAConnectionError
         return status
+
+    def reconnect(self) -> None:
+        self._request("POST", f"/devices/{self.slot}/reconnect", GoWAAcknowledgment)
+
+    def disconnect(self) -> None:
+        self._request("POST", f"/devices/{self.slot}/logout", GoWAAcknowledgment)
+
+    def pairing_image(self) -> tuple[bytes, int]:
+        result = self._request("GET", f"/devices/{self.slot}/login", GoWAPairingImage)
+        try:
+            url = httpx.URL(result.qr_link)
+        except httpx.InvalidURL:
+            raise GoWAConnectionError from None
+        if (
+            result.device_id != self.slot
+            or url.userinfo
+            or url.fragment
+            or (url.scheme, url.host, url.port)
+            != (self.origin.scheme, self.origin.host, self.origin.port)
+            or not re.fullmatch(r"/statics/qrcode/scan-qr-[0-9A-Fa-f-]{36}\.png", url.path)
+        ):
+            raise GoWAConnectionError
+
+        image = bytearray()
+        deadline = monotonic() + 8
+        try:
+            with self.http.stream("GET", url, headers={"Accept-Encoding": "identity"}) as response:
+                if (
+                    not response.is_success
+                    or mime_base(response.headers.get("content-type")) != "image/png"
+                    or response.headers.get("content-encoding", "identity").lower() != "identity"
+                ):
+                    raise GoWAConnectionError
+                for chunk in response.iter_bytes(chunk_size=4096):
+                    if monotonic() > deadline or len(image) + len(chunk) > 128 * 1024:
+                        raise GoWAConnectionError
+                    image.extend(chunk)
+        except httpx.RequestError:
+            raise GoWAConnectionError from None
+        if not image.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise GoWAConnectionError
+        return bytes(image), result.qr_duration
 
     def _send(self, endpoint: str, message_id: UUID, **kwargs) -> str:
         if self.jid is None or self.recipient is None:
