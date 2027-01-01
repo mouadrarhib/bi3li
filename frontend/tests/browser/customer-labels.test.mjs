@@ -15,10 +15,12 @@ const accountA = id(7), accountB = id(8), credit = id(9), trade = id(10), create
 const system = "system:human_assistance";
 const systemLabel = { id: system, name: "Assistance humaine", color: "amber", kind: "system" };
 const custom = (labelId, name, color) => ({ id: labelId, name, color, kind: "custom" });
-const mockAccount = (account, name) => ({
-  id: account, phone_number: "+12025550100", display_name: name, is_active: true,
-});
-const accounts = [mockAccount(accountA, "Casablanca"), mockAccount(accountB, "Rabat")];
+const maskedLocal = "+212 ••• •• 0198", maskedLong = "+881 ••• ••• •• 9012";
+const accounts = [
+  { id: accountA, phone_number: "212600550198", display_name: "GoWA (experimental)", provider: "gowa", is_active: true },
+  { id: accountB, phone_number: "+881123456789012", display_name: "Rabat", provider: "meta", is_active: true },
+  { id: id(12), phone_number: "442079460000", display_name: null, provider: "gowa", is_active: false },
+];
 const threads = [
   { id: primary, contact: sara, account: accounts[0], name: "Sara El Mansouri" },
   { id: secondary, contact: sara, account: accounts[1], name: "Sara El Mansouri" },
@@ -269,7 +271,7 @@ test("combines labels with accounts, search, unread and scoped pagination", asyn
   await f.page.locator(`.inbox-thread[href^="/conversations/${secondary}"]`).waitFor();
   assert.ok(f.filters.some((query) => query.label_id === credit && query.cursor === "next"));
   await f.page.getByRole("button", { name: /WhatsApp account:/ }).click();
-  await f.page.getByRole("button", { name: "Rabat", exact: true }).click();
+  await f.page.getByRole("button", { name: maskedLong, exact: true }).click();
   await f.page.getByRole("button", { name: "Unread", exact: true }).click();
   const filtered = f.page.waitForResponse((response) => {
     const params = new URL(response.url()).searchParams;
@@ -373,6 +375,24 @@ test("fits inbox and dialogs at the five required widths in both themes", async 
 
         await f.page.locator(".inbox-thread").first().waitFor();
         await check(f.page.locator(".inbox-list"));
+        const accountFilter = f.page.getByRole("button", { name: "WhatsApp account: All accounts" });
+        await accountFilter.click();
+        const accountOptions = f.page.getByRole("group", { name: "Filter by WhatsApp account" });
+        assert.equal(await accountOptions.getByRole("button").first().textContent(), "All accounts");
+        const localOption = accountOptions.getByRole("button", { name: maskedLocal, exact: true });
+        assert.equal(await localOption.getAttribute("title"), "GoWA");
+        assert.equal(await accountOptions.getByText("GoWA (experimental)").count(), 0);
+        await accountOptions.getByRole("button", { name: "WhatsApp account not connected" }).waitFor();
+        assert.equal(await accountOptions.getByText(/0000/).count(), 0);
+        await check(accountOptions);
+        const longOption = accountOptions.getByRole("button", { name: maskedLong, exact: true });
+        await check(longOption);
+        assert.ok((await longOption.boundingBox()).height >= 44);
+        await longOption.click();
+        const selectedAccount = f.page.getByRole("button", { name: `WhatsApp account: ${maskedLong}` });
+        await check(selectedAccount);
+        await selectedAccount.click();
+        await accountOptions.getByRole("button", { name: "All accounts", exact: true }).click();
         await f.openManager();
         await f.manager.getByText("Étiquette système · 1 client").waitFor();
         await check(f.manager);
@@ -402,5 +422,65 @@ test("fits inbox and dialogs at the five required widths in both themes", async 
         assert.deepEqual(f.unexpected, []);
       });
     }
+  }
+});
+
+test("account settings use the same masked binding numbers on desktop and mobile", async (t) => {
+  for (const width of [360, 390, 430, 768, 1440]) {
+    await t.test(`${width}px`, async (sub) => {
+      const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+      sub.after(() => page.close());
+      page.setDefaultTimeout(6000);
+      const connections = "/api/v1/whatsapp/gowa/connections";
+      await page.route("**/api/v1/**", async (route) => {
+        assert.equal(route.request().method(), "GET");
+        const path = new URL(route.request().url()).pathname;
+        const json = (value) => route.fulfill({ json: value });
+        if (path.endsWith("/auth/me")) {
+          return json({ id: id(40), email: "test@example.test", full_name: "Conseiller Bi3Li" });
+        }
+        if (path === `${connections}/setup`) return json({ enabled: true, number: null });
+        if (path === connections) {
+          return json(accounts.filter((account) => account.provider === "gowa").map((account) => ({
+            id: account.id, number: account.phone_number, manageable: true,
+          })));
+        }
+        if (path.startsWith(`${connections}/`)) {
+          const connected = path.endsWith(accountA);
+          return json({
+            state: connected ? "connected" : "disconnected",
+            connected_number: connected ? accounts[0].phone_number : null, can_reconnect: !connected, qr: null,
+          });
+        }
+        if (path.endsWith("/automatic-sending/targets")) {
+          return json({
+            meta: true, meta_phone_number: accounts[1].phone_number, active_account_id: null,
+            gowa: [{ id: accountA, label: accounts[0].display_name, phone_number: accounts[0].phone_number }],
+          });
+        }
+        if (path.endsWith("/reply-batches/latest")) return json(null);
+        if (path.endsWith("/reply-preparation")) return json({ enabled: false });
+        if (path.endsWith("/automatic-sending")) {
+          return json({ enabled: false, test_recipient_configured: false, activity: [] });
+        }
+        if (path.endsWith("/notifications/unread")) return json({ unread: 0 });
+        return json({ available: false });
+      });
+      await page.goto(`${origin}/dashboard`);
+      const cards = page.locator('section[aria-labelledby="dashboard-whatsapp"]');
+      const connectedIdentity = cards.locator("strong").filter({ hasText: maskedLocal });
+      await connectedIdentity.waitFor();
+      assert.equal(await connectedIdentity.textContent(), maskedLocal);
+      assert.equal(await cards.locator("strong").filter({ hasText: "Compte WhatsApp" }).count(), 1);
+      const selector = page.getByRole("combobox", { name: "WhatsApp account" });
+      await selector.getByRole("option", { name: maskedLocal, exact: true }).waitFor({ state: "attached" });
+      assert.deepEqual(await selector.getByRole("option").allTextContents(), [maskedLong, maskedLocal]);
+      for (const locator of [cards, selector]) {
+        const dimensions = await locator.evaluate((element) => ({
+          right: element.getBoundingClientRect().right, width: element.clientWidth, scroll: element.scrollWidth,
+        }));
+        assert.ok(dimensions.right <= width + 1 && dimensions.scroll <= dimensions.width + 1);
+      }
+    });
   }
 });

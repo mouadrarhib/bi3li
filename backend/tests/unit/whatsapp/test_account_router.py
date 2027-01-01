@@ -34,6 +34,7 @@ async def test_accounts_are_owner_scoped_and_return_only_safe_fields(token, data
                 is_active=active,
                 waba_id="123",
                 phone_number_id="456",
+                provider="meta" if active else "gowa",
             )
             for active in (True, False)
         ],
@@ -87,6 +88,7 @@ async def test_accounts_are_owner_scoped_and_return_only_safe_fields(token, data
                 "phone_number": account.phone_number,
                 "display_name": account.display_name,
                 "is_active": account.is_active,
+                "provider": account.provider,
             }
             for account in accounts_by_owner[user.id]
         ]

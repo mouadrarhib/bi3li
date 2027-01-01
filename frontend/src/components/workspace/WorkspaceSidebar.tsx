@@ -27,7 +27,7 @@ export function WorkspaceSidebar({ name, active }: { name: string; active: "inbo
         </Link>
         <NotificationButton />
         <Link to="/dashboard" aria-current={active === "account" ? "page" : undefined}>
-          <ShieldCheckIcon size={22} weight={active === "account" ? "duotone" : "regular"} aria-hidden="true" /><span>Account</span>
+          <ShieldCheckIcon size={22} weight={active === "account" ? "duotone" : "regular"} aria-hidden="true" /><span>Compte</span>
         </Link>
         {canAdminister && <Link to="/administration" aria-label="Administration"
           aria-current={active === "administration" || active === "operations" ? "page" : undefined}>

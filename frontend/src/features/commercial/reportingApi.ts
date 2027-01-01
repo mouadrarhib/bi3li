@@ -1,4 +1,5 @@
 import { ApiContractError, requestJson } from "../../lib/api";
+import { maskedAccountNumber } from "../../lib/whatsappAccount";
 import { actionControls } from "../conversations/actionTarget";
 import { isConversationId } from "../conversations/api";
 import { count, date, list, nullableString, record, stages, string } from "./api";
@@ -73,7 +74,7 @@ function drilldownItem(value: unknown) {
   return {
     id: string(row.id), path: conversation ? `/conversations/${conversation}${params}` : null,
     customer: nullableString(customer.profile_name)?.trim() || string(customer.phone_number),
-    account: account && (nullableString(account.display_name)?.trim() || string(account.phone_number)),
+    account: account && (maskedAccountNumber(string(account.phone_number)) ?? "Compte WhatsApp"),
     label: nullableString(row.label), date: row.recorded_at === null ? null : date(row.recorded_at),
     count: count(row.count),
   };

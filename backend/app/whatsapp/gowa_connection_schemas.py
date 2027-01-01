@@ -41,3 +41,13 @@ class GoWAPairingQR(BaseModel):
 
 class GoWAConnectionResult(GoWAConnectionStatus):
     qr: GoWAPairingQR | None = None
+
+
+class GoWAConnectionSetup(BaseModel):
+    enabled: bool
+    number: str | None = None
+
+
+class GoWAConnectionSetupResult(BaseModel):
+    account: GoWAConnectionAccount
+    connection: GoWAConnectionResult

@@ -180,3 +180,22 @@ class AutomaticSendingStatus(BaseModel):
     enabled: bool
     test_recipient_configured: bool
     activity: list[AutomaticSendEntry]
+
+
+class ProductionSendingAuthorization(PreparationSettings):
+    confirm: StrictBool = False
+
+
+class ProductionSendingAccount(BaseModel):
+    id: UUID
+    phone_number: str
+    binding_verified: bool
+    outbound_enabled: bool
+    production_configured: bool
+    authorized: bool
+
+
+class ProductionSendingStatus(BaseModel):
+    ai_blocker: str | None
+    recovery_hold: bool
+    accounts: list[ProductionSendingAccount]

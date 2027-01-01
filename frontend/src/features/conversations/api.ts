@@ -7,7 +7,9 @@ export const deliveryStatuses = ["pending", "sent", "delivered", "read", "failed
 export type DeliveryStatus = typeof deliveryStatuses[number];
 
 export type Page<T> = { items: T[]; next: string | null };
-export type Account = { id: string; phone: string; name: string | null; active: boolean };
+export type Account = {
+  id: string; phone: string; name: string | null; active: boolean; provider: "meta" | "gowa" | null;
+};
 export const labelColors = ["slate", "red", "orange", "amber", "green", "teal", "blue"] as const;
 export const assistanceLabelId = "system:human_assistance";
 type LabelColor = typeof labelColors[number];
@@ -151,6 +153,7 @@ function account(value: unknown): Account {
   return {
     id: string(data.id), name: optionalString(data.display_name),
     phone: string(data.phone_number), active: bool(data.is_active),
+    provider: data.provider === "meta" || data.provider === "gowa" ? data.provider : null,
   };
 }
 

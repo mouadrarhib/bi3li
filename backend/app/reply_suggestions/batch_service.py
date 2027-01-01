@@ -24,7 +24,9 @@ class BatchConflict(Exception):
 
 
 def send_target(db: Session, owner: UUID, meta: WhatsAppSettings | None) -> AutomaticSettings | None:
-    return automatic_queries.configured_gowa_activation(db, owner) or meta
+    gowa = automatic_queries.configured_gowa_activation(db, owner)
+    # Production authorization covers new inbound replies, never a backlog.
+    return None if gowa is not None and gowa.production else gowa or meta
 
 
 def eligible_burst(
@@ -66,7 +68,7 @@ def eligible_burst(
     if mode == "send":
         if target is None or activation_at is None:
             return (), "sending_inactive"
-        if not automatic_queries.matches_test_target(db, owner, conversation_id, target):
+        if not automatic_queries.matches_automatic_target(db, owner, conversation_id, target):
             return (), "unauthorized_recipient"
         if db.scalar(select(Contact.auto_send_withdrawn_at)
                      .join(Conversation, Conversation.contact_id == Contact.id)

@@ -158,7 +158,7 @@ def test_gallery_dispatch_runs_each_guard_in_order_and_stops(scenario, stop, out
 @pytest.mark.parametrize(
     ("gate", "value", "outcome"),
     [
-        ("matches_test_target", False, "unauthorized"),
+        ("matches_automatic_target", False, "unauthorized"),
         ("lock_contact", None, "consent_withdrawn"),
         ("generation_is_current", False, "outdated"),
         ("source_is_current", False, "outdated"),

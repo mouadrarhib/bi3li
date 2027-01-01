@@ -144,7 +144,7 @@
   text-align: start;
   cursor: pointer;
 }
-.inbox-account-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-account-trigger > span { min-inline-size: 0; overflow-wrap: anywhere; }
 .inbox-account svg { flex-shrink: 0; }
 .inbox-account-options {
   position: absolute;
@@ -180,6 +180,7 @@
   cursor: pointer;
 }
 .inbox-account-options button > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.inbox-account-options small { display: block; color: var(--text-muted); font-size: var(--text-xs); }
 .inbox-account-options button:focus-visible { outline-offset: -2px; }
 .inbox-account-options button[aria-pressed="true"] {
   color: var(--focus);

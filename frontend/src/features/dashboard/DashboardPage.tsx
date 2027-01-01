@@ -43,6 +43,12 @@ export function DashboardPage() {
     if (confirming && dialog.current && !dialog.current.open) dialog.current.showModal();
   }, [confirming]);
 
+  useEffect(() => {
+    if (state.status === "authenticated" && window.location.hash === "#dashboard-whatsapp") {
+      document.getElementById("dashboard-whatsapp")?.scrollIntoView();
+    }
+  }, [state.status]);
+
   if (state.status !== "authenticated") return null;
   const { user } = state;
   const confirmation = confirming ? securityActions[confirming] : null;
@@ -86,6 +92,8 @@ export function DashboardPage() {
               </Card>
             </section>
 
+            <WhatsAppConnections key={user.id} />
+
             <section className="dashboard-section" aria-labelledby="dashboard-security">
               <header className="dashboard-section-heading">
                 <h2 id="dashboard-security">Sign-in security</h2>
@@ -108,7 +116,6 @@ export function DashboardPage() {
               </Card>
             </section>
 
-            <WhatsAppConnections key={user.id} />
             <ReplyPreparationSettings />
             <ReplyBatches />
 

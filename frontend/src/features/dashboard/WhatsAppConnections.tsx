@@ -1,11 +1,13 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { WhatsappLogoIcon } from "@phosphor-icons/react";
 import { Button } from "../../components/ui/Button";
 import { Alert, Card } from "../../components/ui/Feedback";
 import { ApiError } from "../../lib/api";
+import { maskedAccountNumber } from "../../lib/whatsappAccount";
 import {
-  changeConnection, connectionLabels, listConnections, readConnection,
-  type ConnectionAccount, type ConnectionAction, type ConnectionStatus,
+  changeConnection, connectionLabels, listConnections, readConnection, readConnectionSetup,
+  startConnectionSetup, type ConnectionAccount, type ConnectionAction, type ConnectionSetup,
+  type ConnectionStatus,
 } from "./whatsappConnectionApi";
 
 function errorMessage(error: unknown) {
@@ -18,9 +20,16 @@ function errorMessage(error: unknown) {
   return "Impossible de vérifier la connexion. Réessayez dans un instant.";
 }
 
-function ConnectionCard({ account }: { account: ConnectionAccount }) {
-  const [status, setStatus] = useState<ConnectionStatus>();
-  const [qr, setQr] = useState<ConnectionStatus["qr"]>(null);
+function ConnectionCard({ account, initialStatus, onInitialQRClosed }: {
+  account: ConnectionAccount; initialStatus?: ConnectionStatus; onInitialQRClosed?: () => void;
+}) {
+  const [status, setStatus] = useState<Omit<ConnectionStatus, "qr"> | undefined>(
+    initialStatus && {
+      state: initialStatus.state, connectedNumber: initialStatus.connectedNumber,
+      canReconnect: initialStatus.canReconnect,
+    },
+  );
+  const [qr, setQr] = useState(initialStatus?.qr ?? null);
   const [expired, setExpired] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -30,10 +39,12 @@ function ConnectionCard({ account }: { account: ConnectionAccount }) {
   const [watchUntil, setWatchUntil] = useState(0);
   const state = status?.state;
   const { id, manageable, number } = account;
+  const identity = state === "connected" ? maskedAccountNumber(number) : null;
+  const alreadyLoaded = initialStatus !== undefined;
 
   useEffect(() => {
     const controller = new AbortController();
-    void readConnection(id, controller.signal).then((observed) => {
+    if (!alreadyLoaded) void readConnection(id, controller.signal).then((observed) => {
       if (controller.signal.aborted) return;
       setStatus(observed);
       if (observed.state === "reconnecting") setWatchUntil(Date.now() + 45_000);
@@ -44,16 +55,17 @@ function ConnectionCard({ account }: { account: ConnectionAccount }) {
       controller.abort();
       request.current?.abort();
     };
-  }, [id]);
+  }, [id, alreadyLoaded]);
 
   useEffect(() => {
     if (qr === null) return;
     const timer = window.setTimeout(() => {
       setQr(null);
       setExpired(true);
+      onInitialQRClosed?.();
     }, Math.max(0, qr.expiresAt - Date.now()));
     return () => window.clearTimeout(timer);
-  }, [qr]);
+  }, [qr, onInitialQRClosed]);
 
   useEffect(() => {
     const deadline = qr?.expiresAt ?? watchUntil;
@@ -82,6 +94,7 @@ function ConnectionCard({ account }: { account: ConnectionAccount }) {
         if (observed.state === "connected" || observed.state === "mismatch"
           || (!qr && observed.state === "qr_required")) {
           setQr(null);
+          onInitialQRClosed?.();
           setWatchUntil(0);
           return;
         }
@@ -90,12 +103,13 @@ function ConnectionCard({ account }: { account: ConnectionAccount }) {
         if (controller.signal.aborted) return;
         setError(errorMessage(failure));
         setQr(null);
+        onInitialQRClosed?.();
         setWatchUntil(0);
       }
     }
     schedule();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [id, busy, qr, watchUntil]);
+  }, [id, busy, qr, watchUntil, onInitialQRClosed]);
 
   async function run(action?: ConnectionAction) {
     if (request.current) return;
@@ -104,13 +118,13 @@ function ConnectionCard({ account }: { account: ConnectionAccount }) {
     setError(undefined);
     setBusy(true);
     try {
-      const observed = action
+      const { qr: nextQR, ...observed } = action
         ? await changeConnection(id, action, controller.signal)
         : await readConnection(id, controller.signal);
       if (controller.signal.aborted) return;
       setStatus(observed);
-      setQr(observed.qr);
-      if (observed.qr) setExpired(false);
+      setQr(nextQR);
+      if (nextQR) setExpired(false);
       setWatchUntil(observed.state === "reconnecting" ? Date.now() + 45_000 : 0);
     } catch (failure) {
       if (!controller.signal.aborted) setError(errorMessage(failure));
@@ -124,7 +138,7 @@ function ConnectionCard({ account }: { account: ConnectionAccount }) {
     <Card className="dashboard-card dashboard-whatsapp-card">
       <div className="dashboard-auto-send-title">
         <WhatsappLogoIcon size={22} aria-hidden="true" />
-        <strong dir="ltr">+{status?.connectedNumber ?? number}</strong>
+        <strong dir="ltr" title="GoWA">{identity ?? "Compte WhatsApp"}</strong>
         <span className="dashboard-auto-send-status" data-enabled={state === "connected"} role="status">
           {state ? connectionLabels[state] : error ? "État indisponible" : "Vérification…"}
         </span>
@@ -144,7 +158,7 @@ function ConnectionCard({ account }: { account: ConnectionAccount }) {
         {!qr && <Button variant="secondary" disabled={busy || (!state && !error)} onClick={() => void run()}>Actualiser l’état</Button>}
         {manageable && state === "qr_required" && !qr && (
           <Button disabled={busy} onClick={() => void run("pair")}>
-            {expired ? "Renouveler le code QR" : "Afficher le code QR"}
+            {expired ? "Renouveler le code QR" : "Connecter WhatsApp"}
           </Button>
         )}
         {manageable && status?.canReconnect && (
@@ -160,7 +174,7 @@ function ConnectionCard({ account }: { account: ConnectionAccount }) {
       </div>
       <dialog ref={dialog} className="dashboard-dialog" aria-labelledby={confirmationId}>
         <h2 id={confirmationId}>Déconnecter WhatsApp ?</h2>
-        <p>Le téléphone <bdi dir="ltr">+{number}</bdi> ne sera plus lié à Bi3Li. Un nouveau code QR sera nécessaire pour l’associer à nouveau.</p>
+        <p>{identity ? <>Le téléphone <bdi dir="ltr">{identity}</bdi></> : "Ce compte WhatsApp"} ne sera plus lié à Bi3Li. Un nouveau code QR sera nécessaire pour l’associer à nouveau.</p>
         <div className="dashboard-dialog-actions">
           <Button variant="secondary" onClick={() => dialog.current?.close()}>Annuler</Button>
           <Button onClick={() => { dialog.current?.close(); void run("disconnect"); }}>Déconnecter</Button>
@@ -172,16 +186,51 @@ function ConnectionCard({ account }: { account: ConnectionAccount }) {
 
 export function WhatsAppConnections() {
   const [accounts, setAccounts] = useState<ConnectionAccount[]>();
+  const [setup, setSetup] = useState<ConnectionSetup>();
+  const [created, setCreated] = useState<{ account: ConnectionAccount; status: ConnectionStatus }>();
+  const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
+  const setupRequest = useRef<AbortController | null>(null);
+  const clearInitialQR = useCallback(() => {
+    setCreated((current) => current?.status.qr
+      ? { ...current, status: { ...current.status, qr: null } }
+      : current);
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
-    void listConnections(controller.signal).then(setAccounts).catch((failure: unknown) => {
+    void Promise.all([listConnections(controller.signal), readConnectionSetup(controller.signal)]).then(([list, eligibility]) => {
+      if (controller.signal.aborted) return;
+      setAccounts(list);
+      setSetup(eligibility);
+    }).catch((failure: unknown) => {
       if (!controller.signal.aborted) setError(errorMessage(failure));
     });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      setupRequest.current?.abort();
+    };
   }, [attempt]);
 
+  async function start() {
+    if (setupRequest.current) return;
+    const controller = new AbortController();
+    setupRequest.current = controller;
+    setStarting(true);
+    setError(undefined);
+    try {
+      const result = await startConnectionSetup(controller.signal);
+      if (!controller.signal.aborted) setCreated(result);
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(errorMessage(failure));
+    } finally {
+      setupRequest.current = null;
+      if (!controller.signal.aborted) setStarting(false);
+    }
+  }
+
+  const assigned = setup?.number;
+  const canStart = assigned && !created && !accounts?.some((item) => item.number === assigned);
   return (
     <section className="dashboard-section" aria-labelledby="dashboard-whatsapp">
       <header className="dashboard-section-heading">
@@ -191,12 +240,32 @@ export function WhatsAppConnections() {
       <div className="dashboard-section-content">
         {error && (
           <Alert title="Connexion WhatsApp" tone="error">
-            {error} <Button variant="secondary" onClick={() => { setError(undefined); setAttempt(attempt + 1); }}>Réessayer</Button>
+            {error} {!accounts && <Button variant="secondary" onClick={() => { setError(undefined); setAttempt(attempt + 1); }}>Réessayer</Button>}
           </Alert>
         )}
         {!accounts && !error && <p role="status">Chargement…</p>}
-        {accounts?.length === 0 && <p>Aucune connexion GoWA configurée pour ce compte.</p>}
+        {accounts?.length === 0 && !assigned && (
+          <Card className="dashboard-card dashboard-whatsapp-card">
+            <p>{setup?.enabled
+              ? "Aucun numéro ne vous a été attribué. Demandez à votre administrateur de préparer la connexion."
+              : "La gestion des connexions WhatsApp est désactivée sur cette installation."}</p>
+          </Card>
+        )}
+        {canStart && (
+          <Card className="dashboard-card dashboard-whatsapp-card">
+            <p>Connectez le numéro <bdi dir="ltr">+{assigned}</bdi> attribué à votre compte.</p>
+            <div className="dashboard-whatsapp-actions">
+              <Button loading={starting} loadingLabel="Ouverture de la connexion…" onClick={() => void start()}>
+                Connecter WhatsApp
+              </Button>
+            </div>
+          </Card>
+        )}
         {accounts?.map((account) => <ConnectionCard key={account.id} account={account} />)}
+        {created && (
+          <ConnectionCard account={created.account} initialStatus={created.status}
+            onInitialQRClosed={clearInitialQR} />
+        )}
       </div>
     </section>
   );

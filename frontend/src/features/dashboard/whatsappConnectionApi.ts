@@ -18,6 +18,13 @@ type PairingQR = { src: string; expiresAt: number };
 export type ConnectionStatus = {
   state: ConnectionState; connectedNumber: string | null; canReconnect: boolean; qr: PairingQR | null;
 };
+export type ConnectionSetup = { enabled: boolean; number: string | null };
+
+function connectionAccount(value: unknown): ConnectionAccount {
+  if (!isRecord(value) || typeof value.id !== "string" || typeof value.number !== "string"
+    || typeof value.manageable !== "boolean") throw new ApiContractError();
+  return { id: value.id, number: value.number, manageable: value.manageable };
+}
 
 function connectionStatus(value: unknown): ConnectionStatus {
   if (!isRecord(value) || typeof value.state !== "string"
@@ -44,12 +51,23 @@ function connectionStatus(value: unknown): ConnectionStatus {
 export function listConnections(signal?: AbortSignal) {
   return requestJson(root, (value): ConnectionAccount[] => {
     if (!Array.isArray(value)) throw new ApiContractError();
-    return value.map((item: unknown) => {
-      if (!isRecord(item) || typeof item.id !== "string" || typeof item.number !== "string"
-        || typeof item.manageable !== "boolean") throw new ApiContractError();
-      return { id: item.id, number: item.number, manageable: item.manageable };
-    });
+    return value.map(connectionAccount);
   }, { signal });
+}
+
+export function readConnectionSetup(signal?: AbortSignal) {
+  return requestJson(`${root}/setup`, (value): ConnectionSetup => {
+    if (!isRecord(value) || typeof value.enabled !== "boolean"
+      || (value.number !== null && typeof value.number !== "string")) throw new ApiContractError();
+    return { enabled: value.enabled, number: value.number };
+  }, { signal });
+}
+
+export function startConnectionSetup(signal: AbortSignal) {
+  return requestJson(`${root}/setup`, (value) => {
+    if (!isRecord(value)) throw new ApiContractError();
+    return { account: connectionAccount(value.account), status: connectionStatus(value.connection) };
+  }, { method: "POST", signal });
 }
 
 export function readConnection(id: string, signal?: AbortSignal) {

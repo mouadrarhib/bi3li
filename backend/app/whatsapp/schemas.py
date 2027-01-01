@@ -19,6 +19,7 @@ class WhatsAppAccountDetails(BaseModel):
     phone_number: str
     display_name: str | None
     is_active: bool
+    provider: Literal["meta", "gowa"] | None = None
 
 
 class BusinessAccount(BaseModel):

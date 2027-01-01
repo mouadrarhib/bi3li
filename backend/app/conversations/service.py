@@ -40,6 +40,7 @@ from app.whatsapp.automatic_target import (
     AutomaticSettings,
     GoWAAutomaticTarget,
     gowa_automatic_target,
+    production_recipient,
 )
 from app.whatsapp.client import WhatsAppAPIError
 from app.whatsapp.gowa_client import GoWAClient, provider_message_id, send_message_id
@@ -251,17 +252,36 @@ def _send_outgoing(
             device = config.devices.get(slot)
             if (
                 not config.enabled or not config.outbound_enabled or device is None
-                or not account.gowa_jid or not device.authorized_recipient
-                or contact.phone_number != device.authorized_recipient
+                or not account.gowa_jid
             ):
                 raise OutgoingMessageForbidden
-            if (dispatch_guard is not None or automatic_send_id is not None) and (
-                dispatch_guard is None
-                or not isinstance(settings, GoWAAutomaticTarget)
-                or gowa_automatic_target(account, config) != settings
+            production = isinstance(settings, GoWAAutomaticTarget) and settings.production
+            if (dispatch_guard is not None or automatic_send_id is not None or production) and (
+                dispatch_guard is None or not isinstance(settings, GoWAAutomaticTarget)
+                or gowa_automatic_target(account, config, production=production) != settings
             ):
                 raise OutgoingMessageForbidden
-            gowa = (config.base_url, slot, device, account.gowa_jid, device.authorized_recipient)
+            recipient = (
+                production_recipient(db, account, contact) if production
+                else device.authorized_recipient if contact.phone_number == device.authorized_recipient else None
+            )
+            if not recipient:
+                raise OutgoingMessageForbidden
+            if production:
+                assert dispatch_guard is not None
+                credentials = device.production_credentials()
+                assert credentials is not None
+                device = credentials
+                gowa_guard = dispatch_guard
+
+                def check_production_destination(session: Session, dispatching: bool) -> None:
+                    gowa_guard(session, dispatching)
+                    latest = get_outgoing_target(session, **scope)
+                    if latest is None or production_recipient(session, *latest) != recipient:
+                        raise AutomaticDispatchBlocked("unauthorized")
+
+                dispatch_guard = check_production_destination
+            gowa = (config.base_url, slot, device, account.gowa_jid, recipient)
         elif (
             client is None or not isinstance(settings, WhatsAppSettings)
             or account.waba_id != settings.waba_id

@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Spinner } from "../../components/ui/Spinner";
+import { whatsappProviderName } from "../../lib/whatsappAccount";
 import { assistanceLabelId, type Account, type Conversation, type Filters } from "./api";
 import { accountName, activityLabel, contactName, errorText } from "./presentation";
 import { ContactAvatar } from "./ContactAvatar";
@@ -31,9 +32,12 @@ function AccountFilter({ accounts, value, onChange }: {
   const picker = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const optionsId = useId();
-  const options = [{ id: "", label: "All accounts" },
-    ...accounts.map((account) => ({ id: account.id, label: accountName(account) }))];
-  const current = options.find((option) => option.id === value)?.label ?? "WhatsApp account";
+  const options = [{ id: "", label: "All accounts", provider: undefined },
+    ...accounts.map((account) => ({
+      id: account.id, label: accountName(account), provider: whatsappProviderName(account.provider),
+    }))];
+  const selected = options.find((option) => option.id === value);
+  const current = selected?.label ?? "WhatsApp account";
 
   useEffect(() => {
     if (!open) return;
@@ -61,14 +65,16 @@ function AccountFilter({ accounts, value, onChange }: {
     }}>
     <button type="button" ref={trigger} className="inbox-account-trigger"
       aria-label={`WhatsApp account: ${current}`} aria-expanded={open} aria-controls={optionsId}
+      title={selected?.provider}
       onClick={() => setOpen((value) => !value)}>
       <span dir="auto">{current}</span>
       <CaretDownIcon size={14} aria-hidden="true" />
     </button>
     <div className="inbox-account-options" id={optionsId} hidden={!open} role="group" aria-label="Filter by WhatsApp account">
-      {options.map(({ id, label }) => <button type="button" key={id} aria-pressed={value === id}
+      {options.map(({ id, label, provider }) => <button type="button" key={id} aria-pressed={value === id}
+        title={provider} aria-description={provider}
         onClick={() => { onChange(id); close(); }}>
-        <span dir="auto">{label}</span>
+        <span><bdi dir="auto">{label}</bdi>{provider && <small aria-hidden="true">{provider}</small>}</span>
         {value === id && <CheckIcon size={16} aria-hidden="true" />}
       </button>)}
     </div>

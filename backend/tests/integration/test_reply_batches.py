@@ -20,35 +20,47 @@ from app.ai_admin import service as ai_service
 from app.ai_admin.models import AIAccountPolicy, AIAttempt, AIPolicy, AIPrice
 from app.ai_admin.router import provider_settings
 from app.ai_admin.service import Accounting
-from app.auth.dependencies import get_current_user
-from app.auth.models import User
+from app.assistance.models import ConversationAssistance
+from app.auth.dependencies import get_auth_settings, get_current_user
+from app.auth.models import User, UserSession
 from app.auth.schemas import UserProfile
+from app.auth.security import generate_session_token, hash_session_token
 from app.contacts.models import Contact
 from app.conversations import service as conversation_service
 from app.conversations.models import Conversation, Message
 from app.conversations.service import send_text
-from app.core.config import DeepSeekSettings, WhatsAppSettings
+from app.core.config import AuthSettings, DeepSeekSettings, WhatsAppSettings
 from app.customer_intelligence.models import IntelligenceEntry
 from app.customer_intelligence.persistence import PersistentConversationAnalysis
 from app.customer_intelligence.pipeline import analyze_message
 from app.customer_intelligence.provider import PROMPT, DeepSeekExtractor
 from app.db.session import get_db
 from app.main import app
-from app.reply_suggestions import automatic_queries, batch_queries, batch_service, batch_worker
+from app.reply_suggestions import (
+    automatic_queries,
+    batch_queries,
+    batch_service,
+    batch_worker,
+    queries,
+)
 from app.reply_suggestions.batch_models import ReplyBatchItem
 from app.reply_suggestions.batch_worker import process_next_batch
+from app.reply_suggestions.models import ReplyPreparation
+from app.reply_suggestions.preparation import process_next_preparation
 from app.reply_suggestions.prompts import AUTOMATIC_REPLY, SUGGEST_REPLY
 from app.reply_suggestions.router import automatic_transport_settings
 from app.resource_library.models import Resource, ResourceItem
 from app.whatsapp.client import WhatsAppCloudClient
-from app.whatsapp.gowa_client import GoWAClient, send_message_id
+from app.whatsapp.gowa_client import GoWAClient, provider_message_id, send_message_id
 from app.whatsapp.gowa_config import GoWASettings
 from app.whatsapp.media import MediaStorage
-from app.whatsapp.models import WhatsAppAccount
+from app.whatsapp.models import GoWAAlias, WhatsAppAccount
 
 TARGET = "12025550103"
 ADDRESS = "Notre showroom est au 10 rue Exemple."
 URL = "/api/v1/account/reply-batches"
+PRODUCTION = "/api/v1/account/automatic-sending/production"
+PRODUCTION_KEY = "p" * 32  # Synthetic credential; used only by MockTransport.
 CAPTURE = json.loads((
     Path(__file__).parents[1] / "unit/customer_intelligence/fixtures/deepseek_local_references.json"
 ).read_text())["information"]
@@ -74,6 +86,7 @@ class Lab:
         )
         self.calls = []
         self.sends = []
+        self.production_destinations = []
         self.before_reply = lambda: None
         self.before_send = lambda: None
         self.before_completion = lambda: None
@@ -184,7 +197,11 @@ class Lab:
             })
         self.before_send()
         if request.url.path == "/send/message":
-            assert payload["phone"] == TARGET
+            if self.production_destinations:
+                assert request.headers["Authorization"] == f"Bearer {PRODUCTION_KEY}"
+                assert payload["phone"] in self.production_destinations
+            else:
+                assert payload["phone"] == TARGET
             self.sends.append(("gowa", payload["message"]))
             return httpx.Response(200, json={"code": "SUCCESS", "results": {
                 "message_id": send_message_id("12025550101@s.whatsapp.net", UUID(request.headers["Idempotency-Key"])),
@@ -491,12 +508,171 @@ def test_dispatch_guard_rechecks_after_manual_reply(lab):
 def test_gowa_target_discovery_and_activation_are_owner_scoped(lab):
     path = "/api/v1/account/automatic-sending"
     available = lab.client.get(f"{path}/targets").json()
-    assert available["gowa"] == [{"id": str(lab.gowa_id), "label": "12025550101"}]
+    assert available["meta_phone_number"] == "12025550102"
+    assert available["gowa"] == [
+        {"id": str(lab.gowa_id), "label": "12025550101", "phone_number": "12025550101"}
+    ]
     lab.activate("gowa")
     assert lab.client.get(f"{path}/targets").json()["active_account_id"] == str(lab.gowa_id)
     lab.current_owner = lab.other
-    assert lab.client.get(f"{path}/targets").json()["gowa"] == []
+    other_targets = lab.client.get(f"{path}/targets").json()
+    assert other_targets["meta_phone_number"] is None
+    assert other_targets["gowa"] == []
     assert lab.client.patch(f"{path}?account_id={lab.gowa_id}", json={"enabled": True}).status_code == 409
+
+
+@pytest.fixture
+def production_lab(lab, monkeypatch):
+    now = datetime.now(UTC)
+    with lab.sessions.begin() as db:
+        db.get(User, lab.owner).auto_prepare_replies = True
+        db.add(AIAccountPolicy(
+            owner_id=lab.owner, daily_limit=10**10, monthly_limit=10**11, changed_at=now,
+        ))
+        db.get(AIPrice, 1).model = "deepseek-flash"
+        sessions = {}
+        for name, owner, fresh in (
+            ("owner", lab.owner, True), ("stale", lab.owner, False), ("other", lab.other, True),
+        ):
+            token = sessions[name] = generate_session_token()
+            db.add(UserSession(
+                user_id=owner, token_hash=hash_session_token(token), last_activity_at=now,
+                expires_at=now + timedelta(hours=1),
+                mfa_verified_at=now if fresh else now - timedelta(hours=1),
+            ))
+    config = GoWASettings(
+        _env_file=None, base_url="https://gowa.example.test",
+        enabled=True, outbound_enabled=True, automatic_enabled=True,
+        devices={"lab": {"api_key": "a" * 32, "webhook_secret": "b" * 32, "production_auto_send": True,
+                         "production_send_api_key": PRODUCTION_KEY}},
+    )
+    monkeypatch.delitem(app.dependency_overrides, get_current_user)
+    origin = "http://testserver"
+    monkeypatch.setitem(
+        app.dependency_overrides, get_auth_settings,
+        lambda: AuthSettings(_env_file=None, csrf_trusted_origins=[origin], recent_mfa_seconds=600),
+    )
+    ai = DeepSeekSettings(_env_file=None, enabled=True, api_key="test-only", model="deepseek-flash")
+    lab.extractor.model = ai.model
+    with (
+        patch("app.reply_suggestions.router._production_gowa_settings", return_value=config),
+        patch("app.reply_suggestions.router.provider_settings", return_value=ai),
+        patch("app.reply_suggestions.production.DeepSeekSettings", return_value=ai),
+        patch("app.whatsapp.automatic_target.GoWASettings", return_value=config),
+        patch("app.conversations.service.GoWASettings", return_value=config),
+        patch("app.reply_suggestions.router.GoWAClient", side_effect=lambda *args, **kwargs:
+              GoWAClient(*args, **kwargs, transport=httpx.MockTransport(lab.dispatch))),
+    ):
+        lab.production_headers = {
+            name: {"Origin": origin, "Cookie": f"bi3li_session={token}"}
+            for name, token in sessions.items()
+        }
+        yield lab
+
+
+def test_production_authorization_requires_owner_mfa_confirmation_and_budgets(production_lab):
+    lab = production_lab
+    url = f"{PRODUCTION}/{lab.gowa_id}"
+    authorize = {"enabled": True, "confirm": True}
+    headers = lab.production_headers
+    assert lab.client.get(PRODUCTION, headers=headers["other"]).json()["accounts"] == []
+    assert lab.client.patch(url, json=authorize, headers=headers["other"]).status_code == 404
+    assert lab.client.patch(url, json=authorize, headers=headers["stale"]).status_code == 403
+    assert lab.client.patch(url, json={"enabled": True}, headers=headers["owner"]).status_code == 400
+    with lab.sessions.begin() as db:
+        db.get(AIAccountPolicy, lab.owner).monthly_limit = None
+    assert lab.client.patch(url, json=authorize, headers=headers["owner"]).status_code == 409
+    with lab.sessions.begin() as db:
+        db.get(AIAccountPolicy, lab.owner).monthly_limit = 10**11
+    assert lab.client.patch(url, json=authorize, headers=headers["owner"]).status_code == 204
+    assert lab.client.get(PRODUCTION, headers=headers["owner"]).json()["accounts"][0]["authorized"]
+    # Pausing production is always possible from the owner's signed-in session.
+    assert lab.client.patch(url, json={"enabled": False}, headers=headers["stale"]).status_code == 204
+    assert not lab.client.get(PRODUCTION, headers=headers["owner"]).json()["accounts"][0]["authorized"]
+    assert not lab.sends
+
+
+def test_production_reuses_recorded_replies_for_multiple_customers_and_fails_closed(production_lab):
+    lab = production_lab
+    headers = lab.production_headers["owner"]
+    recipient_a, recipient_b = "12025550104", "12025550105"
+    lab.production_destinations = [recipient_a, recipient_b]
+
+    def stage(db, phone, *, age=0, alias=True, withdrawn=False, assistance=False, outbound=None):
+        conversation, source = lab.create(db, provider="gowa", phone=phone, age=age, outbound=outbound)
+        contact_id = db.get(Conversation, conversation).contact_id
+        db.get(Message, source).whatsapp_message_id = provider_message_id(lab.gowa_id, phone, str(source))
+        if alias:
+            db.add(GoWAAlias(account_id=lab.gowa_id, user_id=lab.owner, contact_id=contact_id, identity=phone))
+        if withdrawn:
+            db.get(Contact, contact_id).auto_send_withdrawn_at = datetime.now(UTC)
+        if assistance:
+            db.add(ConversationAssistance(
+                user_id=lab.owner, conversation_id=conversation, revision=1, opened_revision=1,
+                opened_at=datetime.now(UTC),
+            ))
+        queries.enqueue_preparation(db, lab.owner, conversation)
+        return conversation, source
+
+    def prepare(conversation):
+        with lab.sessions.begin() as db:
+            db.get(ReplyPreparation, (lab.owner, conversation)).available_at = datetime.now(UTC)
+        return process_next_preparation(lab.sessions, lab.extractor, lab.storage, {}, auto_transcribe=False)
+
+    with lab.sessions.begin() as db:
+        old, _ = stage(db, "12025550106", age=1)
+        db.get(ReplyPreparation, (lab.owner, old)).available_at = datetime.now(UTC) + timedelta(hours=1)
+    response = lab.client.patch(f"{PRODUCTION}/{lab.gowa_id}", headers=headers,
+                                json={"enabled": True, "confirm": True})
+    assert response.status_code == 204, response.text
+    assert prepare(old)
+    assert not lab.sends
+    for phone in (recipient_a, recipient_b):
+        with lab.sessions.begin() as db:
+            conversation, _ = stage(db, phone)
+        assert prepare(conversation)
+        with lab.sessions.begin() as db:
+            outgoing = db.scalar(select(Message).where(
+                Message.conversation_id == conversation, Message.direction == "outbound",
+            ))
+            assert outgoing is not None and outgoing.content == ADDRESS
+            outgoing.status = "delivered"
+    for index, condition in enumerate((
+        {"alias": False}, {"withdrawn": True}, {"assistance": True}, {"age": 24 * 60 + 1},
+        {"outbound": "delivered"},
+    ), start=10):
+        with lab.sessions.begin() as db:
+            conversation, _ = stage(db, f"120255501{index}", **condition)
+        assert prepare(conversation)
+    assert lab.sends == [("gowa", ADDRESS), ("gowa", ADDRESS)]
+    assert not process_next_preparation(lab.sessions, lab.extractor, lab.storage, {}, auto_transcribe=False)
+    with lab.sessions() as db:
+        booked = db.scalars(select(AIAttempt).where(AIAttempt.owner_id == lab.owner)).all()
+        assert booked and all(
+            row.model == "deepseek-flash" and row.outcome == "completed"
+            and row.reserved >= row.booked > 0 and row.estimated_cost == row.booked
+            for row in booked
+        )
+
+    attempts = []
+
+    def lose_response():
+        attempts.append("submitted")
+        raise httpx.ReadTimeout("simulated lost submission response")
+
+    lab.before_send = lose_response
+    with lab.sessions.begin() as db:
+        uncertain, _ = stage(db, "12025550120")
+    assert prepare(uncertain)
+    assert attempts == ["submitted"]
+    assert not lab.client.get(PRODUCTION, headers=headers).json()["accounts"][0]["authorized"]
+    with lab.sessions.begin() as db:
+        next_customer, _ = stage(db, "12025550121")
+    assert prepare(next_customer)
+    assert attempts == ["submitted"]
+    assert lab.client.post("/api/v1/account/automatic-sending/stop", headers=headers).status_code == 200
+    with lab.sessions() as db:
+        assert automatic_queries.configured_gowa_activation(db, lab.owner) is None
 
 
 def test_ambiguous_send_stops_batch_without_a_second_transport_attempt(lab):

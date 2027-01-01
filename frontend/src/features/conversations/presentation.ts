@@ -1,5 +1,6 @@
 import type { Account, Attachment, Conversation, DeliveryUpdate, Message } from "./api";
 import { ApiError } from "../../lib/api";
+import { maskedAccountNumber } from "../../lib/whatsappAccount";
 
 const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
@@ -19,7 +20,8 @@ export function contactName(item: Conversation) {
 }
 
 export function accountName(account: Account) {
-  return account.name?.trim() || account.phone;
+  if (!account.active) return "WhatsApp account not connected";
+  return maskedAccountNumber(account.phone) ?? "WhatsApp number unavailable";
 }
 
 export function errorText(error: unknown, fallback: string) {

@@ -228,7 +228,9 @@ test("Pilotage keeps exact counts, restores its position, and reuses the existin
   const waitCount = (total) => page.getByRole("heading", { name: `File d’actions ${total} actions` }).waitFor();
   await waitCount(9);
   await page.getByRole("button", { name: "Filtres", exact: true }).click();
-  await page.getByLabel("Compte WhatsApp").selectOption(accountId);
+  const accountFilter = page.getByLabel("Compte WhatsApp");
+  assert.equal(await accountFilter.getByRole("option").first().textContent(), "Tous les comptes");
+  await accountFilter.selectOption({ label: "+1 ••• ••• 0100" });
   await page.getByLabel("Étiquette").selectOption(queueLabel);
   await page.getByRole("combobox", { name: "Modèle", exact: true }).selectOption(queueModel);
   await page.getByLabel("Étape de vente").selectOption("proposal");

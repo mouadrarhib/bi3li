@@ -1,6 +1,34 @@
-import { ApiContractError, isRecord, requestJson } from "../../lib/api";
+import { ApiContractError, isRecord, requestJson, requestNoContent } from "../../lib/api";
 
 const path = "/api/v1/account/automatic-sending";
+
+export function loadProductionSending(signal: AbortSignal) {
+  return requestJson(`${path}/production`, (value) => {
+    if (!isRecord(value) || !Array.isArray(value.accounts) || typeof value.recovery_hold !== "boolean"
+      || (value.ai_blocker !== null && typeof value.ai_blocker !== "string")) {
+      throw new ApiContractError();
+    }
+    const accounts = value.accounts.map((account: unknown) => {
+      if (!isRecord(account) || typeof account.id !== "string" || typeof account.phone_number !== "string"
+        || typeof account.binding_verified !== "boolean" || typeof account.outbound_enabled !== "boolean"
+        || typeof account.production_configured !== "boolean" || typeof account.authorized !== "boolean") {
+        throw new ApiContractError();
+      }
+      return {
+        id: account.id, phone: account.phone_number, bindingVerified: account.binding_verified,
+        outboundEnabled: account.outbound_enabled, configured: account.production_configured,
+        authorized: account.authorized,
+      };
+    });
+    return { accounts, aiBlocker: value.ai_blocker, recoveryHold: value.recovery_hold };
+  }, { signal });
+}
+
+export function setProductionSending(accountId: string, enabled: boolean, signal: AbortSignal) {
+  return requestNoContent(`${path}/production/${encodeURIComponent(accountId)}`, {
+    enabled, confirm: enabled,
+  }, signal, "PATCH");
+}
 
 function decode(value: unknown) {
   if (!isRecord(value) || typeof value.enabled !== "boolean"
@@ -35,9 +63,12 @@ export function loadAutomaticSendingTargets(signal: AbortSignal) {
       if (!isRecord(target) || typeof target.id !== "string" || typeof target.label !== "string") {
         throw new ApiContractError();
       }
-      return { id: target.id, label: target.label };
+      return { id: target.id, phone: typeof target.phone_number === "string" ? target.phone_number : null };
     });
-    return { meta: value.meta, active: value.active_account_id, gowa };
+    return {
+      meta: value.meta, active: value.active_account_id, gowa,
+      metaPhone: typeof value.meta_phone_number === "string" ? value.meta_phone_number : null,
+    };
   }, { signal });
 }
 

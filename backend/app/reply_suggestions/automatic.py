@@ -23,6 +23,7 @@ from app.conversations.service import (
 from app.customer_intelligence.persistence import PersistentConversationAnalysis
 from app.operations.dispatch import RecoveryDispatchBlocked
 from app.reply_suggestions import automatic_queries as queries
+from app.reply_suggestions.production import production_ai_ready
 from app.reply_suggestions.schemas import SuggestedReply
 from app.reply_suggestions.service import contextual_vehicle_evidence, needs_human_review
 from app.resource_library.queries import catalog_vehicles, lock_shareable_items
@@ -56,7 +57,10 @@ def prepared_activation(
     with sessions.begin() as db:
         started = queries.activation(db, user_id, settings)
         if started:
-            if queries.matches_test_target(db, user_id, conversation_id, settings):
+            production = isinstance(settings, GoWAAutomaticTarget) and settings.production
+            if production and not production_ai_ready(db, user_id):
+                return None
+            if queries.matches_automatic_target(db, user_id, conversation_id, settings):
                 return started
             logger.info(
                 "automatic_send conversation_id=%s outcome=unauthorized_target", conversation_id
@@ -90,12 +94,17 @@ def send_prepared(
     item, resource = result._automatic_item, result._automatic_resource
     photos = result._automatic_photos
     catalog_send = result._catalog_send
+    production = isinstance(settings, GoWAAutomaticTarget) and settings.production
+    if production and approved_batch is not None:
+        return
     with sessions.begin() as db:
         if isinstance(settings, GoWAAutomaticTarget) and candidate.ai_queued_at is None:
             return
         if candidate.ai_queued_at is not None and not allow_automatic_dispatch(
             db, user_id, candidate.ai_queued_at
         ):
+            return
+        if production and not production_ai_ready(db, user_id):
             return
         if queries.activation(db, user_id, settings) != candidate.started:
             logger.info("automatic_send source_message_id=%s outcome=stopped", source_id)
@@ -124,7 +133,9 @@ def send_prepared(
             db, user_id, candidate.ai_queued_at
         ):
             raise AutomaticDispatchBlocked("stopped")
-        if not queries.matches_test_target(db, user_id, conversation_id, settings):
+        if production and not production_ai_ready(db, user_id):
+            raise AutomaticDispatchBlocked("stopped")
+        if not queries.matches_automatic_target(db, user_id, conversation_id, settings):
             raise AutomaticDispatchBlocked("unauthorized")
         if approved_batch is not None:
             approved_batch(db, reservation)
@@ -133,6 +144,7 @@ def send_prepared(
         if not queries.source_is_current(
             db, user_id, conversation_id, source_id, candidate.started, reservation,
             **({"batch_source": True} if approved_batch is not None else {}),
+            **({"production": True} if production else {}),
         ):
             raise AutomaticDispatchBlocked("outdated")
         if not dispatching and not queries.covers_unanswered_burst(
@@ -143,7 +155,7 @@ def send_prepared(
             raise AutomaticDispatchBlocked("delivery_blocked")
         if photos and queries.gallery_delivery_blocked(db, reservation, item_key):
             raise AutomaticDispatchBlocked("delivery_blocked")
-        if result.human_assistance_required or (
+        if result.human_assistance_required or (production and result._assistance) or (
             catalog_send is None and (current_item is None or current_resource is None)
         ):
             raise AutomaticDispatchBlocked("human_review")

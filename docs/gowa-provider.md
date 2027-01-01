@@ -64,7 +64,12 @@ authentication on static files and the QR image origin must match
 
 Use `associate-gowa` above to verify and associate an already connected slot
 without touching its session. To prepare an empty slot, provision its key
-and slot in GoWA and run the same command with `--reserve`. The reservation
+and slot in GoWA. Set `pairing_owner` to the Bi3Li owner's email and
+`pairing_number` to the expected international number on that managed slot
+in `GOWA_DEVICES`. The owner can then select **Connecter WhatsApp** even if
+they have no WhatsApp binding. Recent MFA is required before the app reserves
+the slot or starts pairing. The `associate-gowa --reserve` command is also
+available for operator provisioning. The reservation
 belongs to the named Bi3Li owner and is inactive until verified. The number
 is fixed at reservation time; neither the browser nor a mismatched QR scan
 can change it. Existing associations are never transferred to a different
@@ -86,6 +91,16 @@ the Bi3Li account and its data, disables its GoWA binding and any automatic
 sending opt-in targeting it, and logs out the slot in GoWA. A later verified
 pairing does not reactivate automatic sending. These connection operations
 do not trigger history reconciliation.
+
+The account panel is available at `/dashboard#dashboard-whatsapp`. On the
+local Docker pilot, a backend-only overlay may mount the private GoWA `.env`
+file on the API. If GoWA uses plain HTTP, attach its existing container to the
+pilot's existing internal `speech` network with the alias `bi3li-gowa.internal`.
+Use `GOWA_BASE_URL=http://bi3li-gowa.internal:3000` and explicitly set
+`GOWA_PRIVATE_MANAGEMENT_HTTP=true`. This exact HTTP origin is accepted only
+with management on and all three GoWA intake/outbound/automatic switches off.
+Reapply the network attachment if the GoWA container is recreated. Keep the
+GoWA port bound to loopback and use a device-specific key on each slot.
 
 ## Integration architecture
 
@@ -147,6 +162,10 @@ exist. Keep `eval-b` unpaired until multi-account testing is separately
 authorized.
 
 ## Intelligent automation (Milestone 12.6.6)
+
+For the separately authorized mode for new customer conversations, see
+[GoWA production automatic replies](gowa-production-replies.md). The
+single-recipient test mode below retains its existing restrictions.
 
 GoWA uses the same inbox intake, voice-note transcription and completed-transcript
 scheduling, Client Fiche jobs, recommendations, reply preparation and human

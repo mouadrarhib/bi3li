@@ -1,5 +1,8 @@
 # Bi3Li
 
+For owner-only GoWA connection setup, see
+[Compte → Connexion WhatsApp](docs/gowa-provider.md#compte--connexion-whatsapp-v104).
+
 Bi3Li starts as a feature-based modular monolith. `backend/app` is a single
 FastAPI application; `frontend/src` is a React application with feature modules
 and shared app wiring. Unused modules are placeholders.

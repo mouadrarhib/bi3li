@@ -89,13 +89,14 @@ def sessions(postgres_at):
 
 
 @pytest.fixture
-def lab(sessions):
+def lab(sessions, request):
     def db_dependency():
         with sessions() as db:
             yield db
 
     owner, other = uuid4(), uuid4()
-    email = f"{owner}@example.test"
+    email = f"{owner}@example.com"
+    unbound = getattr(request, "param", None) == "unbound"
     provider = Provider()
     settings = GoWASettings(
         _env_file=None,
@@ -106,6 +107,7 @@ def lab(sessions):
                 "api_key": "a" * 32,
                 "webhook_secret": "b" * 32,
                 "manage_session": True,
+                **({"pairing_owner": email, "pairing_number": PHONE} if unbound else {}),
             }
         },
     )
@@ -121,7 +123,7 @@ def lab(sessions):
             db.add(
                 User(
                     id=user_id,
-                    email=f"{user_id}@example.test",
+                    email=f"{user_id}@example.com",
                     full_name="Fixture",
                     hashed_password="-",
                 )
@@ -144,8 +146,9 @@ def lab(sessions):
                     mfa_verified_at=stamp,
                 )
             )
-    with sessions() as db:
-        associate_gowa(db, settings, slot="test-slot", email=email, number=PHONE, reserve=True)
+    if not unbound:
+        with sessions() as db:
+            associate_gowa(db, settings, slot="test-slot", email=email, number=PHONE, reserve=True)
     with sessions() as db:
         account_id = db.scalar(select(WhatsAppAccount.id).where(WhatsAppAccount.user_id == owner))
     with (
@@ -166,6 +169,8 @@ def lab(sessions):
 
         def request(action=None, *, session="owner", confirmation=False, origin=ORIGIN):
             browser.cookies.set(SESSION_COOKIE, tokens[session])
+            if action == "setup":
+                return browser.post(f"{ROOT}/setup", headers={"Origin": origin})
             path = f"{ROOT}/{account_id}"
             return (
                 browser.get(path)
@@ -178,6 +183,31 @@ def lab(sessions):
             )
 
         yield request, browser, provider, account_id, owner, settings, email
+
+
+@pytest.mark.parametrize("lab", ["unbound"], indirect=True)
+def test_unbound_owner_can_start_pairing_only_for_designated_slot(lab, sessions):
+    request, browser, provider, _, owner, _, _ = lab
+    assert request("setup", session="other_owner").status_code == 404
+    assert browser.get(f"{ROOT}/setup").json() == {"enabled": True, "number": None}
+    assert request("setup", session="trusted").status_code == 403
+    assert request("setup", origin="https://wrong.test").status_code == 403
+    assert not provider.requests
+    assert browser.get(ROOT).json() == []
+    assert browser.get(f"{ROOT}/setup").json() == {"enabled": True, "number": PHONE}
+
+    response = request("setup")
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    account = response.json()["account"]
+    assert account["number"] == PHONE and account["manageable"]
+    assert b64decode(response.json()["connection"]["qr"]["png"]) == PNG
+    assert "test-slot" not in response.text
+    assert browser.get(ROOT).json() == [account]
+    with sessions() as db:
+        assert gowa_account(db, user_id=owner, slot="test-slot") is None
+    assert request("setup").status_code == 409
+    assert provider.requests.count(("GET", "/devices/test-slot/login")) == 1
 
 
 def test_pairing_refresh_and_binding_require_matching_owner_session_and_number(lab, sessions):

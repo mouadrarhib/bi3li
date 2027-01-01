@@ -5,6 +5,7 @@ from sqlalchemy import and_, case, exists, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, aliased
 
+from app.assistance.queries import active_assistance
 from app.auth.models import User
 from app.contacts.models import Contact
 from app.conversations.models import Conversation, Message
@@ -18,6 +19,7 @@ from app.whatsapp.automatic_target import (
     AutomaticSettings,
     GoWAAutomaticTarget,
     gowa_automatic_target,
+    production_recipient,
 )
 from app.whatsapp.queries import get_whatsapp_account
 
@@ -27,7 +29,7 @@ Activity = AutomaticSendActivity
 def activation(
     db: Session, user_id: UUID, settings: AutomaticSettings, *, lock: bool = False
 ) -> datetime | None:
-    if settings.automatic_recipient is None:
+    if settings.automatic_recipient is None and not isinstance(settings, GoWAAutomaticTarget):
         return None
     statement = select(User.auto_send_started_at).where(
         User.id == user_id,
@@ -41,7 +43,7 @@ def activation(
     return db.scalar(statement.with_for_update(read=True) if lock else statement)
 
 
-def matches_test_target(
+def matches_automatic_target(
     db: Session, user_id: UUID, conversation_id: UUID, settings: AutomaticSettings
 ) -> bool:
     target = get_outgoing_target(db, user_id=user_id, conversation_id=conversation_id)
@@ -49,9 +51,18 @@ def matches_test_target(
         return False
     account, contact = target
     if isinstance(settings, GoWAAutomaticTarget):
-        return gowa_automatic_target(account) == settings and (
-            contact.phone_number == settings.automatic_recipient
-        )
+        if settings.production:
+            return (
+                gowa_automatic_target(account, production=True) == settings
+                and production_recipient(db, account, contact) is not None
+                and bool(db.scalar(select(Conversation.id).where(
+                    Conversation.user_id == user_id,
+                    Conversation.id == conversation_id,
+                    Conversation.status == "open",
+                    ~active_assistance(),
+                )))
+            )
+        return gowa_automatic_target(account) == settings and contact.phone_number == settings.automatic_recipient
     return (
         settings.automatic_recipient is not None
         and contact.whatsapp_id == settings.automatic_recipient
@@ -62,16 +73,21 @@ def matches_test_target(
     )
 
 
-def owned_gowa_target(db: Session, user_id: UUID, account_id: UUID) -> GoWAAutomaticTarget | None:
+def owned_gowa_target(
+    db: Session, user_id: UUID, account_id: UUID, *, production: bool = False,
+) -> GoWAAutomaticTarget | None:
     account = get_whatsapp_account(db, user_id=user_id, account_id=account_id)
-    return gowa_automatic_target(account) if account is not None else None
+    return gowa_automatic_target(account, production=production) if account is not None else None
 
 
 def configured_gowa_activation(db: Session, user_id: UUID) -> GoWAAutomaticTarget | None:
-    account_id = db.scalar(select(User.auto_send_gowa_account_id).where(
+    row = db.execute(select(User.auto_send_gowa_account_id, User.auto_send_recipient).where(
         User.id == user_id, User.auto_send_started_at.is_not(None)
-    ))
-    return owned_gowa_target(db, user_id, account_id) if account_id is not None else None
+    )).one_or_none()
+    if row is None or row[0] is None:
+        return None
+    account_id, recipient = row
+    return owned_gowa_target(db, user_id, account_id, production=recipient is None)
 
 
 def lock_contact(db: Session, user_id: UUID, conversation_id: UUID) -> Contact | None:
@@ -112,6 +128,7 @@ def source_is_current(
     reservation: UUID,
     *,
     batch_source: bool = False,
+    production: bool = False,
 ) -> bool:
     source = db.scalar(
         select(Message).where(
@@ -120,9 +137,10 @@ def source_is_current(
             Message.conversation_id == conversation_id,
             Message.direction == "inbound",
             ~Message.is_historical,
+            *((Message.whatsapp_message_id.startswith("gowa:"),) if production else ()),
             *(() if batch_source else (
                 Message.created_at >= started,
-                Message.message_timestamp >= func.date_trunc("second", started),
+                Message.message_timestamp >= (started if production else func.date_trunc("second", started)),
             )),
         )
     )
@@ -353,19 +371,22 @@ def set_enabled(
     gowa_account_id: UUID | None = None,
 ) -> bool:
     user = db.scalar(select(User).where(User.id == user_id, User.is_active).with_for_update())
-    if user is None or (recipient is not None and not user.auto_prepare_replies):
+    enabling = recipient is not None or gowa_account_id is not None
+    if user is None or (enabling and not user.auto_prepare_replies):
         return False
     if (
-        recipient is not None
+        enabling
         and user.auto_send_started_at
         and user.auto_send_recipient == recipient
         and user.auto_send_gowa_account_id == gowa_account_id
     ):
         return True
-    user.auto_send_started_at = db.scalar(select(func.clock_timestamp())) if recipient else None
+    user.auto_send_started_at = db.scalar(select(func.clock_timestamp())) if enabling else None
     user.auto_send_recipient = recipient
-    user.auto_send_gowa_account_id = gowa_account_id if recipient else None
-    outcome = "emergency_stop" if emergency else ("enabled" if recipient else "disabled")
+    user.auto_send_gowa_account_id = gowa_account_id
+    outcome = "emergency_stop" if emergency else ("enabled" if enabling else "disabled")
+    if enabling and recipient is None:
+        outcome = "production_enabled"
     db.add(Activity(user_id=user_id, outcome=outcome))
     return True
 

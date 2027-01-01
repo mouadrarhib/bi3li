@@ -1,4 +1,5 @@
 import { ApiContractError, isRecord, requestJson } from "../../lib/api";
+import { maskedAccountNumber } from "../../lib/whatsappAccount";
 import { actionControls } from "../conversations/actionTarget";
 import { isConversationId } from "../conversations/api";
 
@@ -71,7 +72,7 @@ function action(value: unknown) {
   return {
     id: string(row.id), conversationId: id,
     customer: nullableString(customer.profile_name)?.trim() || string(customer.phone_number),
-    account: nullableString(account.display_name)?.trim() || string(account.phone_number),
+    account: maskedAccountNumber(string(account.phone_number)) ?? "Compte WhatsApp",
     type: key(row.action_type, actionTypes), priority: key(row.priority, priorities),
     title: nullableString(row.title), due: row.due_at === null ? null : date(row.due_at),
     reasons: list(row.assistance_reasons, string),
