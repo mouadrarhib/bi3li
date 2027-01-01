@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-type State = Literal["ok", "warning", "unavailable", "disabled"]
+type State = Literal["ok", "warning", "critical", "unavailable", "disabled"]
 type Disposition = Literal["provider_checked", "unresolved_do_not_resend"]
 
 

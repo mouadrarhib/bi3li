@@ -29,6 +29,7 @@ const labels: Record<string, string> = {
   outdated: "Conversation modifiée", unauthorized: "Destinataire non autorisé",
   owner_inactive: "Compte inactif", lease_expired: "Traitement interrompu",
   no_reply: "Aucune réponse nécessaire",
+  storage_paused: "Stockage critique : traitement suspendu",
 };
 const cost = new Intl.NumberFormat("fr", {
   style: "currency", currency: "USD", maximumFractionDigits: 6,

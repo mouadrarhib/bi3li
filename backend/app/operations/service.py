@@ -1,7 +1,5 @@
 from datetime import UTC, datetime
-from json import loads
 from os import environ
-from shutil import disk_usage
 from urllib.error import URLError
 from urllib.request import urlopen
 
@@ -14,10 +12,16 @@ from app.conversations.models import Conversation, Message, MessageAttachment
 from app.core.config import ASRAutomationSettings, ASRSettings, MediaSettings
 from app.customer_intelligence.models import IntelligenceJob
 from app.notifications.models import CommercialNotification
-from app.operations.config import OperationsSettings
+from app.operations.config import GIB, OperationsSettings
 from app.operations.models import SendReview
-from app.operations.schemas import Check, SendRow, Status
-from app.operations.telemetry import heartbeat_age, webhook_counts
+from app.operations.schemas import Check, SendRow, State, Status
+from app.operations.storage import (
+    RECOMMENDED_FREE_BYTES,
+    DiskSpace,
+    filesystem_space,
+    host_filesystems,
+)
+from app.operations.telemetry import heartbeat_age, storage_failure_age, webhook_counts
 from app.reply_suggestions.models import ReplyPreparation
 from app.transcription.models import MessageTranscription
 from app.whatsapp.media import MediaStorage
@@ -54,27 +58,58 @@ def _queue(db: Session, name: str, timestamp, condition, age_limit: int, *, enab
     )
 
 
+def _disk_check(
+    name: str, space: DiskSpace | None, settings: OperationsSettings, *, pauses_work: bool,
+) -> Check:
+    if space is None:
+        return Check(name=name, state="unavailable", detail="No current disk measurement")
+    detail = f"{space.used_percent:.1f}% used"
+    if space.available_bytes is not None:
+        detail += f" · {space.available_bytes / GIB:.1f} GiB available"
+        if space.available_bytes < RECOMMENDED_FREE_BYTES:
+            detail += f" · {RECOMMENDED_FREE_BYTES // GIB} GiB recommended"
+    else:
+        detail += " · Available bytes not reported by host probe"
+    state: State = "ok"
+    if space.is_critical(settings):
+        state = "critical"
+        detail += " · Below critical free-space limit"
+        if pauses_work:
+            detail += "; new bulk work and automatic media downloads are paused"
+    elif 100 - space.used_percent < settings.disk_min_free_percent:
+        state = "warning"
+        detail += f" · Below {settings.disk_min_free_percent}% free-space warning"
+    return Check(name=name, state=state, detail=detail)
+
+
 def infrastructure(db: Session, settings: OperationsSettings) -> list[Check]:
+    host_disks = host_filesystems(settings)
     checks = [
         Check(name="API", state="ok", detail="Responding"),
         Check(name="PostgreSQL", state="ok", detail="Operational database responding"),
+        _disk_check("Media filesystem", filesystem_space(MediaSettings().directory), settings, pauses_work=True),
+        _disk_check("PostgreSQL filesystem", host_disks.get("db"), settings, pauses_work=True),
+        _disk_check("Backup repository filesystem", host_disks.get("backup"), settings, pauses_work=False),
     ]
-    root = MediaSettings().directory
-    try:
-        space = disk_usage(root if root.exists() else root.parent)
-        free = round(100 * space.free / space.total, 1)
-        checks.append(Check(name="Media filesystem", state=(
-            "warning" if free < settings.disk_min_free_percent else "ok"
-        ), detail=f"{free}% free"))
-    except OSError:
-        checks.append(Check(name="Media filesystem", state="unavailable", detail="Cannot read free space"))
+    database_failure_age = storage_failure_age("database", settings.directory)
+    for name, failure_age in (
+        ("Database writes", database_failure_age),
+        ("Media storage writes", storage_failure_age("media", settings.directory)),
+    ):
+        if failure_age is not None:
+            checks.append(Check(
+                name=name, state="critical" if failure_age <= 900 else "warning",
+                detail=f"Last observed storage failure {int(failure_age)}s ago",
+            ))
 
     counts = webhook_counts()
     failures = counts.get("persistence_failed", 0)
     last_failure = heartbeat_age(settings.directory / "webhook-failure.pulse") if settings.directory else None
+    if last_failure is None and failures:
+        last_failure = database_failure_age
     recent_failure = last_failure is not None and last_failure <= 900
     failure_note = f" · last persistence failure {int(last_failure)}s ago" if last_failure is not None else ""
-    checks.append(Check(name="Webhook intake", state="warning" if recent_failure else "ok", detail=(
+    checks.append(Check(name="Webhook intake", state="critical" if recent_failure else "ok", detail=(
         f"{counts.get('accepted', 0)} accepted · {counts.get('rejected', 0)} rejected · "
         f"{failures} persistence failures in this process{failure_note}"
     )))
@@ -92,20 +127,6 @@ def infrastructure(db: Session, settings: OperationsSettings) -> list[Check]:
         checks.append(Check(name="ASR", state="disabled", detail="Automatic transcription disabled"))
 
     if settings.directory is not None:
-        probe = settings.directory / "storage-probe.json"
-        probe_age = heartbeat_age(probe)
-        try:
-            disk = loads(probe.read_text()) if probe_age is not None and probe_age <= 900 else {}
-        except (ValueError, OSError):
-            disk = {}
-        for name, key in (("PostgreSQL filesystem", "db"), ("Backup repository filesystem", "backup")):
-            used = disk.get(key) if isinstance(disk, dict) else None
-            if type(used) is int and 0 <= used <= 100:
-                free = 100 - used
-                checks.append(Check(name=name, state="warning" if free < settings.disk_min_free_percent
-                                    else "ok", detail=f"{free}% free (last host probe)"))
-            else:
-                checks.append(Check(name=name, state="unavailable", detail="No recent host disk probe"))
         for name, file, age_limit, enabled in (
             ("Commercial worker", "commercial.pulse", 60, True),
             ("Notification worker", "notifications.pulse", 60, True),

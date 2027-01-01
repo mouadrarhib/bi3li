@@ -1,6 +1,6 @@
 import { ApiContractError, isRecord, requestJson, requestNoContent } from "../../lib/api";
 
-type CheckState = "ok" | "warning" | "unavailable" | "disabled";
+type CheckState = "ok" | "warning" | "critical" | "unavailable" | "disabled";
 export type Disposition = "provider_checked" | "unresolved_do_not_resend";
 type Send = {
   message_id: string;
@@ -27,7 +27,7 @@ function decode(value: unknown): OperationsStatus {
   const checks = value.checks.map((item: unknown): Check => {
     if (!isRecord(item) || typeof item.name !== "string" || typeof item.detail !== "string"
       || (item.state !== "ok" && item.state !== "warning" && item.state !== "unavailable"
-      && item.state !== "disabled")) throw new ApiContractError();
+      && item.state !== "disabled" && item.state !== "critical")) throw new ApiContractError();
     return { name: item.name, state: item.state, detail: item.detail };
   });
   const sends = value.sends.map((item: unknown): Send => {

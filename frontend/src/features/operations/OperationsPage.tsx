@@ -11,7 +11,9 @@ import type { OperationsStatus } from "./api";
 import "../dashboard/dashboard.css";
 import "./operations.css";
 
-const labels = { ok: "Healthy", warning: "Needs attention", unavailable: "Unavailable", disabled: "Disabled" };
+const labels = {
+  ok: "Healthy", warning: "Needs attention", critical: "Critical", unavailable: "Unavailable", disabled: "Disabled",
+};
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 function errorMessage(error: unknown): string {
@@ -22,6 +24,7 @@ export function OperationsPage() {
   const { state, expireSession } = useAuth();
   const [data, setData] = useState<OperationsStatus>();
   const [error, setError] = useState("");
+  const [readError, setReadError] = useState("");
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -30,23 +33,32 @@ export function OperationsPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void readOperations(page, controller.signal).then((status) => {
-      if (!controller.signal.aborted) {
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const status = await readOperations(page, controller.signal);
+        if (controller.signal.aborted) return;
         setData(status);
-        setLoading(false);
-      }
-    }).catch((reason: unknown) => {
-      if (!controller.signal.aborted) {
-        if (reason instanceof ApiError && reason.status === 401) expireSession();
+        setReadError("");
+      } catch (reason) {
+        if (controller.signal.aborted) return;
+        if (reason instanceof ApiError && reason.status === 401) {
+          expireSession();
+          return;
+        }
         setData(undefined);
-        setError(errorMessage(reason));
-        setLoading(false);
+        setReadError(errorMessage(reason));
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
       }
-    });
-    return () => controller.abort();
+      if (!controller.signal.aborted) timer = setTimeout(() => void refresh(), 15_000);
+    }
+    void refresh();
+    return () => { controller.abort(); clearTimeout(timer); };
   }, [page, revision, expireSession]);
 
   if (state.status !== "authenticated") return null;
+  const critical = data?.checks.filter((check) => check.state === "critical") ?? [];
 
   function load(next: number) {
     setError("");
@@ -84,6 +96,10 @@ export function OperationsPage() {
             <Button variant="secondary" disabled={loading || busy} onClick={() => load(page)}>Refresh</Button>
           </header>
           {error && <Alert tone="error">{error}</Alert>}
+          {readError && <Alert tone="error">{readError}</Alert>}
+          {critical.length > 0 && <Alert tone="error">
+            Storage needs immediate attention: {critical.map((check) => check.name).join(", ")}.
+          </Alert>}
           {loading && <Spinner label="Loading operations" />}
           {data && (
             <>
@@ -141,7 +157,7 @@ export function OperationsPage() {
               </section>
               <section className="operations-section" aria-labelledby="operations-health">
                 <header><h2 id="operations-health">Service health and backups</h2>
-                  <p>Refresh to check for stalled workers or stale backups.</p>
+                  <p>Storage, worker and backup checks refresh every 15 seconds.</p>
                 </header>
                 <ul className="operations-list operations-checks">
                   {data.checks.map((check) => (

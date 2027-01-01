@@ -6,6 +6,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.config import ENV_FILE
 
+GIB = 1024**3
+
 
 class OperationsSettings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -17,6 +19,7 @@ class OperationsSettings(BaseSettings):
     wal_max_age_minutes: int = Field(default=15, gt=0)
     queue_max_age_seconds: int = Field(default=300, gt=0)
     disk_min_free_percent: int = Field(default=15, ge=1, le=99)
+    disk_critical_free_bytes: int = Field(default=GIB, gt=0)
 
 
 @lru_cache

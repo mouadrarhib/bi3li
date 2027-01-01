@@ -188,6 +188,24 @@ oldest age and failure counts together. An inactive installation can have no new
 database writes advance the segment; distinguish inactivity from archive
 failure in `pg_stat_archiver`.
 
+Operations shows available GiB and usage for media, plus PostgreSQL and backup
+storage when the host probe is recent. The **25 GiB** target is advisory and
+`BI3LI_OPS_DISK_MIN_FREE_PERCENT` (default **15%**) is a warning. Neither
+affects startup, authentication, inbox access, or transcription workers.
+`BI3LI_OPS_DISK_CRITICAL_FREE_BYTES` (default **1 GiB**) pauses bulk approval,
+new bulk AI work, and automatic attachment downloads when media or the last
+observed database filesystem is critically low. Pending jobs and attachments
+stay queued; normal eligibility, leases, and approval expiry still apply.
+Already-running operations can settle. Backup capacity warnings do not pause
+live work. The host `check` command can return nonzero to alert an operator;
+do not use it as a startup or shutdown condition.
+
+Database and media storage failures emit sanitized error logs immediately and
+are surfaced in private Operations. Inbound webhook persistence failures return
+`503` for provider retry; acknowledged message writes use a committed PostgreSQL
+transaction. Low disk space never triggers automatic cleanup. These controls
+do not replace encrypted storage or verified backup and recovery.
+
 Start with database RPO ≤1 hour, media RPO ≤24 hours, and combined RTO ≤4
 hours. The host probe records database and backup filesystem free space even when
 they use separate mounts; the API probes its own media filesystem. A

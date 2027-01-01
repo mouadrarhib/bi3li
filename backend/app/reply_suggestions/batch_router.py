@@ -12,6 +12,7 @@ from app.conversations.pagination import InvalidCursor
 from app.core.admission import limit_expensive
 from app.core.config import DeepSeekSettings, WhatsAppSettings
 from app.db.session import get_db
+from app.operations.storage import storage_is_critical
 from app.reply_suggestions import batch_queries, batch_service
 from app.reply_suggestions.batch_schemas import ApprovalRequest, BatchView, PreviewRequest
 from app.reply_suggestions.router import NO_STORE, automatic_transport_settings
@@ -23,11 +24,17 @@ Provider = Annotated[DeepSeekSettings | None, Depends(provider_settings)]
 Meta = Annotated[WhatsAppSettings | None, Depends(automatic_transport_settings)]
 
 
+def require_batch_space() -> None:
+    if storage_is_critical():
+        raise HTTPException(503, "Bulk processing is paused: critically low disk space", headers=NO_STORE)
+
+
 @router.post("/preview", dependencies=[Depends(limit_expensive)])
 def preview(
     payload: PreviewRequest, response: Response, owner: Owner, db: Database, provider: Provider, meta: Meta,
 ) -> BatchView:
     response.headers.update(NO_STORE)
+    require_batch_space()
     try:
         with db.begin():
             batch, next_cursor = batch_service.preview(db, owner.id, payload.mode, provider, meta, cursor=payload.cursor)
@@ -63,6 +70,8 @@ def approve(
             batch = batch_queries.owner_batch(db, owner.id, batch_id, lock=True)
             if batch is None:
                 raise HTTPException(404, "Batch not found", headers=NO_STORE)
+            if batch.status == "preview":
+                require_batch_space()
             batch_service.approve(db, batch, payload.mode, provider, meta)
             return batch_queries.view(db, batch)
     except batch_service.BatchConflict as exc:

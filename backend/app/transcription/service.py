@@ -12,6 +12,8 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.core.ffmpeg import run_ffmpeg_tool
+from app.operations.storage import DISK_FAILURE_ERRNOS
+from app.operations.telemetry import record_storage_failure
 from app.transcription.errors import TranscriptionError
 from app.transcription.provider import TranscriptionProvider
 from app.transcription.schemas import TranscriptionResult
@@ -21,6 +23,13 @@ from app.whatsapp.voice import MAX_VOICE_SECONDS
 
 SAMPLE_RATE = 16_000
 SAMPLE_BYTES = 2
+
+
+def _audio_storage_error(error: OSError) -> TranscriptionError:
+    if error.errno in DISK_FAILURE_ERRNOS:
+        record_storage_failure("media")
+        return TranscriptionError("storage_unavailable", "Voice storage is temporarily unavailable.")
+    return TranscriptionError("unavailable", "Audio conversion unavailable.")
 
 
 def transcribe_attachment(
@@ -74,13 +83,15 @@ def _transcription_slot(storage: MediaStorage, concurrency: int) -> Iterator[Non
                 raise TranscriptionError("not_found", "Attachment unavailable.")
             storage.require_private_root()
             handle = (storage.root / f".asr-slot-{slot}").open("a")
-        except OSError:
-            raise TranscriptionError("unavailable", "Audio conversion unavailable.") from None
+        except OSError as error:
+            raise _audio_storage_error(error) from None
         with handle:
             try:
                 flock(handle, LOCK_EX | LOCK_NB)
             except BlockingIOError:
                 continue
+            except OSError as error:
+                raise _audio_storage_error(error) from None
             yield
             return
     raise TranscriptionError("busy", "Transcription capacity reached.")
@@ -98,8 +109,8 @@ def _normalize_audio(
             raise TranscriptionError("invalid_audio", "Audio attachment size is invalid.")
     except FileNotFoundError:
         raise TranscriptionError("not_found", "Attachment unavailable.") from None
-    except OSError:
-        raise TranscriptionError("unavailable", "Audio conversion unavailable.") from None
+    except OSError as error:
+        raise _audio_storage_error(error) from None
 
     try:
         # Bound decoded PCM and keep it off disk. One extra second detects overlong clips.
@@ -143,8 +154,8 @@ def _normalize_audio(
         raise TranscriptionError("timeout", "Audio conversion timed out.") from None
     except subprocess.CalledProcessError:
         raise TranscriptionError("invalid_audio", "Could not decode audio attachment.") from None
-    except OSError:
-        raise TranscriptionError("unavailable", "Audio conversion unavailable.") from None
+    except OSError as error:
+        raise _audio_storage_error(error) from None
 
     if not pcm or len(pcm) % SAMPLE_BYTES:
         raise TranscriptionError("invalid_audio", "Attachment contains no playable audio.")

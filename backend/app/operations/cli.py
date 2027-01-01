@@ -67,6 +67,8 @@ def main() -> None:
     disk = actions.add_parser("mark-storage")
     disk.add_argument("database_used", choices=range(101), type=int, metavar="0–100")
     disk.add_argument("backup_used", choices=range(101), type=int, metavar="0–100")
+    disk.add_argument("--database-available-bytes", type=int)
+    disk.add_argument("--backup-available-bytes", type=int)
     args = parser.parse_args()
     settings = operations_settings()
 
@@ -81,7 +83,11 @@ def main() -> None:
             if settings.directory is None:
                 raise ValueError("Set the operational directory.")
             with NamedTemporaryFile(dir=settings.directory, mode="w", delete=False) as output:
-                dump({"db": args.database_used, "backup": args.backup_used}, output)
+                dump({
+                    "db": args.database_used, "backup": args.backup_used,
+                    "db_available": args.database_available_bytes,
+                    "backup_available": args.backup_available_bytes,
+                }, output)
             Path(output.name).replace(settings.directory / "storage-probe.json")
         elif args.action == "check":
             with get_session_factory()() as db:
@@ -90,7 +96,7 @@ def main() -> None:
             status.checks = [check for check in status.checks if check.name != "API"]
             print(status.model_dump_json(indent=2, exclude={"sends"}))
             if (status.recovery_hold or status.unknown_unreviewed
-                or any(check.state in ("warning", "unavailable") for check in status.checks)):
+                 or any(check.state in ("warning", "critical", "unavailable") for check in status.checks)):
                 raise SystemExit(1)
         else:
             media = MediaSettings()

@@ -13,6 +13,7 @@ from app.core.config import WhatsAppSettings
 from app.customer_intelligence.persistence import AnalysisBusy, PersistentConversationAnalysis
 from app.customer_intelligence.pipeline import analyze_message
 from app.customer_intelligence.provider import AIUnavailable, DeepSeekExtractor, ExtractionError
+from app.operations.storage import storage_is_critical
 from app.reply_suggestions import automatic_queries, batch_queries, queries
 from app.reply_suggestions.automatic import AutomaticCandidate, record_withdrawal, send_prepared
 from app.reply_suggestions.batch_models import ReplyBatchItem
@@ -28,6 +29,10 @@ from app.whatsapp.media import MediaStorage
 
 
 class BatchSkipped(Exception):
+    pass
+
+
+class BatchStoragePaused(Exception):
     pass
 
 
@@ -125,6 +130,8 @@ def process_next_batch(
     sessions: sessionmaker[Session], provider: DeepSeekExtractor, storage: MediaStorage,
     guidance: dict[str, str], *, transport: tuple[WhatsAppSettings, WhatsAppCloudClient] | None = None,
 ) -> bool:
+    if storage_is_critical(media_root=storage.root):
+        return False
     with sessions.begin() as db:
         worked, claim = batch_queries.claim_next(db)
         if claim is None:
@@ -141,10 +148,16 @@ def process_next_batch(
     meta = transport[0] if transport else None
     scope = {"user_id": claim.user_id, "conversation_id": claim.conversation_id}
     intelligence = PersistentConversationAnalysis(sessions, **scope)
+    admitted = False
+
     def check_admission(db: Session) -> None:
+        nonlocal admitted
+        if storage_is_critical(media_root=storage.root):
+            raise BatchStoragePaused
         if lock_inbound_version(db, **scope) != claim.version:
             raise BatchSkipped("changed")
         _running_item(db, claim)
+        admitted = True
 
     try:
         with approved_batch_ai(claim.approved_at, claim.price_id, check_admission):
@@ -188,6 +201,8 @@ def process_next_batch(
             record_withdrawal(sessions, **scope)
 
         def guard(db: Session, reservation: UUID) -> None:
+            if storage_is_critical(media_root=storage.root):
+                raise AutomaticDispatchBlocked("storage_paused")
             try:
                 _check(db, claim, meta, check_burst=False)
             except (BatchSkipped, AIUnavailable) as exc:
@@ -204,6 +219,18 @@ def process_next_batch(
         )
         with sessions.begin() as db:
             _finish_send(db, claim, outcome or _recover_send(db, claim) or "stopped")
+    except BatchStoragePaused:
+        with sessions.begin() as db:
+            owned = batch_queries.owned_claim(db, claim)
+            if owned is not None:
+                batch, item = owned
+                if batch.status == "running":
+                    item.status, item.reason = "queued", "storage_paused"
+                    item.claim_token = item.lease_until = None
+                    if not admitted:
+                        item.attempts -= 1
+                else:
+                    _finish(db, claim, "skipped", "stopped")
     except BatchSkipped as exc:
         with sessions.begin() as db:
             _finish(db, claim, "skipped", str(exc), block=str(exc) == "sending_inactive")

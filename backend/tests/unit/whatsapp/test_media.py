@@ -268,7 +268,7 @@ def test_download_stops_after_retry_limit(settings, tmp_path):
     ],
 )
 def test_download_queues_only_successful_incoming_voice_notes(
-    settings, enabled, direction, media_type, voice, downloaded, queued
+    settings, tmp_path, enabled, direction, media_type, voice, downloaded, queued
 ):
     db = MagicMock(spec=Session)
     message = Message(
@@ -301,14 +301,48 @@ def test_download_queues_only_successful_incoming_voice_notes(
         patch("app.whatsapp.media_worker.claim_download", return_value=(attachment, message)),
         patch("app.whatsapp.media_worker._download", side_effect=download),
         patch("app.whatsapp.media_worker.enqueue_transcription", side_effect=enqueue) as queue,
+        patch("app.whatsapp.media_worker.storage_is_critical", return_value=False),
     ):
         assert download_next(
             db,
             Mock(spec=WhatsAppCloudClient),
             settings,
-            Mock(spec=MediaStorage),
+            Mock(spec=MediaStorage, root=tmp_path),
             auto_transcribe=enabled,
         )
 
     assert queue.call_count == int(queued)
     db.begin.return_value.__exit__.assert_called_once_with(None, None, None)
+
+
+def test_critical_space_does_not_claim_or_download_an_attachment(settings, tmp_path):
+    storage = MediaStorage(tmp_path)
+    db, client = Mock(spec=Session), Mock(spec=WhatsAppCloudClient)
+    with (
+        patch("app.whatsapp.media_worker.storage_is_critical", return_value=True),
+        patch("app.whatsapp.media_worker.claim_download") as claim,
+    ):
+        assert not download_next(db, client, settings, storage)
+
+    db.begin.assert_not_called()
+    claim.assert_not_called()
+    assert not client.mock_calls
+
+
+def test_media_storage_error_preserves_job_and_retry_budget(settings, tmp_path):
+    db = MagicMock(spec=Session)
+    storage = MediaStorage(tmp_path)
+    attachment = MessageAttachment(id=uuid4(), media_id="789", download_attempts=4)
+    message = Message(user_id=uuid4(), conversation_id=uuid4())
+    with (
+        patch("app.whatsapp.media_worker.storage_is_critical", return_value=False),
+        patch("app.whatsapp.media_worker.claim_download", return_value=(attachment, message)),
+        patch("app.whatsapp.media_worker._download", side_effect=OSError("simulated storage write failure")),
+        patch("app.whatsapp.media_worker.record_storage_failure") as alert,
+    ):
+        assert download_next(db, Mock(spec=WhatsAppCloudClient), settings, storage)
+
+    alert.assert_called_once_with("media")
+    assert attachment.download_after is not None
+    assert attachment.download_attempts == 4
+    assert attachment.storage_path is None

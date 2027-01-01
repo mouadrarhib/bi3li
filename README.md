@@ -7,6 +7,8 @@ and shared app wiring. Unused modules are placeholders.
 For the production-shaped Docker stack, local HTTPS staging and the VPS release
 procedure, see [Deployment](docs/deployment.md). The Docker defaults bind to
 loopback and disable DeepSeek and WhatsApp sending.
+For releasing to an existing local Docker pilot, see
+[Local release workflow](docs/local-release.md).
 For the V1 launch decision, setup controls, and remaining release gates, see
 [Milestone 12.8 — V1 release readiness](docs/v1-release-readiness.md).
 For a fresh installation of the frozen `v1.0.0` release, use the
@@ -17,6 +19,9 @@ See [Production security and customer data](docs/production-security.md) for
 resource limits, quarantine, credential rotation, and operator data procedures.
 See [Operational recovery](docs/operational-recovery.md) for encrypted backups,
 point-in-time restoration, monitoring, and the `/operations` administration view.
+The 25 GiB storage recommendation and 15% free-space warning do not block startup.
+At critically low space, new bulk work and automatic attachment downloads pause;
+login, the inbox and transcription of already-stored audio stay available.
 See [Capacity and transcription verification](docs/capacity-verification.md)
 for the isolated benchmark commands and VPS sizing evidence.
 See [GoWA standalone evaluation](evaluation/gowa/README.md) for the separate

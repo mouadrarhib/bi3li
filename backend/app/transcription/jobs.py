@@ -29,6 +29,7 @@ PUBLIC_ERRORS: dict[ErrorKind, str] = {
     "invalid_audio": "Voice attachment is invalid or too long.",
     "timeout": "Voice transcription timed out.",
     "unavailable": "Voice transcription service unavailable.",
+    "storage_unavailable": "Voice storage is temporarily unavailable.",
     "bad_response": "Voice transcription service returned an invalid response.",
 }
 
@@ -102,10 +103,12 @@ def _finish_claim(
             job.claim_token = None
             schedule_completed_transcript(db, job)
             notify_terminal_transcription(db, job.id)
-        elif outcome == "busy":
+        elif outcome in ("busy", "storage_unavailable"):
             job.status = "pending"
             job.claim_token = None
-            job.available_at = datetime.now(UTC) + timedelta(seconds=2)
+            if outcome == "storage_unavailable":
+                job.error_message = PUBLIC_ERRORS[outcome]
+            job.available_at = datetime.now(UTC) + timedelta(seconds=2 if outcome == "busy" else 300)
         else:
             _fail_attempt(
                 db,

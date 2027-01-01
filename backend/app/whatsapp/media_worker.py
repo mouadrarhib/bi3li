@@ -4,6 +4,8 @@ from contextlib import asynccontextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from logging import getLogger
+from os import O_DIRECTORY, O_RDONLY, close, fsync
+from os import open as open_fd
 
 from fastapi import FastAPI
 from pydantic import ValidationError
@@ -14,7 +16,8 @@ from sqlalchemy.orm import Session
 from app.conversations.models import Message, MessageAttachment
 from app.core.config import MediaSettings, WhatsAppSettings
 from app.db.session import get_session_factory
-from app.operations.telemetry import Heartbeat
+from app.operations.storage import storage_is_critical
+from app.operations.telemetry import Heartbeat, record_storage_failure
 from app.realtime.schemas import ConversationEvent, ConversationEventData
 from app.realtime.service import event_transaction
 from app.transcription.queries import enqueue_transcription
@@ -118,6 +121,8 @@ def download_next(
     auto_transcribe: bool = False,
     gowa: GoWASettings | None = None,
 ) -> bool:
+    if storage_is_critical(media_root=storage.root):
+        return False
     with event_transaction(db) as events:
         if gowa is None:
             assert settings is not None
@@ -139,11 +144,13 @@ def download_next(
                 _download(client, storage, attachment)
             else:
                 _download_gowa(db, gowa, storage, attachment, message)
-        except MediaQuotaExceeded:
+        except OSError as exc:
+            if not isinstance(exc, (MediaQuotaExceeded, BlockingIOError)):
+                record_storage_failure("media")
             attachment.download_attempts -= 1
             attachment.download_after = datetime.now(UTC) + timedelta(minutes=5)
             return True
-        except (OSError, WhatsAppAPIError, GoWAConnectionError):
+        except (WhatsAppAPIError, GoWAConnectionError):
             if attachment.download_attempts < MAX_ATTEMPTS:
                 attachment.download_after = datetime.now(UTC) + timedelta(
                     seconds=15 * 2 ** (attachment.download_attempts - 1)
@@ -243,6 +250,8 @@ def _store_download(
                         raise InvalidMedia("Downloaded file exceeds its expected size.")
                     digest.update(chunk)
                     output.write(chunk)
+                output.flush()
+                fsync(output.fileno())
         finally:
             chunks.close()
         if size != location.file_size:
@@ -256,6 +265,12 @@ def _store_download(
             raise
         filename = safe_filename(attachment.filename, mime)
         path.replace(storage.path(attachment.id))
+        # Commit the directory entry before PostgreSQL marks the attachment ready.
+        directory = open_fd(storage.root, O_RDONLY | O_DIRECTORY)
+        try:
+            fsync(directory)
+        finally:
+            close(directory)
     attachment.mime_type = mime
     attachment.file_size = size
     attachment.filename = filename

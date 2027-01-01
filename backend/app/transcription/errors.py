@@ -8,6 +8,7 @@ ErrorKind = Literal[
     "invalid_audio",
     "timeout",
     "unavailable",
+    "storage_unavailable",
     "bad_response",
 ]
 

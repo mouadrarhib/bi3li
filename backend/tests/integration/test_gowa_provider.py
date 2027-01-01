@@ -19,7 +19,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
@@ -37,6 +37,8 @@ from app.customer_intelligence.models import IntelligenceJob
 from app.customer_intelligence.provider import DeepSeekExtractor
 from app.db.session import get_db
 from app.main import app
+from app.operations.config import GIB
+from app.operations.storage import DiskSpace
 from app.reply_suggestions.models import ReplyPreparation
 from app.reply_suggestions.preparation import process_next_preparation
 from app.transcription.jobs import process_next_transcription
@@ -231,6 +233,56 @@ def test_scoped_webhooks_dedup_and_post_commit_publication(lab, sessions):
         messages = db.scalars(select(Message).where(Message.user_id.in_([first, second]))).all()
         assert len(messages) == 2 and len({m.whatsapp_message_id for m in messages}) == 2
         assert all(m.direction == "inbound" for m in messages)
+
+
+@pytest.mark.parametrize(("provider", "accepted_status"), [("meta", 200), ("gowa", 204)])
+def test_webhook_disk_full_at_commit_is_not_acknowledged_and_retry_persists(
+    lab, sessions, provider, accepted_status,
+):
+    client, _, owner, _, account_id, _, _ = lab
+    timestamp = now()
+    delivery = uuid4()
+    body = json.dumps({"object": "whatsapp_business_account", "entry": [{
+        "id": "987", "changes": [{"field": "messages", "value": {
+            "metadata": {"phone_number_id": "876"},
+            "messages": [{
+                "id": "wamid.synthetic-disk-full", "from": CUSTOMER, "timestamp": str(int(timestamp.timestamp())),
+                "type": "text", "text": {"body": "Synthetic inbound text"},
+            }],
+        }}],
+    }]}).encode()
+
+    def send():
+        if provider == "gowa":
+            return gowa(client, delivery=delivery, timestamp=timestamp)
+        return client.post(f"{PREFIX}/webhook", content=body, headers=signed(body, "e" * 32))
+
+    with sessions.begin() as db:
+        db.execute(text(
+            "CREATE FUNCTION simulate_full_disk() RETURNS trigger LANGUAGE plpgsql AS $$ "
+            "BEGIN RAISE EXCEPTION USING ERRCODE = '53100', MESSAGE = 'simulated disk full'; END; $$"
+        ))
+        db.execute(text(
+            "CREATE CONSTRAINT TRIGGER simulate_failed_commit AFTER INSERT ON messages "
+            "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION simulate_full_disk()"
+        ))
+
+    with (
+        patch("app.realtime.service.connection_manager.publish") as publish,
+        patch("app.operations.telemetry.record_storage_failure") as alert,
+    ):
+        assert send().status_code == 503
+        alert.assert_called_once_with("database")
+        publish.assert_not_called()
+
+    with sessions.begin() as db:
+        assert db.scalar(select(func.count()).select_from(Message)) == 0
+        assert db.get(GoWADelivery, (account_id, delivery)) is None
+        db.execute(text("ALTER TABLE messages DISABLE TRIGGER simulate_failed_commit"))
+
+    assert send().status_code == accepted_status
+    with sessions() as db:
+        assert db.scalar(select(func.count()).select_from(Message).where(Message.user_id == owner)) == 1
 
 
 def test_lid_phone_alias_linked_phone_direction_and_out_of_order_receipts(lab, sessions):
@@ -554,6 +606,7 @@ def test_gowa_media_job_stores_verified_bytes_once(lab, sessions, tmp_path, kind
 
     storage = MediaStorage(tmp_path)
     with (
+        patch("app.operations.storage.filesystem_space", return_value=DiskSpace(99.6, GIB // 2)) as disk,
         patch(
             "app.whatsapp.media_worker.GoWAClient",
             side_effect=lambda *args, **kwargs: GoWAClient(
@@ -562,6 +615,12 @@ def test_gowa_media_job_stores_verified_bytes_once(lab, sessions, tmp_path, kind
         ),
         sessions() as db,
     ):
+        assert not download_next(db, None, None, storage, gowa=config, auto_transcribe=auto_transcribe)
+        assert not requested
+        with db.begin():
+            queued, = db.scalars(select(MessageAttachment)).all()
+            assert queued.download_after is not None and queued.download_attempts == 0
+        disk.return_value = DiskSpace(92.3, 9 * GIB)
         assert download_next(db, None, None, storage, gowa=config, auto_transcribe=auto_transcribe)
         assert not download_next(
             db, None, None, storage, gowa=config, auto_transcribe=auto_transcribe
@@ -589,7 +648,10 @@ def test_gowa_media_job_stores_verified_bytes_once(lab, sessions, tmp_path, kind
                 assert wav.startswith(b"RIFF")
                 return Transcript("Bonjour, je suis à Fès.", "French")
 
-        with sessions() as db:
+        with (
+            patch("app.operations.storage.filesystem_space", return_value=DiskSpace(99.6, GIB // 2)),
+            sessions() as db,
+        ):
             assert process_next_transcription(db, storage, RecordedASR(), ASRSettings(_env_file=None))
             assert not process_next_transcription(db, storage, RecordedASR(), ASRSettings(_env_file=None))
 

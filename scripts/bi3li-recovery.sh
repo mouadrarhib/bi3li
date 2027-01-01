@@ -189,9 +189,16 @@ case "${1:-}" in
             printf 'WAL archiving probe failed.\n' >&2
             healthy=1
         fi
-        if db_usage=$(db sh -c 'df -P "$PGDATA"' | awk 'END {sub(/%/, "", $5); print $5}') \
-            && backup_usage=$(df -P "$repo" | awk 'END {sub(/%/, "", $5); print $5}'); then
-            utility mark-storage "$db_usage" "$backup_usage" || healthy=1
+        disk_metrics() {
+            awk 'END {sub(/%$/, "", $5); if ($4 !~ /^[0-9]+$/ || $5 !~ /^[0-9]+$/) exit 1;
+                      printf "%s %.0f\n", $5, $4 * 1024}'
+        }
+        if db_disk=$(db sh -c 'df -Pk "$PGDATA"' | disk_metrics) \
+            && backup_disk=$(df -Pk "$repo" | disk_metrics); then
+            read -r db_used db_available <<< "$db_disk"
+            read -r backup_used backup_available <<< "$backup_disk"
+            utility mark-storage "$db_used" "$backup_used" --database-available-bytes "$db_available" \
+                --backup-available-bytes "$backup_available" || healthy=1
         else
             printf 'Filesystem probe failed.\n' >&2
             healthy=1

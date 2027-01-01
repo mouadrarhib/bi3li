@@ -28,6 +28,7 @@ ERROR_STATUS: dict[ErrorKind, int] = {
     "invalid_audio": 422,
     "bad_response": 502,
     "unavailable": 503,
+    "storage_unavailable": 503,
     "timeout": 504,
 }
 

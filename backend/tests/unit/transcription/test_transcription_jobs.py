@@ -136,6 +136,21 @@ def test_expired_claim_is_recovered_without_running_inference(job_run, retries, 
         notify.assert_not_called()
 
 
+def test_storage_failure_leaves_transcription_pending_without_spending_a_retry(job_run):
+    db, storage, provider, settings, job, _, _, transcribe, notify = job_run
+    job.retry_count = 2
+    transcribe.side_effect = TranscriptionError("storage_unavailable", "private path")
+
+    assert process_next_transcription(db, storage, provider, settings)
+
+    assert job.status == "pending"
+    assert job.retry_count == 2
+    assert job.claim_token is None
+    assert job.available_at == NOW + timedelta(minutes=5)
+    assert "private path" not in job.error_message
+    notify.assert_not_called()
+
+
 def test_a_stale_worker_cannot_write_or_publish_a_result(job_run):
     db, storage, provider, settings, job, _, lock, transcribe, notify = job_run
     lock.return_value = None

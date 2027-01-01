@@ -9,6 +9,7 @@
 .operations-check-heading { justify-content: space-between; }
 .operations-check-heading span { font-size: var(--text-sm); color: var(--text-muted); }
 .operations-check-heading [data-state="warning"], .operations-check-heading [data-state="unavailable"] { font-weight: 700; color: var(--ink); }
+.operations-check-heading [data-state="critical"] { font-weight: 700; color: var(--danger); }
 .operations-reference { overflow-wrap: anywhere; }
 .operations-actions .ui-button, .operations-heading .ui-button { min-block-size: 44px; }
 .operations-actions label { display: grid; gap: var(--space-1); flex: 1 1 15rem; }

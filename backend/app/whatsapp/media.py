@@ -18,6 +18,8 @@ from pypdf.errors import PyPdfError
 
 from app.core.config import MediaSettings
 from app.core.ffmpeg import run_ffmpeg_tool
+from app.operations.storage import DISK_FAILURE_ERRNOS
+from app.operations.telemetry import record_storage_failure
 from app.whatsapp.voice import MAX_VOICE_BYTES, VOICE_INPUTS, InvalidVoice, prepare_voice
 
 MediaType = Literal["image", "document", "audio", "video"]
@@ -137,7 +139,9 @@ def validate_content(path: Path, mime: str, *, ffprobe: str = "ffprobe") -> None
                     image.verify()
                 with Image.open(path, formats=[expected]) as image:
                     image.load()
-            except OSError:
+            except OSError as error:
+                if error.errno in DISK_FAILURE_ERRNOS:
+                    raise
                 raise InvalidMedia("Invalid or incomplete image.") from None
         elif mime == "application/pdf":
             with path.open("rb") as file:
@@ -225,20 +229,25 @@ class MediaStorage:
 
     @contextmanager
     def temporary(self) -> Iterator[Path]:
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.require_private_root()
-        if self.max_storage_bytes:
-            # Serialize byte reservations across processes on the shared local filesystem.
-            with (self.root / ".quota-lock").open("a") as lock:
-                try:
-                    flock(lock, LOCK_EX | LOCK_NB)
-                except BlockingIOError:
-                    raise OSError("Private media storage is busy.") from None
+        try:
+            self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self.require_private_root()
+            if self.max_storage_bytes:
+                # Serialize byte reservations across processes on the shared local filesystem.
+                with (self.root / ".quota-lock").open("a") as lock:
+                    try:
+                        flock(lock, LOCK_EX | LOCK_NB)
+                    except BlockingIOError:
+                        raise BlockingIOError("Private media storage is busy.") from None
+                    with self._temporary() as path:
+                        yield path
+            else:
                 with self._temporary() as path:
                     yield path
-        else:
-            with self._temporary() as path:
-                yield path
+        except OSError as error:
+            if error.errno in DISK_FAILURE_ERRNOS:
+                record_storage_failure("media")
+            raise
 
     @contextmanager
     def _temporary(self) -> Iterator[Path]:

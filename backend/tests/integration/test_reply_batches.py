@@ -446,6 +446,29 @@ def test_cancel_skips_queued_items_without_model_calls(lab):
     assert not lab.run() and not lab.calls
 
 
+def test_critical_storage_pauses_new_batch_work_without_losing_approval(lab):
+    with lab.sessions.begin() as db:
+        lab.create(db, greeting=True)
+    preview = lab.preview()
+    with (
+        patch("app.reply_suggestions.batch_router.storage_is_critical", return_value=True),
+        patch("app.reply_suggestions.batch_worker.storage_is_critical", return_value=True),
+    ):
+        assert lab.client.post(f"{URL}/preview", json={"mode": "draft"}).status_code == 503
+        response = lab.client.post(f"{URL}/{preview['id']}/approve", json={"mode": "draft", "authorized": True})
+        assert response.status_code == 503
+        assert lab.status(preview)["status"] == "preview"
+    lab.approve(preview)
+    with patch("app.reply_suggestions.batch_worker.storage_is_critical", return_value=True):
+        assert not lab.run()
+        assert lab.status(preview)["conversations"][0]["status"] == "queued"
+        assert not lab.calls
+
+    assert lab.run()
+    assert lab.status(preview)["conversations"][0]["status"] == "prepared"
+    assert not lab.sends
+
+
 def test_dispatch_guard_rechecks_after_manual_reply(lab):
     with lab.sessions.begin() as db:
         conversation, _ = lab.create(db, phone=TARGET)

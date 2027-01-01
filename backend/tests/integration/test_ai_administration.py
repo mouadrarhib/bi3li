@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import httpx
@@ -22,9 +23,10 @@ from app.ai_admin.service import (
 )
 from app.auth.dependencies import get_auth_settings
 from app.auth.models import User, UserSession
-from app.auth.security import generate_session_token, hash_session_token
+from app.auth.security import generate_session_token, hash_password, hash_session_token
 from app.contacts.models import Contact
-from app.conversations.models import Conversation, Message as InboxMessage
+from app.conversations.models import Conversation
+from app.conversations.models import Message as InboxMessage
 from app.conversations.router import get_send_settings
 from app.core.config import AuthSettings, DeepSeekSettings, WhatsAppSettings
 from app.customer_intelligence.provider import (
@@ -36,6 +38,7 @@ from app.customer_intelligence.router import get_deepseek
 from app.customer_intelligence.schemas import Message
 from app.db.session import get_db, get_session_factory
 from app.main import app
+from app.operations.config import GIB
 from app.whatsapp.client import WhatsAppCloudClient
 from app.whatsapp.models import WhatsAppAccount
 from evaluation.transport import EvaluationTransport
@@ -91,6 +94,57 @@ def configure(sessions, daily, monthly):
         gate.enabled = True
         gate.daily_limit = daily
         gate.monthly_limit = monthly
+
+
+@pytest.mark.parametrize(("available", "state"), [(9 * GIB, "warning"), (GIB // 2, "critical")])
+def test_app_starts_and_keeps_login_and_inbox_open_at_low_space(ledger, monkeypatch, available, state):
+    owner_id, token = user_account(ledger, admin=True)
+    password = "Synthetic-local-password!"
+    with ledger.begin() as db:
+        user = db.get(User, owner_id)
+        user.hashed_password = hash_password(password)
+        user.email = email = f"{owner_id}@example.com"
+
+    for key, value in (
+        ("DEEPSEEK_ENABLED", "false"), ("GOWA_ENABLED", "false"),
+        ("META_WABA_ID", "disabled"), ("ASR_AUTO_TRANSCRIBE", "true"),
+    ):
+        monkeypatch.setenv(key, value)
+
+    def database():
+        with ledger() as db:
+            yield db
+
+    asr = MagicMock()
+    asr.__enter__.return_value.status = 200
+    isolated_url = ledger.kw["bind"].url
+    with (
+        patch.dict(app.dependency_overrides, {
+            get_db: database,
+            get_auth_settings: lambda: AuthSettings(_env_file=None, csrf_trusted_origins=[ORIGIN]),
+        }),
+        patch("app.commercial.worker.get_session_factory", return_value=ledger),
+        patch("app.transcription.notifications.DatabaseSettings",
+              return_value=SimpleNamespace(url=isolated_url.set(host=isolated_url.query["host"]))),
+        patch("app.notifications.push_service.get_vapid", return_value=None),
+        patch("app.operations.storage.disk_usage", return_value=SimpleNamespace(total=117 * GIB, free=available)),
+        patch("app.operations.service.urlopen", return_value=asr),
+        patch.object(httpx.HTTPTransport, "handle_request", side_effect=AssertionError("Unexpected network")),
+        TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN}) as client,
+    ):
+        assert client.get("/api/v1/health").status_code == 200
+        assert client.get("/api/v1/health/db").status_code == 200
+        login = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+        assert login.status_code == 200
+        assert login.json()["status"] == "mfa_setup_required"
+        client.cookies.set("bi3li_session", token)
+        assert client.get("/api/v1/conversations").status_code == 200
+        assert client.get("/api/v1/ai/availability").json() == {"available": False}
+        result = client.get("/api/v1/operations")
+        assert result.status_code == 200
+        checks = {row["name"]: row["state"] for row in result.json()["checks"]}
+        assert checks["Media filesystem"] == state
+        assert checks["ASR"] == "ok"
 
 
 def test_concurrent_daily_and_monthly_enforcement_with_account_override(ledger):
