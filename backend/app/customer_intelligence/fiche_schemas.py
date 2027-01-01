@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints, model_validator
 
+from app.customer_intelligence.outcomes import ProcessingOutcome
 from app.customer_intelligence.sales_schemas import SalesAssistance
 
 type FactValue = str | int | bool | list[str]
@@ -206,3 +207,4 @@ class ClientFiche(BaseModel):
     other_events: list[FicheEvent]
     history: list[FicheChange]
     sales: SalesAssistance | None = None
+    extraction_outcome: ProcessingOutcome | None = None

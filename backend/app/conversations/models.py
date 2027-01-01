@@ -15,6 +15,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.contacts.models import Contact
@@ -83,6 +84,16 @@ class Message(Base):
     status: Mapped[str] = mapped_column(String(32))
     message_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     provider_metadata: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
+
+    @hybrid_property
+    def is_historical(self) -> bool:
+        return (self.provider_metadata or {}).get("history_recovered") is True
+
+    @is_historical.inplace.expression
+    @classmethod
+    def _is_historical_expression(cls):
+        return cls.provider_metadata["history_recovered"].as_boolean().is_(True)
+
     automatic_send_id: Mapped[UUID | None] = mapped_column(
         ForeignKey(
             "automatic_send_activity.id", name="fk_messages_automatic_send_id", ondelete="SET NULL"

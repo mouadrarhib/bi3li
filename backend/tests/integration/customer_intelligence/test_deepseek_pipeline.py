@@ -463,6 +463,7 @@ async def test_upstream_failure_is_retryable_and_normal_response_is_private(anal
     error = await submit(mid, status=502)
     assert error == {"detail": AI_UNAVAILABLE} and not analysis.reopen().history()
     result = await submit(mid, evaluate=False)
-    assert set(result) == {"reused_receipt", "validation"}
+    assert set(result) == {"reused_receipt", "validation", "processing_outcome"}
+    assert result["processing_outcome"] == "succeeded"
     assert result["validation"]["accepted"]["city"] == analysis.reopen().state.city.key
     assert len(calls) == 2

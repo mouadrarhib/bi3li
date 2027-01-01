@@ -40,7 +40,7 @@ def customer_turn(
     message = lock_message(
         db, user_id=user_id, conversation_id=conversation_id, message_id=message_id
     )
-    if message.direction != "inbound":
+    if message.direction != "inbound" or message.is_historical:
         raise MessageUnavailable
     try:
         text = _message_text(db, message)
@@ -100,6 +100,7 @@ def _readable_turns(user_id: UUID, conversation_id: UUID, turn: CustomerTurn) ->
             Message.user_id == user_id,
             Message.conversation_id == conversation_id,
             _before(turn),
+            ~Message.is_historical,
             or_(Message.direction == "inbound", Message.status.in_(SENT_STATUSES)),
             func.btrim(content) != "",
         )
@@ -159,6 +160,7 @@ def _sent_vehicle_context(
             link.user_id == user_id,
             link.conversation_id == conversation_id,
             Message.direction == "outbound",
+            ~Message.is_historical,
             Message.status.in_(SENT_STATUSES),
             _before(turn),
         )

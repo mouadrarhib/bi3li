@@ -7,6 +7,7 @@ from app.auth.queries import get_user_by_email
 from app.contacts.queries import upsert_whatsapp_contact
 from app.conversations.models import Message, MessageAttachment
 from app.conversations.queries import (
+    CUSTOMER_SERVICE_WINDOW,
     find_reply_target,
     get_or_create_conversation,
     insert_incoming_message,
@@ -175,11 +176,17 @@ def process_status_batches(db: Session, batches: list[tuple[str, IncomingBatch]]
                 apply_delivery_status(db, account, event, events=events)
 
 
+def is_late_webhook(timestamp: datetime) -> bool:
+    # A previously unseen replay outside the customer service window is inbox history.
+    return timestamp <= datetime.now(UTC) - CUSTOMER_SERVICE_WINDOW
+
+
 def persist_incoming_message(
     db: Session, account: WhatsAppAccount, event: WebhookMessage | NormalizedInbound,
     profile_name: str | None, *, contact_id: UUID | None = None, recovered: bool = False,
     transport_metadata: dict[str, object] | None = None,
 ) -> tuple[UUID, UUID, bool]:
+    recovered = recovered or is_late_webhook(event.timestamp)
     user_id = account.user_id
     if contact_id is None:
         contact_id = upsert_whatsapp_contact(

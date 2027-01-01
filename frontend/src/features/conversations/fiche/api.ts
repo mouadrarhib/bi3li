@@ -69,6 +69,7 @@ export type Fiche = {
   quotations: Quotation[]; follow_up: FicheEvent[]; follow_up_fields: FicheField[];
   unanswered_questions: FicheEvent[]; other_events: FicheEvent[]; history: Change[];
   sales?: SalesAssistance | null;
+  extraction_outcome?: "succeeded" | "partial_success" | "failed" | null;
 };
 export type History = { revision: number; current: FicheField; history: Change[] };
 export type Edit = { expected_revision: number; reason?: string } & (
@@ -177,6 +178,8 @@ function isFiche(value: unknown): value is Fiche {
     && all(value.qualification, event) && all(value.sales_progress, event) && all(value.quotations, quotation)
     && all(value.follow_up, event) && all(value.follow_up_fields, field) && all(value.unanswered_questions, event)
     && all(value.other_events, event) && all(value.history, change)
+    && (value.extraction_outcome == null || value.extraction_outcome === "succeeded"
+      || value.extraction_outcome === "partial_success" || value.extraction_outcome === "failed")
     && (value.sales === undefined || nullable(value.sales, sales));
 }
 

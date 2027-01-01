@@ -9,6 +9,7 @@ from app.ai_admin.schemas import (
     Account,
     AdminSnapshot,
     BudgetStatus,
+    ExtractionIncident,
     Price,
     UsageBucket,
     UsageTotals,
@@ -16,6 +17,8 @@ from app.ai_admin.schemas import (
 from app.ai_admin.service import RESERVATION_AGE, periods
 from app.auth.models import User
 from app.core.config import DeepSeekSettings
+from app.customer_intelligence.models import IntelligenceEntry
+from app.customer_intelligence.outcomes import processing_outcome
 
 
 def budget(limit: int | None, booked: int) -> BudgetStatus:
@@ -90,6 +93,15 @@ def snapshot(db: Session, settings: DeepSeekSettings | None) -> AdminSnapshot:
     latency = db.scalar(select(func.avg(AIAttempt.latency_ms)))
     year = month.year if month.month == 12 else month.year - 1
     first_month = month.replace(year=year, month=month.month % 12 + 1)
+    incidents = db.execute(
+        select(
+            IntelligenceEntry.created_at, IntelligenceEntry.conversation_id,
+            IntelligenceEntry.message_id, IntelligenceEntry.operation_count, IntelligenceEntry.issues,
+        )
+        .where(IntelligenceEntry.message_id.is_not(None), func.cardinality(IntelligenceEntry.issues) > 0)
+        .order_by(IntelligenceEntry.created_at.desc(), IntelligenceEntry.position.desc())
+        .limit(20)
+    )
     return AdminSnapshot(
         enabled=gate.enabled, provider_enabled=bool(settings and settings.enabled),
         provider_model=model, price=Price.model_validate(price) if price else None,
@@ -98,5 +110,12 @@ def snapshot(db: Session, settings: DeepSeekSettings | None) -> AdminSnapshot:
         accounts=accounts, features=[UsageBucket.model_validate(row) for row in featured],
         daily=_history(db, "day", day - timedelta(days=29)), monthly=_history(db, "month", first_month),
         outcomes=dict(db.execute(select(outcomes, func.count()).group_by(outcomes)).all()),
+        extraction_incidents=[
+            ExtractionIncident(
+                occurred_at=created, conversation_id=conversation, message_id=message,
+                outcome=processing_outcome(issues, count), issue_codes=issues,
+            )
+            for created, conversation, message, count, issues in incidents
+        ],
         mean_latency_ms=round(latency) if latency is not None else None,
     )

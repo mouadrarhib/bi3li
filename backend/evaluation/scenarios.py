@@ -91,7 +91,7 @@ REGRESSION = (
             ("conflict", "human_review"),
             ("mixed-contract", "human_review"),
             ("malformed", "human_review"),
-            ("legacy", "evidence_unresolved"),
+            ("legacy", "failed"),
             ("stale", "queued"),
             ("stop", "stopped"),
             ("partial", "failed"),

@@ -153,7 +153,7 @@ def _unanswered(user_id: UUID, conversation_id: UUID) -> tuple[ColumnElement[boo
         Message.user_id == user_id,
         Message.conversation_id == conversation_id,
         Message.direction == "inbound",
-        Message.provider_metadata["history_recovered"].as_boolean().is_not(True),
+        ~Message.is_historical,
         ~answered_on_phone,
         or_(
             ~exists(last_outbound),

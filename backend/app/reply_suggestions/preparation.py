@@ -192,16 +192,13 @@ def process_next_preparation(
                 return True
             with background_ai(claim.queued_at):
                 analysis = analyze_message(intelligence, message_id, provider)
-            if started is not None and analysis.validation.issues:
-                logger.info(
-                    "extraction_review source_message_id=%s reused_receipt=%s issue_codes=%s",
-                    message_id, analysis.reused_receipt, ",".join(analysis.validation.issues),
-                )
             if started is not None:
                 with sessions.begin() as db:
                     refused = intelligence.message_permission(db) is False
                 if refused:
                     record_withdrawal(sessions, **owner)
+            if analysis.processing_outcome != "succeeded":
+                raise ExtractionError("Client fiche extraction needs review.")
         if not _renew(sessions, claim):
             return True
         with background_ai(claim.queued_at):

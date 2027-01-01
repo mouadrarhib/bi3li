@@ -19,6 +19,11 @@ def enqueue_intelligence(
     db: Session, *, user_id: UUID, conversation_id: UUID, message_id: UUID,
     transcript: str | None = None,
 ) -> None:
+    if not db.scalar(select(Message.id).where(
+        Message.id == message_id, Message.user_id == user_id,
+        Message.conversation_id == conversation_id, ~Message.is_historical,
+    )):
+        return
     fingerprint = sha256(transcript.encode()).hexdigest() if transcript is not None else None
     statement = insert(IntelligenceJob).values(
         message_id=message_id, user_id=user_id, conversation_id=conversation_id,
@@ -80,9 +85,9 @@ def lock_intelligence_claim(db: Session, message_id: UUID, token: UUID) -> Intel
     )
 
 
-def has_job_receipt(db: Session, job: IntelligenceJob) -> bool:
-    source = db.scalar(
-        select(IntelligenceEntry.source_text)
+def job_receipt(db: Session, job: IntelligenceJob) -> IntelligenceEntry | None:
+    receipt = db.scalar(
+        select(IntelligenceEntry)
         .where(
             IntelligenceEntry.user_id == job.user_id,
             IntelligenceEntry.conversation_id == job.conversation_id,
@@ -94,6 +99,9 @@ def has_job_receipt(db: Session, job: IntelligenceJob) -> bool:
         .order_by(IntelligenceEntry.position.desc())
         .limit(1)
     )
-    return source is not None and (
-        job.transcript_hash is None or sha256(source.encode()).hexdigest() == job.transcript_hash
-    )
+    if receipt is None or receipt.source_text is None or (
+        job.transcript_hash is not None
+        and sha256(receipt.source_text.encode()).hexdigest() != job.transcript_hash
+    ):
+        return None
+    return receipt

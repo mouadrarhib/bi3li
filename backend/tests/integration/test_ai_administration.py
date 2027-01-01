@@ -24,7 +24,7 @@ from app.auth.dependencies import get_auth_settings
 from app.auth.models import User, UserSession
 from app.auth.security import generate_session_token, hash_session_token
 from app.contacts.models import Contact
-from app.conversations.models import Conversation
+from app.conversations.models import Conversation, Message as InboxMessage
 from app.conversations.router import get_send_settings
 from app.core.config import AuthSettings, DeepSeekSettings, WhatsAppSettings
 from app.customer_intelligence.provider import (
@@ -32,6 +32,7 @@ from app.customer_intelligence.provider import (
     DeepSeekExtractor,
     TransientExtractionError,
 )
+from app.customer_intelligence.router import get_deepseek
 from app.customer_intelligence.schemas import Message
 from app.db.session import get_db, get_session_factory
 from app.main import app
@@ -263,6 +264,59 @@ def test_platform_admin_permissions_and_private_manual_fallback(ledger):
                            json={"content": "Bonjour, je vérifie."}).status_code == 201
         assert len(sent) == 1 and sent[0].url.path.endswith("/456/messages")
     provider.assert_not_called()
+
+
+def test_authorized_history_rejection_is_private_and_charged_once(ledger):
+    box = inbox_factory(ledger)()
+    _, admin = user_account(ledger, owner_id=box.user_id, admin=True)
+    _, stale = user_account(ledger, owner_id=box.user_id, admin=True, recent=False)
+    _, seller = user_account(ledger)
+    message_id = box.stage(Message(
+        source_message_id="history", source_part="text", revision=1, speaker="customer",
+        text="Private synthetic conversation",
+    ))
+    with ledger.begin() as db:
+        db.get(InboxMessage, message_id).provider_metadata = {"history_recovered": True}
+    configure(ledger, 1_000_000_000, 1_000_000_000)
+
+    def respond(_request):
+        return httpx.Response(200, json={
+            "choices": [{"finish_reason": "stop", "message": {"content": "{"}}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 2,
+                      "prompt_cache_hit_tokens": 10, "prompt_cache_miss_tokens": 90},
+        })
+
+    def database():
+        with ledger() as db:
+            yield db
+
+    path = f"/api/v1/conversations/{box.conversation_id}/messages/{message_id}/analyze"
+
+    def client(token):
+        return TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN},
+                          cookies={"bi3li_session": token})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        provider = DeepSeekExtractor(http, model=MODEL, accounting=Accounting(ledger))
+        with patch.dict(app.dependency_overrides, {
+            get_db: database, get_session_factory: lambda: ledger, get_deepseek: lambda: provider,
+            get_auth_settings: lambda: AuthSettings(_env_file=None, csrf_trusted_origins=[ORIGIN]),
+        }), client(admin) as authorized, client(stale) as expired, client(seller) as salesperson:
+            assert expired.post(path, params={"historical": True}).status_code == 403
+            assert salesperson.post(path, params={"historical": True}).status_code == 403
+            assert authorized.post(path).status_code == 404
+            for reused in (False, True):
+                result = authorized.post(path, params={"historical": True}).raise_for_status().json()
+                assert result["reused_receipt"] is reused and result["processing_outcome"] == "failed"
+            report = authorized.get(ADMIN).raise_for_status().json()
+            incident = next(row for row in report["extraction_incidents"] if row["message_id"] == str(message_id))
+            assert incident["issue_codes"] == ["invalid_json"] and incident["outcome"] == "failed"
+            assert "Private synthetic conversation" not in str(report)
+            assert salesperson.get(ADMIN).status_code == 403
+        with ledger() as db:
+            attempt = db.scalars(select(AIAttempt)).one()
+            assert attempt.outcome == "completed"
+            assert attempt.estimated_cost == attempt.booked == RATES.estimate(Usage(100, 2, 10))
 
 
 def test_evaluation_transport_uses_configured_admin_and_budget(ledger):

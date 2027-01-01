@@ -20,6 +20,10 @@ const summary = {
   features: [{ label: "resource_recommendation", ...usage }],
   daily: [{ label: "2026-12-30", ...usage }], monthly: [{ label: "2026-12-01", ...usage }],
   outcomes: { completed: 20, http_error: 4 }, mean_latency_ms: 360,
+  extraction_incidents: [{
+    occurred_at: "2026-12-30T14:00:00Z", conversation_id: id, message_id: id,
+    outcome: "partial_success", issue_codes: ["items[0]:invalid_reference"],
+  }],
 };
 let server, browser, origin;
 
@@ -63,6 +67,8 @@ for (const width of [360, 390, 430, 768, 1440]) {
     await page.getByText("Leave a limit blank to apply only the platform budget.").waitFor();
     await page.getByLabel("Period").selectOption("monthly");
     await page.getByText("2026-12-01", { exact: true }).waitFor();
+    await page.getByText(/^partial success ·/).click();
+    await page.getByText("items[0]:invalid_reference", { exact: true }).waitFor();
     const overflow = await page.locator("main").evaluate((element) =>
       element.scrollWidth - element.clientWidth);
     assert.ok(overflow <= 1, `horizontal overflow: ${overflow}px`);

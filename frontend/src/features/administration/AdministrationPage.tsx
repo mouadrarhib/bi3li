@@ -215,6 +215,27 @@ export function AdministrationPage() {
             </section>
           </div>
 
+          <section className="admin-pane" aria-labelledby="ai-extraction">
+            <h2 id="ai-extraction">Extraction processing</h2>
+            <Card className="admin-card">
+              {data.extractionIncidents.length === 0 ? <p>No extraction issues recorded.</p> : <>
+                <p>Review the source in Client Fiche. Rejected operations were not applied.</p>
+                <ul className="admin-list">
+                  {data.extractionIncidents.map((incident, index) => (
+                    <li key={`${incident.messageId}-${index}`}>
+                      <details>
+                        <summary>{label(incident.outcome)} · {new Date(incident.occurredAt).toLocaleString()}</summary>
+                        <p>Conversation: {incident.conversationId}</p>
+                        <p>Message: {incident.messageId}</p>
+                        <p>{incident.issueCodes.join(", ")}</p>
+                      </details>
+                    </li>
+                  ))}
+                </ul>
+              </>}
+            </Card>
+          </section>
+
           <section className="admin-pane" aria-labelledby="ai-accounts">
             <h2 id="ai-accounts">Account consumption</h2>
             <Card className="admin-card">

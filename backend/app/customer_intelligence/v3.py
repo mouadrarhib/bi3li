@@ -243,8 +243,9 @@ def adapt(raw: str, source: Snapshot) -> Compilation:
                 compiled = compiler.compile(
                     f"n{i + 1}", claim.model_dump(mode="json", exclude_none=True)
                 )
-            except (KeyError, ValueError):
-                issues.append(f"items[{i}]:invalid_v3_item")
+            except (KeyError, ValueError) as error:
+                code = "invalid_reference" if isinstance(error, KeyError) else "invalid_v3_item"
+                issues.append(f"items[{i}]:{code}")
                 origins.append(())
                 continue
             operations.extend(compiled)
@@ -260,5 +261,7 @@ def adapt(raw: str, source: Snapshot) -> Compilation:
         if issues:
             proposals = replace(proposals, issues=tuple(issues) + proposals.issues)
         return Compilation(proposals, tuple(origins), None if proposals.issues else wire)
+    except json.JSONDecodeError:
+        return Compilation(Proposals(issues=("invalid_json",)))
     except (ValueError, RecursionError):
         return invalid

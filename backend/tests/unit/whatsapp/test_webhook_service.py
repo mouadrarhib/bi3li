@@ -13,19 +13,20 @@ def test_processes_all_associated_batches_and_rolls_back_duplicates():
     account = WhatsAppAccount(id=uuid4(), user_id=uuid4())
     db = MagicMock(spec=Session)
     contact_id, conversation_id, parent_id, reply_id = (uuid4() for _ in range(4))
+    timestamp = int(datetime.now(UTC).timestamp())
     text = {
         "id": "wamid.parent",
         "type": "text",
         "text": {"body": "example"},
         "from": "12025550100",
-        "timestamp": "1700000000",
+        "timestamp": str(timestamp - 1),
     }
     reply = {
         "id": "wamid.reply",
         "type": "document",
         "context": {"id": "wamid.parent"},
         "from": "12025550100",
-        "timestamp": "1700000001",
+        "timestamp": str(timestamp),
         "document": {
             "id": "123",
             "mime_type": "application/pdf",
@@ -119,7 +120,7 @@ def test_processes_all_associated_batches_and_rolls_back_duplicates():
             conversation_id=conversation_id,
             timestamp=datetime.fromtimestamp(seconds, UTC),
         )
-        for seconds in (1700000000, 1700000001)
+        for seconds in (timestamp - 1, timestamp)
     ]
     db.begin.assert_called_once_with()
     db.begin.return_value.__exit__.assert_called_once_with(None, None, None)

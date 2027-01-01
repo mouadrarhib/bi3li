@@ -351,6 +351,10 @@ export function ClientFichePanel({ conversationId, refreshKey, onError, onSource
       <Button variant="quiet" onClick={reload}>Réessayer</Button>
     </Alert>}
     {data && <>
+      {data.extraction_outcome === "failed" &&
+        <Alert>L’analyse IA n’a pas abouti. Vérifiez le message avant de répondre.</Alert>}
+      {data.extraction_outcome === "partial_success" &&
+        <Alert>L’analyse IA est partielle. Vérifiez les informations de la fiche avant de répondre.</Alert>}
       {actionTarget && !target && <Alert>Cet élément n’est plus disponible dans la fiche.</Alert>}
       <div key={targetId} ref={targetId ? scrollToAction : undefined}>
         <FicheContent data={data} conversationId={conversationId}

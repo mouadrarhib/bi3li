@@ -159,7 +159,7 @@ def download_next(
                 and attachment.media_type == "audio"
                 and isinstance(metadata, dict)
                 and metadata.get("voice") is True
-                and not (message.provider_metadata or {}).get("history_recovered")
+                and not message.is_historical
             ):
                 enqueue_transcription(db, attachment)
         attachment.download_after = None

@@ -3,15 +3,17 @@ from datetime import datetime, timedelta
 from logging import getLogger
 from uuid import UUID, uuid4
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.ai_admin.service import background_ai
+from app.conversations.models import Message
 from app.customer_intelligence.job_queries import (
-    has_job_receipt,
+    job_receipt,
     lock_due_intelligence,
     lock_intelligence_claim,
 )
+from app.customer_intelligence.outcomes import processing_outcome
 from app.customer_intelligence.persistence import AnalysisBusy, PersistentConversationAnalysis
 from app.customer_intelligence.pipeline import analyze_message
 from app.customer_intelligence.provider import (
@@ -41,9 +43,17 @@ def process_next_intelligence(
         job = lock_due_intelligence(db)
         if job is None:
             return False
+        if db.scalar(select(Message.is_historical).where(Message.id == job.message_id)):
+            job.available_at = job.claim_token = job.last_error = None
+            return True
         if job.attempts >= MAX_ATTEMPTS:
             job.available_at = job.claim_token = None
-            job.last_error = None if has_job_receipt(db, job) else "interrupted"
+            receipt = job_receipt(db, job)
+            if receipt is None:
+                job.last_error = "interrupted"
+            else:
+                outcome = processing_outcome(receipt.issues, receipt.operation_count)
+                job.last_error = None if outcome == "succeeded" else outcome
             return True
         token = uuid4()
         claim = Claim(job.user_id, job.conversation_id, job.message_id, token, job.queued_at)
@@ -59,7 +69,9 @@ def process_next_intelligence(
     retry = False
     try:
         with background_ai(claim.queued_at):
-            analyze_message(store, claim.message_id, provider)
+            result = analyze_message(store, claim.message_id, provider)
+            if result.processing_outcome != "succeeded":
+                failure = result.processing_outcome
     except AnalysisBusy:
         busy = True
     except (ExtractionError, LookupError, ValueError, OSError) as exc:

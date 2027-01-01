@@ -64,6 +64,7 @@ from app.whatsapp.schemas import (
 from app.whatsapp.service import (
     DuplicateIncomingMessage,
     WhatsAppAssociationError,
+    is_late_webhook,
     persist_incoming_message,
 )
 
@@ -416,6 +417,7 @@ def apply_gowa_event(
     ):
         return False
     raw = payload.id
+    recovered = recovered or is_late_webhook(event.timestamp)
     possible_ids = {provider_message_id(account.id, alias, raw) for alias in identities.aliases}
     if _erased(db, account, possible_ids | {gowa_erasure_reference(raw)}):
         return False

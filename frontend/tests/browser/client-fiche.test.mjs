@@ -813,6 +813,8 @@ for (const width of [360, 390, 430, 768, 1440]) {
     test(`fiche fits ${width}px in ${theme} theme and preserves the conversation draft`, async (t) => {
       const { page, dialog, open, forbidden, records } = await inbox(t, { width, theme });
       addSales(records.get(first));
+      const failed = theme === "light";
+      records.get(first).extraction_outcome = failed ? "failed" : "partial_success";
       const draft = page.locator("#inbox-draft");
       await draft.fill("Je prépare votre devis.");
       const before = await page.locator(".inbox-chat").boundingBox();
@@ -821,6 +823,7 @@ for (const width of [360, 390, 430, 768, 1440]) {
       await dialog.getByRole("tab", { name: "Ressources" }).click();
       await dialog.getByRole("textbox", { name: "Search resources" }).or(dialog.getByRole("searchbox")).waitFor();
       await dialog.getByRole("tab", { name: "Fiche client" }).click();
+      await dialog.getByText(failed ? /L’analyse IA n’a pas abouti/ : /L’analyse IA est partielle/).waitFor();
       await section(dialog, "Résumé client").locator("summary").first().click();
       await section(dialog, "Actions et relances").locator("summary").first().click();
       await dialog.getByRole("button", { name: "Ajouter une action" }).click();

@@ -19,6 +19,8 @@ from app.customer_intelligence.schemas import Identifier, Message
 from app.customer_intelligence.state import CustomerState, ManualCity, admit, project
 from app.resource_library.schemas import CatalogVehicle
 
+REVISION_NOT_APPLIED = "revision_not_applied"
+
 
 class ConversationAnalysis:
     """Project verified inbox sources chronologically; offline callers supply conversation order."""
@@ -81,12 +83,16 @@ class ConversationAnalysis:
         raw: str | Proposals,
         *,
         catalog: Mapping[UUID, CatalogVehicle] | None = None,
+        preserve_failed_revision: bool = False,
     ) -> Review:
         """Apply an untrusted completion through exactly the same boundary as live extraction."""
         if previous := self._previous(message):
             return previous
         proposals = parse_output(raw, message) if isinstance(raw, str) else raw
-        return self._accept(message, validate_catalog_resolutions(proposals, catalog or {}))
+        return self._accept(
+            message, validate_catalog_resolutions(proposals, catalog or {}),
+            preserve_failed_revision=preserve_failed_revision,
+        )
 
     def _time(self, record: Message | Review | ManualCity) -> tuple[datetime, int, str]:
         if isinstance(record, ManualCity):
@@ -118,6 +124,7 @@ class ConversationAnalysis:
         """Keep original receipts for retries, but only replay the latest eligible sources."""
         self.failed_delivery_ids = failed_delivery_ids
         timeline: list[Review | ManualCity] = []
+        effective: dict[tuple[str, str], Review] = {}
         for record in history:
             if isinstance(record, ManualCity):
                 timeline.append(record)
@@ -125,9 +132,11 @@ class ConversationAnalysis:
             if self._previous(record.message) is not None:
                 raise ValueError("Duplicate stored delivery.")
             self._receipts[record.message.key] = record
+            if REVISION_NOT_APPLIED not in record.issues:
+                effective[record.message.key] = record
         timeline.extend(
             r
-            for r in self._receipts.values()
+            for r in effective.values()
             if self._inbox[r.message.source_message_id].message_id not in failed_delivery_ids
         )
         self._replay(
@@ -181,7 +190,9 @@ class ConversationAnalysis:
             )
         return result
 
-    def _accept(self, message: Message, output: Proposals) -> Review:
+    def _accept(
+        self, message: Message, output: Proposals, *, preserve_failed_revision: bool = False,
+    ) -> Review:
         index = self._index(message)
         replacing = message.key in self._positions
         records = self._records[:index]
@@ -196,6 +207,14 @@ class ConversationAnalysis:
             current=current,
             classify_automatic_review=True,
         )
+        if preserve_failed_revision and replacing and result.issues and self._records[index].operations:
+            # A failed transcript revision must not silently retract accepted facts.
+            result = replace(
+                result, operations=(), issues=(*result.issues, REVISION_NOT_APPLIED),
+                automatic_review_safe=False,
+            )
+            self._receipts[message.key] = result
+            return deepcopy(result)
         self._receipts[message.key] = result
         records.append(result)
         suffix_start = index + 1 if replacing else index
@@ -215,7 +234,6 @@ class ConversationAnalysis:
             if isinstance(later, ManualCity):
                 records.append(later)
                 continue
-            later = self._receipts[later.message.key]
             if reuse_verified_bindings and not later.operations:
                 # Still retain the message and its revision as context for later reviews.
                 # An empty committed receipt has no transitions or orphan declarations to check.

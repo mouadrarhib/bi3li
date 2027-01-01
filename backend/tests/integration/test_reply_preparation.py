@@ -1,7 +1,9 @@
 import json
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from threading import Event
 from unittest.mock import Mock
 from uuid import uuid4
@@ -23,6 +25,8 @@ from app.customer_intelligence.fiche import edit_field, read_fiche
 from app.customer_intelligence.fiche_schemas import EditFicheField
 from app.customer_intelligence.jobs import MAX_ATTEMPTS, process_next_intelligence
 from app.customer_intelligence.models import IntelligenceJob
+from app.customer_intelligence.persistence import PersistentConversationAnalysis
+from app.customer_intelligence.pipeline import analyze_message
 from app.customer_intelligence.provider import PROMPT, DeepSeekExtractor
 from app.customer_intelligence.queries import FICHE_CHANNEL, notify_fiche
 from app.reply_suggestions.models import ReplyPreparation
@@ -112,7 +116,7 @@ def incoming(index, *, voice=False):
     return {
         "id": uuid4().hex,
         "from": "212600000001",
-        "timestamp": str(1700000000 + index),
+        "timestamp": str(int((datetime.now(UTC) - timedelta(hours=1)).timestamp()) + index),
         **(
             {"type": "audio", "audio": {"id": "123", "voice": True, "mime_type": "audio/ogg"}}
             if voice
@@ -187,7 +191,7 @@ def dossier_ai():
             items = extract(content)
             if items is None:
                 return httpx.Response(503)
-            result = {"v": 3, "items": items}
+            result = items if isinstance(items, str) else json.dumps({"v": 3, "items": items})
         else:
             assert system["content"] == SUGGEST_REPLY
             calls.append(("reply", context["customer_message"]["text"]))
@@ -195,8 +199,9 @@ def dossier_ai():
                 "kind": "follow_up", "language": "fr", "draft": "Bien reçu.",
                 "approved_text_id": None, "supporting_resource_ids": [],
             }
+            result = json.dumps(result)
         return httpx.Response(200, json={
-            "choices": [{"finish_reason": "stop", "message": {"content": json.dumps(result)}}],
+            "choices": [{"finish_reason": "stop", "message": {"content": result}}],
         })
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
@@ -218,6 +223,73 @@ def city_observation(text):
         "type": "fact", "field": "city", "value": text, "q": text,
         "by": "customer", "mode": "asserted", "p": 0.97,
     }]
+
+
+@pytest.mark.parametrize(
+    ("output", "outcome"),
+    [
+        ("{", "failed"),
+        ([{**city_observation("Message 1")[0], "correct": "f999"}], "failed"),
+        ([*city_observation("Message 1"), {"type": "unknown"}], "partial_success"),
+    ],
+)
+def test_rejected_extraction_is_terminal_and_reused_without_reply(
+    sessions, inbox_factory, dossier_ai, output, outcome,
+):
+    inbox = inbox_factory()
+    conversation_id = inbox.incoming(incoming(1))
+    owner = {"user_id": inbox.user.id, "conversation_id": conversation_id}
+    provider, calls, extract = dossier_ai
+    extract.return_value = output
+    mark_dossier_due(sessions, inbox.user.id)
+    assert process_next_intelligence(sessions, provider)
+    inbox.ready_at_past(conversation_id)
+    assert process_next_preparation(sessions, provider, Mock(spec=MediaStorage), {}, auto_transcribe=True)
+
+    assert read_fiche(sessions, **owner).extraction_outcome == outcome
+    assert calls == [("extract", "Message 1")]
+    with sessions() as db:
+        job = db.scalar(select(IntelligenceJob).where(IntelligenceJob.user_id == inbox.user.id))
+        assert (job.last_error, job.available_at, job.attempts) == (outcome, None, 1)
+        assert db.get(ReplyPreparation, (inbox.user.id, conversation_id)).status == "failed"
+        assert not db.scalar(select(Message.id).where(Message.direction == "outbound"))
+
+
+def test_late_meta_voice_replay_and_manual_transcript_require_explicit_extraction(
+    sessions, inbox_factory, dossier_ai,
+):
+    inbox = inbox_factory()
+    voice = incoming(1, voice=True)
+    voice["timestamp"] = str(int((datetime.now(UTC) - timedelta(days=2)).timestamp()))
+    conversation_id = inbox.incoming(voice, voice)
+    owner = {"user_id": inbox.user.id, "conversation_id": conversation_id}
+    provider, calls, extract = dossier_ai
+    extract.side_effect = city_observation
+    with sessions.begin() as db:
+        message = db.scalars(select(Message).where(Message.user_id == inbox.user.id)).one()
+        attachment_id = db.scalar(select(MessageAttachment.id).where(MessageAttachment.message_id == message.id))
+        message_id = message.id
+        assert message.is_historical
+        save_manual_transcript(
+            db, user_id=inbox.user.id, attachment_id=attachment_id,
+            result=TranscriptionResult(text="Fès", language="fr", processing_duration_seconds=1),
+        )
+    assert not process_next_intelligence(sessions, provider)
+    with sessions.begin() as db:
+        # A pre-patch worker could already have queued this recovered transcript.
+        db.add(IntelligenceJob(message_id=message_id, **owner, available_at=func.clock_timestamp()))
+    assert process_next_intelligence(sessions, provider)
+    store = PersistentConversationAnalysis(sessions, **owner)
+    with pytest.raises(LookupError):
+        analyze_message(store, message_id, provider)
+    assert not calls
+    assert analyze_message(store, message_id, provider, intent="authorized_history").processing_outcome == "succeeded"
+    assert analyze_message(store, message_id, provider, intent="authorized_history").reused_receipt
+    assert calls == [("extract", "Fès")]
+    with sessions() as db:
+        legacy_job = db.get(IntelligenceJob, message_id)
+        assert legacy_job.available_at is None and legacy_job.attempts == 0
+        assert db.get(ReplyPreparation, (inbox.user.id, conversation_id)) is None
 
 
 def test_dossier_processes_duplicate_deliveries_once_after_a_manual_reply(
@@ -360,6 +432,21 @@ def test_completed_and_revised_manual_voice_preserve_manual_override(
     assert any(change.fact.value == "Fès" and change.status == "historical"
                for change in reloaded.history if change.fact)
     assert calls == [("extract", "Fès"), ("extract", "Salé")]
+
+    extract.side_effect = None
+    extract.return_value = "{"
+    complete("Casablanca")
+    mark_dossier_due(sessions, inbox.user.id)
+    assert process_next_intelligence(sessions, provider)
+    engine = sessions.kw["bind"]
+    # This fixture owns a private Unix-socket cluster; restart with its saved listen options.
+    data = Path(engine.url.query["host"]) / "data"
+    subprocess.run(["pg_ctl", "-D", data, "-w", "-m", "fast", "restart"], check=True)
+    restarted = read_fiche(sessionmaker(bind=engine), **owner)
+    city = next(field for field in restarted.profile if field.field == "city")
+    assert city.value == "Rabat" and city.intelligence.value == "Salé"
+    assert restarted.extraction_outcome == "failed"
+    assert calls[-1] == ("extract", "Casablanca")
 
 
 def test_failed_and_interrupted_dossier_jobs_recover_without_reextracting_clean_receipts(

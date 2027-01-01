@@ -117,7 +117,7 @@ def source_is_current(
             Message.user_id == user_id,
             Message.conversation_id == conversation_id,
             Message.direction == "inbound",
-            Message.provider_metadata["history_recovered"].as_boolean().is_not(True),
+            ~Message.is_historical,
             Message.created_at >= started,
             Message.message_timestamp >= func.date_trunc("second", started),
         )
@@ -186,7 +186,7 @@ def reviewed_since_inbound(
     latest_review_safe = (
         select(
             and_(
-                func.coalesce(receipt.automatic_review_safe, func.cardinality(receipt.issues) == 0),
+                func.cardinality(receipt.issues) == 0,
                 receipt.source_text == source_text,
             )
         )

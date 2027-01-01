@@ -76,6 +76,7 @@ def schedule_completed_transcript(db: Session, job: MessageTranscription) -> Non
             Message.user_id == job.user_id,
             Message.id == job.message_id,
             Message.direction == "inbound",
+            ~Message.is_historical,
         )
     )
     if conversation_id is not None and analyzable_text(job.transcription_text):

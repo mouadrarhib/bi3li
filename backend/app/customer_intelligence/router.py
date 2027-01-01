@@ -2,16 +2,21 @@ from collections.abc import Iterator
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Response
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Path, Response
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.ai_admin.service import AI_UNAVAILABLE
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import (
+    SESSION_COOKIE,
+    get_auth_settings,
+    get_current_user,
+    require_platform_admin,
+)
 from app.auth.schemas import UserProfile
 from app.core.admission import limit_expensive
-from app.core.config import DeepSeekSettings
+from app.core.config import AuthSettings, DeepSeekSettings
 from app.customer_intelligence.fiche import (
     edit_field,
     read_fiche,
@@ -137,6 +142,18 @@ def require_evaluation_role(
         raise HTTPException(403, "Administrator access required", headers=NO_STORE)
 
 
+def authorize_history_extraction(
+    auth: Annotated[AuthSettings, Depends(get_auth_settings)],
+    sessions: Annotated[sessionmaker[Session], Depends(get_session_factory)],
+    historical: bool = False,
+    token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
+) -> bool:
+    if historical:
+        with sessions.begin() as db:
+            require_platform_admin(db, auth, token, recent=True)
+    return historical
+
+
 @router.post(
     "/{conversation_id}/messages/{message_id}/analyze",
     response_model_exclude_none=True,
@@ -147,6 +164,7 @@ def analyze_inbox_message(
     message_id: UUID,
     response: Response,
     user: Annotated[UserProfile, Depends(get_current_user)],
+    historical: Annotated[bool, Depends(authorize_history_extraction)],
     provider: Annotated[DeepSeekExtractor, Depends(get_deepseek)],
     sessions: Annotated[sessionmaker[Session], Depends(get_session_factory)],
     evaluate: bool = False,
@@ -156,7 +174,10 @@ def analyze_inbox_message(
     )
     response.headers.update(NO_STORE)
     try:
-        return analyze_message(store, message_id, provider, evaluate=evaluate)
+        return analyze_message(
+            store, message_id, provider, evaluate=evaluate,
+            intent="authorized_history" if historical else "current",
+        )
     except AnalysisBusy:
         raise HTTPException(409, "Conversation extraction is in progress", headers=NO_STORE) from None
     except LookupError:

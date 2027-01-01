@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.customer_intelligence.outcomes import ProcessingOutcome
+
 type Money = Annotated[int, Field(strict=True, ge=0, le=1_000_000_000_000_000)]
 type Rate = Annotated[int, Field(strict=True, ge=0, le=10_000_000)]
 
@@ -79,6 +81,14 @@ class UsageBucket(UsageTotals):
     label: str
 
 
+class ExtractionIncident(BaseModel):
+    occurred_at: datetime
+    conversation_id: UUID
+    message_id: UUID
+    outcome: ProcessingOutcome
+    issue_codes: list[str]
+
+
 class AdminSnapshot(BaseModel):
     enabled: bool
     provider_model: str | None
@@ -92,4 +102,5 @@ class AdminSnapshot(BaseModel):
     daily: list[UsageBucket]
     monthly: list[UsageBucket]
     outcomes: dict[str, int]
+    extraction_incidents: list[ExtractionIncident]
     mean_latency_ms: int | None

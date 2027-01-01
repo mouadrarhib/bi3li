@@ -42,6 +42,8 @@ from app.reply_suggestions.preparation import process_next_preparation
 from app.transcription.jobs import process_next_transcription
 from app.transcription.models import MessageTranscription
 from app.transcription.provider import Transcript
+from app.transcription.queries import save_manual_transcript
+from app.transcription.schemas import TranscriptionResult
 from app.whatsapp.gowa_client import GoWAClient, GoWAHistoryMessage, send_message_id
 from app.whatsapp.gowa_config import GoWASettings
 from app.whatsapp.gowa_router import get_gowa_settings
@@ -425,6 +427,8 @@ def test_outbound_ambiguous_send_is_not_retried_and_history_recovers(lab, sessio
                 )
             assert made == created and message.status == "pending"
     assert len(posts) == 1 and go_id
+    with sessions.begin() as db:
+        db.get(User, first).auto_prepare_replies = True
     with patch(
         "app.whatsapp.gowa_client.GoWAClient.history",
         return_value=(
@@ -437,7 +441,7 @@ def test_outbound_ambiguous_send_is_not_retried_and_history_recovers(lab, sessio
                     chat_jid=PHONE,
                     timestamp=now(),
                     is_from_me=False,
-                    content="Outage message",
+                    media_type="audio",
                 ),
             ],
             False,
@@ -455,6 +459,22 @@ def test_outbound_ambiguous_send_is_not_retried_and_history_recovers(lab, sessio
             for _ in range(2)
         ]
     assert passes == [1, 0]
+    assert gowa(client, payload={
+        "id": "recovered", "chat_id": PHONE, "from": PHONE, "audio": "synthetic",
+        "is_from_me": False,
+    }).status_code == 204
+    with sessions.begin() as db:
+        audio = db.scalars(select(Message).where(
+            Message.conversation_id == conversation_id, Message.message_type == "audio",
+        )).one()
+        assert audio.is_historical
+        attachment_id = db.scalar(select(MessageAttachment.id).where(MessageAttachment.message_id == audio.id))
+        save_manual_transcript(
+            db, user_id=first, attachment_id=attachment_id,
+            result=TranscriptionResult(text="Outage message", language="fr", processing_duration_seconds=1),
+        )
+        assert db.get(IntelligenceJob, audio.id) is None
+        assert db.get(ReplyPreparation, (first, conversation_id)) is None
     with sessions() as db:
         recovered = db.get(Message, message.id)
         assert recovered.status == "sent"

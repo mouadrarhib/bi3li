@@ -289,7 +289,9 @@ class PersistentConversationAnalysis:
                 revision += 1
         return text, revision
 
-    def prepare_extraction(self, message_id: UUID) -> Review | ExtractionInput:
+    def prepare_extraction(
+        self, message_id: UUID, *, intent: str = "current",
+    ) -> Review | ExtractionInput:
         """Read owned inbox evidence and release all locks before contacting the provider."""
         with self._sessions.begin() as db:
             entries = self._entries(db)
@@ -299,6 +301,8 @@ class PersistentConversationAnalysis:
                 conversation_id=self._conversation_id,
                 message_id=message_id,
             )
+            if inbox.is_historical != (intent == "authorized_history"):
+                raise LookupError("Message not available for this extraction intent.")
             if inbox.direction == "outbound" and inbox.status not in _SENT:
                 raise ValueError("Evidence requires a successful outbound send.")
             prior = {e.message_id: e for e in entries if e.message_id is not None}
@@ -371,6 +375,7 @@ class PersistentConversationAnalysis:
         message_id: UUID,
         offered_vehicles: tuple[CatalogVehicle, ...] | None = None,
         compilation: Compilation | None = None,
+        authorized_history: bool = False,
     ) -> tuple[Review, bool]:
         """Report whether this completion won the existing transactional idempotency check."""
         with self._sessions.begin() as db:
@@ -408,7 +413,9 @@ class PersistentConversationAnalysis:
                         locked.get(vehicle_id) != offered.get(vehicle_id)
                     ):
                         catalog.pop(vehicle_id, None)
-            result = analysis.submit(message, proposals, catalog=catalog)
+            result = analysis.submit(
+                message, proposals, catalog=catalog, preserve_failed_revision=True,
+            )
             # submit enforces conflicting/stale delivery rules before the idempotent return.
             if duplicate:
                 return result, False
@@ -432,7 +439,8 @@ class PersistentConversationAnalysis:
                         **({"variant":"grouped","paths":compilation.paths}
                            if compilation and compilation.paths is not None else {}),
                         "changes": [asdict(change) for change in result.normalizations],
-                    } if result.normalizations or compilation else None,
+                        **({"intent": "authorized_history"} if authorized_history else {}),
+                    } if result.normalizations or compilation or authorized_history else None,
                     failed_delivery_ids=sorted(analysis.failed_delivery_ids),
                     operation_count=len(result.operations),
                     operations=[

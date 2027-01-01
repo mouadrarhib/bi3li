@@ -75,6 +75,14 @@ function decode(value: unknown) {
     }),
     features: array(data.features, bucket), daily: array(data.daily, bucket), monthly: array(data.monthly, bucket),
     outcomes: Object.entries(record(data.outcomes)).map(([name, count]) => ({ name, count: integer(count) })),
+    extractionIncidents: array(data.extraction_incidents ?? [], (value) => {
+      const incident = record(value);
+      return {
+        occurredAt: text(incident.occurred_at), conversationId: text(incident.conversation_id),
+        messageId: text(incident.message_id), outcome: text(incident.outcome),
+        issueCodes: array(incident.issue_codes, text),
+      };
+    }),
     latency: nullableInteger(data.mean_latency_ms),
   };
 }

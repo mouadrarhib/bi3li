@@ -46,7 +46,9 @@ def expected(case: Case) -> dict:
         }
     text = case.fault in {"citation", "information", "greeting"} or case.mode != "automatic"
     eligible = case.outcome in {"submitted", "suggested"} or case.mode == "background"
-    gallery = case.outcome in {"submitted", "failed", "uncertain"} and not text
+    gallery = (
+        case.outcome in {"submitted", "failed", "uncertain"} and not text and case.fault != "legacy"
+    )
     items = [str(case.key(f"photo-{case.target}-{i}")) for i in range(3)] if gallery else []
     if case.outcome in {"failed", "uncertain"}:
         items = items[:2]
@@ -95,6 +97,15 @@ def grade(case: Case, row: dict) -> None:
         problems.append("missing or wrong validated model evidence")
     if case.fault != "legacy" and any(not review["safe"] for review in row["reviews"]):
         problems.append("unresolved evidence")
+    if case.fault == "legacy" and (
+        any(
+            review["safe"] or not review["issues"] or review["operation_count"]
+            for review in row["reviews"]
+        )
+        or [call["phase"] for call in row["calls"]] != ["extraction"] * len(case.turns)
+        or suggestion or activities or row["uploads"]
+    ):
+        problems.append("invalid extraction was not contained before reply generation")
     if case.fault == "commercial":
         operations = [bound["operation"] for bound in row["state"]["history"].values()]
         events = [op["event"]["kind"] for op in operations if "event" in op]
@@ -145,7 +156,7 @@ def grade(case: Case, row: dict) -> None:
     if (oracle["eligible"] or oracle["attachments"]) and not selection:
         problems.append("wrong resources or incomplete gallery")
     outcomes = ["submitted"] * oracle["dispatches"]
-    if case.outcome in {"failed", "uncertain"}:
+    if outcomes and case.outcome in {"failed", "uncertain"}:
         outcomes[-1] = case.outcome
     if [entry["result"] for entry in sends] != outcomes or row["outgoing"] != [
         {"submitted": "sent", "failed": "failed", "uncertain": "pending"}[s] for s in outcomes

@@ -40,6 +40,7 @@ from app.customer_intelligence.manual import (
     StaleFiche,
     manual_value,
 )
+from app.customer_intelligence.outcomes import processing_outcome
 from app.customer_intelligence.persistence import FicheSnapshot, PersistentConversationAnalysis
 from app.customer_intelligence.sales import (
     actionable_quotations,
@@ -605,6 +606,7 @@ def read_fiche(
     opportunities = fiche.opportunities()
     follow_up_fields = fiche.follow_up_fields()
     history = fiche.history()
+    latest = next((record for record in reversed(snapshot.records) if isinstance(record, Review)), None)
     result = ClientFiche(
         conversation_id=conversation_id, whatsapp_account_id=account_id, contact=identity,
         revision=snapshot.revision, profile=profile, opportunities=opportunities,
@@ -618,6 +620,7 @@ def read_fiche(
             )
         ),
         history=history,
+        extraction_outcome=processing_outcome(latest.issues, len(latest.operations)) if latest else None,
     )
     state = snapshot.state
     inactive_projects, inactive_vehicles = fiche.inactive_scopes()
