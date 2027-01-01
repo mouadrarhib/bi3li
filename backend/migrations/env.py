@@ -16,6 +16,7 @@ from app.labels import models as label_models  # noqa: F401
 from app.notifications import models as notification_models  # noqa: F401
 from app.notifications import push_models  # noqa: F401
 from app.operations import models as operations_models  # noqa: F401
+from app.reply_suggestions import batch_models  # noqa: F401
 from app.reply_suggestions import models as reply_models  # noqa: F401
 from app.resource_library import models as resource_models  # noqa: F401
 from app.resource_recommendations import models as recommendation_models  # noqa: F401

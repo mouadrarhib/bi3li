@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -77,12 +78,15 @@ def send_prepared(
     storage: MediaStorage,
     candidate: AutomaticCandidate,
     result: SuggestedReply,
-) -> None:
+    *,
+    approved_batch: Callable[[Session, UUID], None] | None = None,
+    reservation_key: UUID | None = None,
+) -> str | None:
     user_id, conversation_id = candidate.user_id, candidate.conversation_id
     source_id = candidate.messages[-1]
     started = perf_counter()
     scope = {"user_id": user_id, "conversation_id": conversation_id}
-    reservation = uuid4()
+    reservation = reservation_key or uuid4()
     item, resource = result._automatic_item, result._automatic_resource
     photos = result._automatic_photos
     catalog_send = result._catalog_send
@@ -122,10 +126,13 @@ def send_prepared(
             raise AutomaticDispatchBlocked("stopped")
         if not queries.matches_test_target(db, user_id, conversation_id, settings):
             raise AutomaticDispatchBlocked("unauthorized")
-        if not queries.generation_is_current(db, user_id, conversation_id, candidate.generation):
+        if approved_batch is not None:
+            approved_batch(db, reservation)
+        elif not queries.generation_is_current(db, user_id, conversation_id, candidate.generation):
             raise AutomaticDispatchBlocked("outdated")
         if not queries.source_is_current(
-            db, user_id, conversation_id, source_id, candidate.started, reservation
+            db, user_id, conversation_id, source_id, candidate.started, reservation,
+            **({"batch_source": True} if approved_batch is not None else {}),
         ):
             raise AutomaticDispatchBlocked("outdated")
         if not dispatching and not queries.covers_unanswered_burst(
@@ -280,6 +287,7 @@ def send_prepared(
         "automatic_send conversation_id=%s source_message_id=%s outcome=%s duration_ms=%.0f",
         conversation_id, source_id, outcome, (perf_counter() - started) * 1000,
     )
+    return outcome
 
 
 def _delivery_outcome(status: str) -> str:

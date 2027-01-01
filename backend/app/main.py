@@ -26,6 +26,7 @@ from app.notifications.push_service import push_lifespan
 from app.notifications.router import router as notifications_router
 from app.operations.router import router as operations_router
 from app.realtime.router import router as realtime_router
+from app.reply_suggestions.batch_router import router as reply_batch_router
 from app.reply_suggestions.router import router as reply_suggestions_router
 from app.reply_suggestions.router import settings_router as reply_settings_router
 from app.reply_suggestions.worker import reply_preparation_lifespan
@@ -104,6 +105,7 @@ app.include_router(operations_router)
 app.include_router(realtime_router)
 app.include_router(reply_suggestions_router)
 app.include_router(reply_settings_router)
+app.include_router(reply_batch_router)
 app.include_router(resource_library_router)
 app.include_router(resource_recommendations_router)
 app.include_router(transcription_router)

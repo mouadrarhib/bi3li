@@ -10,6 +10,7 @@ from app.core.config import DeepSeekSettings, MediaSettings, ReplyGuidanceSettin
 from app.customer_intelligence.provider import deepseek_client
 from app.db.session import get_session_factory
 from app.operations.telemetry import Heartbeat
+from app.reply_suggestions.batch_worker import process_next_batch
 from app.reply_suggestions.guidance import GuidanceUnavailable, load_guidance
 from app.reply_suggestions.preparation import process_next_preparation
 from app.whatsapp.client import WhatsAppCloudClient
@@ -46,6 +47,11 @@ async def _run(
                     auto_transcribe=auto_transcribe,
                     transport=transport,
                 )
+                if not worked:
+                    worked = await asyncio.to_thread(
+                        process_next_batch, get_session_factory(), provider, storage, guidance,
+                        transport=transport,
+                    )
             except (SQLAlchemyError, ValidationError):
                 logger.warning("Automatic reply preparation queue unavailable")
                 worked = False

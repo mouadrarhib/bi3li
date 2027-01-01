@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -15,6 +15,8 @@ from app.auth.models import User
 AI_UNAVAILABLE = "L’assistance IA est temporairement indisponible."
 MAX_JOB_AGE = timedelta(minutes=5)
 RESERVATION_AGE = timedelta(minutes=15)
+BATCH_APPROVAL_AGE = timedelta(hours=1)
+BATCH_REQUEST_BYTES = 524_288
 
 
 class AIBlocked(RuntimeError):
@@ -31,6 +33,18 @@ class Scope:
 
 _queued_at: ContextVar[datetime | None] = ContextVar("ai_queued_at", default=None)
 _scope: ContextVar[Scope | None] = ContextVar("ai_scope", default=None)
+_batch: ContextVar[tuple[datetime, int, Callable[[Session], None]] | None] = ContextVar("ai_batch", default=None)
+
+
+@contextmanager
+def approved_batch_ai(
+    approved_at: datetime, price_id: int, check_admission: Callable[[Session], None],
+) -> Iterator[None]:
+    token = _batch.set((approved_at, price_id, check_admission))
+    try:
+        yield
+    finally:
+        _batch.reset(token)
 
 
 @contextmanager
@@ -145,6 +159,21 @@ def allow_automatic_dispatch(db: Session, owner_id: UUID, queued_at: datetime) -
             and _fresh(queued_at, now, day, gate, account))
 
 
+def batch_policy_current(db: Session, owner_id: UUID, approved_at: datetime, *, lock: bool = False) -> bool:
+    gate = policy(db, lock=lock)
+    account = db.get(AIAccountPolicy, owner_id)
+    return _batch_is_current(approved_at, database_time(db), gate, account)
+
+
+def _batch_is_current(
+    approved_at: datetime, now: datetime, gate: AIPolicy, account: AIAccountPolicy | None
+) -> bool:
+    day, _ = periods(now)
+    return (gate.enabled and gate.daily_limit is not None and gate.monthly_limit is not None
+            and max(day, now - BATCH_APPROVAL_AGE, gate.changed_at) <= approved_at
+            and (account is None or (not account.paused and account.changed_at <= approved_at)))
+
+
 class Accounting:
     def __init__(self, sessions: sessionmaker[Session], *, evaluation_owner: UUID | None = None):
         self.sessions = sessions
@@ -157,6 +186,11 @@ class Accounting:
         reservation = None
         try:
             with self.sessions.begin() as db:
+                batch = _batch.get()
+                # Order batch authorization before the policy lock, as in dispatch.
+                # Once booked, the request is in flight and can finish after a stop.
+                if batch is not None:
+                    batch[2](db)
                 gate = policy(db, lock=True)
                 now = database_time(db)
                 owner = db.get(User, scope.owner) if scope else None
@@ -168,6 +202,12 @@ class Accounting:
                 rates = Rates(price.cached_input, price.uncached_input, price.output) if price else None
                 cost = rates.ceiling(request_bytes, max_output) if rates else 0
                 denial = _denial(db, scope, gate, account, now, cost)
+                if not denial and batch is not None:
+                    approved_at, price_id, _ = batch
+                    if not _batch_is_current(approved_at, now, gate, account):
+                        denial = "stale_background"
+                    elif price is None or price.id != price_id or request_bytes > BATCH_REQUEST_BYTES:
+                        denial = "batch_quote_changed"
                 if not denial and rates is None:
                     denial = "missing_price"
                 attempt = AIAttempt(

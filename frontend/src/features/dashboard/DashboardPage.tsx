@@ -9,6 +9,7 @@ import { useAuth } from "../auth/hooks/authContext";
 import { useAuthAction } from "../auth/hooks/useAuthAction";
 import { RecommendationFeedback } from "./RecommendationFeedback";
 import { ReplyPreparationSettings } from "./ReplyPreparationSettings";
+import { ReplyBatches } from "./ReplyBatches";
 import "./dashboard.css";
 
 const securityActions = {
@@ -107,6 +108,7 @@ export function DashboardPage() {
             </section>
 
             <ReplyPreparationSettings />
+            <ReplyBatches />
 
             <section className="dashboard-section" aria-labelledby="dashboard-session">
               <header className="dashboard-section-heading">

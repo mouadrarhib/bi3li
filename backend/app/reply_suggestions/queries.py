@@ -60,6 +60,7 @@ def enqueue_preparation(db: Session, user_id: UUID, conversation_id: UUID) -> No
                 "message_id": None,
                 "read_version": None,
                 "suggestion": None,
+                "batch_draft": False,
                 # An in-flight worker retains its lease until it yields or the lease expires.
             },
         )
@@ -198,7 +199,7 @@ def current_preparation(
             and_(
                 ReplyPreparation.user_id == Conversation.user_id,
                 ReplyPreparation.conversation_id == Conversation.id,
-                User.auto_prepare_replies,
+                or_(User.auto_prepare_replies, ReplyPreparation.batch_draft),
             ),
         )
         .where(Conversation.user_id == user_id, Conversation.id == conversation_id)

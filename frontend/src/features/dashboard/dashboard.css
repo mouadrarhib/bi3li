@@ -68,6 +68,56 @@
 .dashboard-section-heading h2 { font-size: var(--text-md); letter-spacing: -.025em; }
 .dashboard-section-heading p { margin-block-start: var(--space-1); }
 
+.dashboard-batch, .dashboard-batch-summary, .dashboard-batch-field {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.dashboard-batch-field {
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.dashboard-batch-field select {
+  inline-size: 100%;
+  min-block-size: var(--touch-target);
+  padding-inline: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.dashboard-batch-summary {
+  padding-block-start: var(--space-3);
+  border-block-start: 1px solid var(--line);
+}
+
+.dashboard-batch-summary progress { inline-size: 100%; accent-color: var(--focus); }
+.dashboard-batch-list summary {
+  min-block-size: var(--touch-target);
+  padding-block: var(--space-2);
+  cursor: pointer;
+}
+.dashboard-batch-list ul { margin: 0; padding: 0; list-style: none; }
+.dashboard-batch-list li {
+  display: grid;
+  align-content: center;
+  min-block-size: var(--touch-target);
+  padding-block: var(--space-2);
+  border-block-start: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.dashboard-batch-list a {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--touch-target);
+  color: var(--focus);
+}
+.dashboard-batch-list small { color: var(--text-muted); }
+
 .dashboard-profile-body { display: flex; align-items: center; gap: var(--space-4); }
 .dashboard-avatar, .dashboard-setting-icon {
   flex: none;

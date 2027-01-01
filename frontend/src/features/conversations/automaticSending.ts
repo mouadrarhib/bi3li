@@ -25,12 +25,32 @@ function decode(value: unknown) {
   };
 }
 
-export function loadAutomaticSending(signal: AbortSignal) {
-  return requestJson(path, decode, { signal });
+export function loadAutomaticSendingTargets(signal: AbortSignal) {
+  return requestJson(`${path}/targets`, (value) => {
+    if (!isRecord(value) || typeof value.meta !== "boolean" || !Array.isArray(value.gowa)
+      || (value.active_account_id !== null && typeof value.active_account_id !== "string")) {
+      throw new ApiContractError();
+    }
+    const gowa = value.gowa.map((target: unknown) => {
+      if (!isRecord(target) || typeof target.id !== "string" || typeof target.label !== "string") {
+        throw new ApiContractError();
+      }
+      return { id: target.id, label: target.label };
+    });
+    return { meta: value.meta, active: value.active_account_id, gowa };
+  }, { signal });
 }
 
-export function setAutomaticSending(enabled: boolean, signal: AbortSignal) {
-  return requestJson(path, decode, { method: "PATCH", body: { enabled }, signal });
+function targetQuery(accountId?: string) {
+  return accountId ? `?${new URLSearchParams({ account_id: accountId })}` : "?meta=true";
+}
+
+export function loadAutomaticSending(signal: AbortSignal, accountId?: string) {
+  return requestJson(`${path}${targetQuery(accountId)}`, decode, { signal });
+}
+
+export function setAutomaticSending(enabled: boolean, signal: AbortSignal, accountId?: string) {
+  return requestJson(`${path}${targetQuery(accountId)}`, decode, { method: "PATCH", body: { enabled }, signal });
 }
 
 export function stopAutomaticSending(signal: AbortSignal) {

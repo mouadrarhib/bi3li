@@ -110,6 +110,8 @@ def source_is_current(
     source_id: UUID,
     started: datetime,
     reservation: UUID,
+    *,
+    batch_source: bool = False,
 ) -> bool:
     source = db.scalar(
         select(Message).where(
@@ -118,8 +120,10 @@ def source_is_current(
             Message.conversation_id == conversation_id,
             Message.direction == "inbound",
             ~Message.is_historical,
-            Message.created_at >= started,
-            Message.message_timestamp >= func.date_trunc("second", started),
+            *(() if batch_source else (
+                Message.created_at >= started,
+                Message.message_timestamp >= func.date_trunc("second", started),
+            )),
         )
     )
     now = datetime.now(UTC)

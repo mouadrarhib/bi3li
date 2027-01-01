@@ -1,12 +1,12 @@
 import { ArrowClockwiseIcon, ClockCounterClockwiseIcon, StopCircleIcon } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Feedback";
 import { ApiError } from "../../lib/api";
 import { useAuth } from "../auth/hooks/authContext";
 import {
-  loadAutomaticSending, setAutomaticSending, stopAutomaticSending,
+  loadAutomaticSending, loadAutomaticSendingTargets, setAutomaticSending, stopAutomaticSending,
 } from "../conversations/automaticSending";
 import { libraryError, useLibraryQuery } from "../resources/useLibraryQuery";
 
@@ -35,7 +35,13 @@ const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle
 
 export function AutomaticSendingSettings({ preparationEnabled }: { preparationEnabled: boolean }) {
   const { expireSession } = useAuth();
-  const { data, error, loading, reload } = useLibraryQuery(loadAutomaticSending, expireSession);
+  const targets = useLibraryQuery(loadAutomaticSendingTargets, expireSession);
+  const [selected, setSelected] = useState<string>();
+  const target = selected ?? targets.data?.active
+    ?? (targets.data?.meta ? "meta" : targets.data?.gowa[0]?.id ?? "meta");
+  const accountId = target === "meta" ? undefined : target;
+  const load = useCallback((signal: AbortSignal) => loadAutomaticSending(signal, accountId), [accountId]);
+  const { data, error, loading, reload } = useLibraryQuery(load, expireSession, !!targets.data);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const request = useRef<AbortController | null>(null);
@@ -49,7 +55,7 @@ export function AutomaticSendingSettings({ preparationEnabled }: { preparationEn
     setSaveError("");
     try {
       if (action === "stop") await stopAutomaticSending(controller.signal);
-      else await setAutomaticSending(action, controller.signal);
+      else await setAutomaticSending(action, controller.signal, accountId);
     } catch (error: unknown) {
       if (controller.signal.aborted) return;
       if (error instanceof ApiError && error.status === 401) expireSession();
@@ -58,6 +64,7 @@ export function AutomaticSendingSettings({ preparationEnabled }: { preparationEn
       request.current = null;
       if (!controller.signal.aborted) {
         reload();
+        targets.reload();
         setSaving(false);
       }
     }
@@ -69,6 +76,15 @@ export function AutomaticSendingSettings({ preparationEnabled }: { preparationEn
 
   return <Card className="dashboard-card">
     <div className="dashboard-feedback-body">
+      {targets.data && targets.data.gowa.length > 0 && <label className="dashboard-batch-field">
+        WhatsApp account
+        <select value={target} disabled={saving} onChange={(event) => setSelected(event.target.value)}>
+          {targets.data.meta && <option value="meta">Meta</option>}
+          {targets.data.gowa.map(({ id, label }) => <option key={id} value={id}>GoWA · {label}</option>)}
+        </select>
+      </label>}
+      {targets.error && <p role="alert">Couldn’t load WhatsApp accounts.{" "}
+        <Button variant="quiet" onClick={targets.reload}>Retry</Button></p>}
       <label className="dashboard-switch">
         <span>
           <span className="dashboard-auto-send-title">

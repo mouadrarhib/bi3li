@@ -15,7 +15,7 @@ from app.core.config import ReplyGuidanceSettings, WhatsAppSettings
 from app.customer_intelligence.provider import AIUnavailable, DeepSeekExtractor, ExtractionError
 from app.customer_intelligence.router import get_deepseek
 from app.db.session import get_db, get_session_factory
-from app.reply_suggestions import automatic_queries, queries
+from app.reply_suggestions import automatic_queries, batch_queries, queries
 from app.reply_suggestions.guidance import GuidanceUnavailable, load_guidance
 from app.reply_suggestions.schemas import (
     AutomaticSendingStatus,
@@ -25,8 +25,10 @@ from app.reply_suggestions.schemas import (
 )
 from app.reply_suggestions.service import suggest_reply
 from app.resource_recommendations.queries import MessageUnavailable
+from app.whatsapp.automatic_target import gowa_automatic_target
 from app.whatsapp.media import MediaStorage
 from app.whatsapp.media_dependencies import get_media_storage
+from app.whatsapp.queries import list_whatsapp_accounts
 
 router = APIRouter(prefix="/api/v1/conversations", tags=["reply suggestions"])
 settings_router = APIRouter(prefix="/api/v1/account", tags=["reply suggestions"])
@@ -71,14 +73,35 @@ def get_automatic_sending(
     db: Annotated[Session, Depends(get_db)],
     settings: Annotated[WhatsAppSettings | None, Depends(automatic_transport_settings)],
     account_id: Annotated[UUID | None, Query()] = None,
+    meta: bool = False,
 ) -> AutomaticSendingStatus:
     response.headers.update(NO_STORE)
     target = (
         automatic_queries.owned_gowa_target(db, user.id, account_id)
         if account_id is not None
-        else automatic_queries.configured_gowa_activation(db, user.id) or settings
+        else settings if meta else automatic_queries.configured_gowa_activation(db, user.id) or settings
     )
     return automatic_queries.status(db, user.id, target)
+
+
+@settings_router.get("/automatic-sending/targets")
+def automatic_sending_targets(
+    response: Response,
+    user: Annotated[UserProfile, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    settings: Annotated[WhatsAppSettings | None, Depends(automatic_transport_settings)],
+) -> dict[str, object]:
+    response.headers.update(NO_STORE)
+    active = automatic_queries.configured_gowa_activation(db, user.id)
+    return {
+        "meta": settings is not None and settings.automatic_recipient is not None,
+        "active_account_id": active.account_id if active else None,
+        "gowa": [
+            {"id": account.id, "label": account.display_name or account.phone_number}
+            for account in list_whatsapp_accounts(db, user_id=user.id)
+            if gowa_automatic_target(account) is not None
+        ],
+    }
 
 
 @settings_router.patch("/automatic-sending")
@@ -117,6 +140,7 @@ def stop_automatic_sending(
 ) -> AutomaticSendingStatus:
     response.headers.update(NO_STORE)
     with db.begin():
+        batch_queries.stop_running_batch(db, user.id)
         automatic_queries.set_enabled(db, user.id, None, emergency=True)
         status = automatic_queries.status(db, user.id, settings)
     logger.info("automatic_send_control user_id=%s outcome=emergency_stop", user.id)

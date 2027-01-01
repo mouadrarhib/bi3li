@@ -220,8 +220,15 @@ test("creates, edits, shares and removes custom assignments; confirms catalog de
   await f.openAssign();
   assert.equal(await f.assign.getByRole("checkbox", { name: "Assistance humaine" }).count(), 0);
   assert.equal(await f.assign.getByRole("checkbox", { name: "Crédit" }).isChecked(), true);
-  await f.assign.getByRole("checkbox", { name: "À relancer" }).check();
-  await f.assign.getByRole("checkbox", { name: "Flotte" }).check();
+  const assignments = f.assign.getByRole("group", { name: "Étiquettes personnalisées" });
+  async function assignLabel(name) {
+    await assignments.and(f.assign.locator('[aria-busy="false"]')).waitFor();
+    await assignments.getByRole("checkbox", { name, checked: false }).click();
+    await assignments.getByRole("checkbox", { name, checked: true }).waitFor();
+    await assignments.and(f.assign.locator('[aria-busy="false"]')).waitFor();
+  }
+  await assignLabel("À relancer");
+  await assignLabel("Flotte");
   await f.assign.getByRole("button", { name: "Fermer" }).click();
   await f.openThread(secondary);
   await f.openAssign();
@@ -252,7 +259,13 @@ test("combines labels with accounts, search, unread and scoped pagination", asyn
   const f = await fixture(t);
   await f.labelsFilter.locator(`option[value="${credit}"]`).waitFor({ state: "attached" });
   assert.match(await f.labelsFilter.getByRole("option", { name: /Crédit/ }).textContent(), /\(1\)$/);
+  const nextPage = f.page.waitForResponse((response) => {
+    const { pathname, searchParams } = new URL(response.url());
+    return pathname === "/api/v1/conversations"
+      && searchParams.get("label_id") === credit && searchParams.get("cursor") === "next";
+  });
   await f.labelsFilter.selectOption(credit);
+  await nextPage;
   await f.page.locator(`.inbox-thread[href^="/conversations/${secondary}"]`).waitFor();
   assert.ok(f.filters.some((query) => query.label_id === credit && query.cursor === "next"));
   await f.page.getByRole("button", { name: /WhatsApp account:/ }).click();

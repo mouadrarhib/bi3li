@@ -58,6 +58,7 @@ class ReplyPreparation(Base):
     message_id: Mapped[UUID | None]
     read_version: Mapped[int | None] = mapped_column(BigInteger)
     suggestion: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
+    batch_draft: Mapped[bool] = mapped_column(server_default=text("false"))
 
 
 class AutomaticSendActivity(Base):

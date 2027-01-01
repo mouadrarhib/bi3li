@@ -1777,6 +1777,32 @@ photos or documents are included even when they have only been recommended.
 Salespeople should check and edit the wording against the attachments they
 actually select.
 
+#### Process unanswered conversations (v1.0.2)
+
+In **Account → Traiter les conversations en attente**, choose **Préparer les
+réponses** to update Client Fiches and save drafts in the inbox, or **Répondre
+automatiquement** to authorize the eligible sends. Preview is free: it shows
+the included conversations, exclusions and a conservative upper estimate at the
+current model price. The estimate assumes uncached input, maximum request size
+and output, no reused extraction receipts, and one possible recovery attempt.
+Actual calls are metered against the existing owner and platform budgets.
+
+Each preview examines up to 300 conversations and admits at most 150. Use
+**Voir les conversations plus anciennes** to continue beyond that page.
+A preview expires in ten minutes. An approved batch can run for up to one hour, within
+the current UTC budget day; a pause or model-price change can require a new
+approval. Workers prioritize live reply jobs and limit bulk processing to two
+conversations across worker processes, with one active send item per batch.
+Cancellation and the owner's emergency stop prevent new batch requests from
+being booked; requests already in flight can finish.
+After interruption, expired leases can be recovered. Uncertain sends are never
+retried automatically.
+
+The batch only includes unanswered live messages. Imported and reconciled
+history stays out. Automatic sending still requires an activated Meta or GoWA
+test target, the authorized recipient and an open 24-hour window. For GoWA,
+select the owned account in **Reply assistance** before activating it.
+
 #### Test-only automatic sending
 
 1. From `backend/`, run `python -m alembic upgrade head` and
