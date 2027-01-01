@@ -43,6 +43,13 @@ from app.whatsapp.schemas import IncomingBatch
 from app.whatsapp.service import process_incoming_batches
 
 
+@pytest.fixture
+def sessions(postgres_at):
+    # These worker probes observe the whole queue, including other owners' jobs.
+    with postgres_at() as (engine, _):
+        yield sessionmaker(bind=engine)
+
+
 @dataclass(frozen=True)
 class Inbox:
     sessions: sessionmaker[Session]
@@ -392,12 +399,13 @@ def test_failed_and_interrupted_dossier_jobs_recover_without_reextracting_clean_
 
 
 def test_fiche_notification_is_commit_scoped_and_revision_reads_survive_missed_events(
-    postgres, sessions, inbox_factory, dossier_ai
+    sessions, inbox_factory, dossier_ai
 ):
     inbox = inbox_factory(enabled=False)
     conversation_id = inbox.incoming(incoming(1), incoming(2))
-    connection_args = postgres.url.translate_connect_args(username="user", database="dbname")
-    connection_args.update(postgres.url.query)
+    url = sessions.kw["bind"].url
+    connection_args = url.translate_connect_args(username="user", database="dbname")
+    connection_args.update(url.query)
     mark_dossier_due(sessions, inbox.user.id)
     provider, _, _ = dossier_ai
     with psycopg.connect(**connection_args, autocommit=True) as listener:

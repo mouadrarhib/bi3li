@@ -1,5 +1,5 @@
 import { BooksIcon, CarProfileIcon } from "@phosphor-icons/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { Alert } from "../../components/ui/Feedback";
 import { Button } from "../../components/ui/Button";
@@ -26,19 +26,6 @@ function ResourceWorkspace({ name, onExpired }: { name: string; onExpired: () =>
   const [selection, setSelection] = useState("");
   const vehicles = useLibraryQuery(loadVehicles, onExpired);
   const main = useRef<HTMLElement>(null);
-  const workspace = useRef<HTMLDivElement>(null);
-  const setViewport = useCallback(() => {
-    const viewport = window.visualViewport;
-    if (viewport?.scale === 1) workspace.current?.style.setProperty("--library-viewport", `${viewport.height}px`);
-  }, []);
-
-  useEffect(() => {
-    setViewport();
-    const viewport = window.visualViewport;
-    viewport?.addEventListener("resize", setViewport);
-    return () => viewport?.removeEventListener("resize", setViewport);
-  }, [setViewport]);
-
   useEffect(() => {
     if (main.current) {
       main.current.scrollTop = 0;
@@ -46,7 +33,7 @@ function ResourceWorkspace({ name, onExpired }: { name: string; onExpired: () =>
     }
   }, [resourceId]);
 
-  return <div ref={workspace} className="resource-workspace workspace-shell">
+  return <div className="resource-workspace workspace-shell">
     <WorkspaceSidebar name={name} active="resources" />
     <main ref={main} className="library-main" tabIndex={-1}>
       <div className="library-content">

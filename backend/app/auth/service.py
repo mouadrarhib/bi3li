@@ -419,6 +419,14 @@ def authenticate_session(db: Session, token: str | None, idle_timeout_seconds: i
         return UserProfile.model_validate(user)
 
 
+def authorize_device_session(
+    db: Session, token: str | None, idle_timeout_seconds: int, *, write: bool
+) -> UserSession:
+    # Background push lookups must not extend the inactivity deadline.
+    session, _, _ = _require_user_session(db, token, idle_timeout_seconds, read_only=not write)
+    return session
+
+
 def authorize_operator(
     db: Session, token: str | None, idle_timeout_seconds: int, *, recent_mfa_seconds: int | None
 ) -> UUID | None:

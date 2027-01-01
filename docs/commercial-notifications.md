@@ -60,21 +60,26 @@ content. REST supplies exact counts and content, including after reconnects
 and when returning to a visible tab. The WebSocket does not wake a backgrounded
 or closed app.
 
-## Mobile push audit
+## Mobile push
 
-The current Vite app has no web app manifest, registered service worker, push
-subscription storage, or server-side Web Push delivery. Background delivery
-would require an HTTPS origin, a web app manifest and icons for installation,
-a service worker, opt-in and revocation flows, authenticated per-device
-subscription storage, VAPID key management, and a separate retrying delivery
-path to browser-operated push endpoints. On iOS and iPadOS, Web Push requires
-an installed Home Screen web app on a supported OS version. Device testing,
-subscription cleanup, and delivery monitoring would also be needed.
+Milestone 12.7 adds an optional device channel for incoming WhatsApp messages,
+human assistance, due callbacks and overdue commercial actions. Web Push uses
+the same provider-independent `message.received` event for Meta and GoWA. It
+does not send alerts for historical GoWA reconciliation. For commercial alerts
+it queues off the first publication of a durable notification; updates to read
+state or a reminder's title do not queue another delivery. Other notification
+kinds remain in the existing in-app center.
 
-Standard Web Push does not inherently require a paid notification vendor, but
-it adds hosting and operational responsibilities and depends on external browser
-push services. This milestone implements only in-app delivery; no push
-subscription, external service, or recurring charge was introduced.
+The push queue and subscription are stored in PostgreSQL. The worker claims
+each source once per subscription and never replays an ambiguous push request.
+The in-app history remains available if push fails. Push attempts age out
+after five minutes; the push service also receives a five-minute delivery TTL.
+There is one opaque delivery ID in each push payload. The service worker uses
+the current authenticated session and browser endpoint to authorize display and
+again to open the target. It shows generic text and caches only public icon
+files. No notification requests, pages or customer data are cached.
+
+See the [mobile setup and smartphone acceptance checklist](mobile-push-acceptance.md).
 
 ## Offline verification
 

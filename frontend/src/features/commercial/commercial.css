@@ -1,7 +1,7 @@
 .commercial-shell {
   display: grid;
   grid-template: "main" minmax(0, 1fr) "rail" auto / minmax(0, 1fr);
-  block-size: 100dvh;
+  block-size: var(--workspace-viewport, 100dvh);
   background: var(--surface);
 }
 
@@ -16,6 +16,7 @@
   inline-size: min(100%, 76rem);
   margin-inline: auto;
   padding: var(--space-5) var(--space-4) var(--space-8);
+  padding-block-start: max(var(--space-5), env(safe-area-inset-top));
 }
 
 .commercial-header { margin-block-end: var(--space-5); }

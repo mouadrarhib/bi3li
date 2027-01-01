@@ -48,7 +48,6 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
   const [ficheRevision, setFicheRevision] = useState(0);
   const [summaryId, setSummaryId] = useState<string>();
   const [managingLabels, setManagingLabels] = useState(false);
-  const workspace = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -57,20 +56,6 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
     }, 240);
     return () => window.clearTimeout(timer);
   }, [search]);
-
-  useEffect(() => {
-    const viewport = window.visualViewport;
-    const element = workspace.current;
-    if (!viewport || !element) return;
-    const resize = () => {
-      if (viewport.scale === 1) {
-        element.style.setProperty("--inbox-viewport", `${viewport.height}px`);
-      }
-    };
-    resize();
-    viewport.addEventListener("resize", resize);
-    return () => viewport.removeEventListener("resize", resize);
-  }, []);
 
   const onError = useCallback((error: unknown) => {
     if (error instanceof ApiError && error.status === 401) onExpired();
@@ -170,7 +155,7 @@ function Inbox({ name, onExpired }: { name: string; onExpired: () => void }) {
   );
 
   return (
-    <div className="inbox workspace-shell" ref={workspace} data-chat={Boolean(activeId || conversationId)}>
+    <div className="inbox workspace-shell" data-chat={Boolean(activeId || conversationId)}>
       <WorkspaceSidebar name={name} active="inbox" />
       <ConversationList
         activeId={activeId} accounts={accounts} filters={filters} search={search} connected={connected}

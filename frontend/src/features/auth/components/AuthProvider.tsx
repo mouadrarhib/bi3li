@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../../../lib/api";
+import { clearSignedOutDevice } from "../../notifications/pwa";
 import * as api from "../api/authApi";
 import { AuthSubmissionInProgress, authErrorMessage } from "../api/authErrors";
 import { AuthContext } from "../hooks/authContext";
@@ -220,6 +221,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   async function signOut(forgetBrowser: boolean) {
     await protectedRequest(() => api.logout(forgetBrowser));
     resetSession();
+    void clearSignedOutDevice().catch(() => undefined);
   }
 
   return (

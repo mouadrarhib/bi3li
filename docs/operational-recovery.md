@@ -14,7 +14,8 @@ the encrypted archive.
 The database archive preserves database roles, inbox and workflow history,
 idempotency keys, transcriptions, projections, notification state and MFA
 ciphertext. The separate config archive contains the selected Compose env file,
-DB role passwords, MFA key and Meta credentials. Preserve the release source
+DB role passwords, MFA key, Meta credentials and the DeepSeek key file when present.
+Preserve the release source
 and image tags independently. ASR weights can be recreated from the pinned
 revision; node/build caches, the local Caddy CA and operational heartbeat files
 are not backed up. A recovery project gets a new Caddy CA. Public certificates
@@ -195,7 +196,7 @@ backup-age indicator. See the staging evidence below for fixture scope.
 
 ## Reproduce the staging drill
 
-Build the four `staging-12.4` images, provision the pinned ASR models, and
+Build the four `v1-rc-final` images, provision the pinned ASR models, and
 supply the publisher's short local WAV (or a synthetic WAV). The drill creates
 two disposable loopback projects and uses only a private Meta simulator. The
 simulator injects an ambiguous response and records opaque callback IDs so
@@ -205,7 +206,7 @@ available.
 
 ```sh
 backend/.venv/bin/python deploy/recovery-drill.py \
-  --sample /path/to/sample.wav --browser
+  --release v1-rc-final --sample /path/to/sample.wav --browser
 ```
 
 Backend unit regression: **1,250 passed**. Targeted isolated PostgreSQL

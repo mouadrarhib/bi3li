@@ -581,7 +581,7 @@ def reconcile(
     with GoWAClient(settings.base_url, slot, settings.devices[slot], jid=expected_jid) as client:
         items, truncated = client.history(chat, since, now)
     applied = 0
-    with event_transaction(db) as events:
+    with event_transaction(db, notify_push=False) as events:
         bound = gowa_account(db, slot=slot, user_id=user_id, lock=True)
         if bound is None or bound.id != expected_account or bound.gowa_jid != expected_jid:
             raise GoWABindingError

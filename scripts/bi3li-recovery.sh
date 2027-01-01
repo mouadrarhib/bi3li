@@ -72,8 +72,12 @@ backup() {
         | encrypt "$pending/media.tar.gpg"
     wal=$(sql "SELECT pg_walfile_name(pg_create_restore_point('$point'))")
     sql "SELECT pg_switch_wal()" >/dev/null
+    local -a config_secrets=(db_admin db_app db_migrate mfa meta_access meta_app meta_verify)
+    if [[ -f "$BI3LI_CONFIG_SECRETS/deepseek_key" ]]; then
+        config_secrets+=(deepseek_key)
+    fi
     tar -cf - -C "$(dirname "$BI3LI_CONFIG_ENV")" "$(basename "$BI3LI_CONFIG_ENV")" \
-        -C "$BI3LI_CONFIG_SECRETS" db_admin db_app db_migrate mfa meta_access meta_app meta_verify \
+        -C "$BI3LI_CONFIG_SECRETS" "${config_secrets[@]}" \
         | encrypt "$pending/config.tar.gpg"
     resume
     trap - EXIT

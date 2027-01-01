@@ -17,6 +17,7 @@ dependencies = [
     "pydantic[email]>=2.9,<3",
     "pydantic-settings>=2.8,<3",
     "pyotp>=2.9,<3",
+    "pywebpush>=2.3,<3",
     "pypdf>=6,<8",
     "python-multipart>=0.0.22,<1",
     "qrcode[pil]>=8,<9",

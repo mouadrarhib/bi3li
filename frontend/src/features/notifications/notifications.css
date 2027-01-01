@@ -52,6 +52,20 @@
   padding-block-end: max(var(--space-4), env(safe-area-inset-bottom));
   padding-block-start: var(--space-1);
 }
+.notification-device {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin-block-end: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.notification-device > div { flex: 1 1 13rem; min-inline-size: 0; }
+.notification-device h3, .notification-device p { margin: 0; font-size: var(--text-sm); }
+.notification-device p { margin-block-start: var(--space-1); color: var(--text-muted); }
 .notification-list {
   display: grid;
   padding: 0;

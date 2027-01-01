@@ -10,6 +10,18 @@ services:
       egress: {}
     environment:
       META_OUTBOUND_ENABLED: ${META_OUTBOUND_ENABLED:-false}
+      DEEPSEEK_ENABLED: ${DEEPSEEK_ENABLED:-false}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-}
+    secrets:
+      - source: deepseek_key
+        target: DEEPSEEK_API_KEY
+  ops:
+    environment:
+      DEEPSEEK_ENABLED: ${DEEPSEEK_ENABLED:-false}
 
 networks:
   egress: {}
+
+secrets:
+  deepseek_key:
+    file: ${BI3LI_SECRETS_DIR:-./.secrets}/deepseek_key

@@ -207,8 +207,34 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from uuid import UUID, uuid4
 from zipfile import ZipFile
-owner, contact = sys.argv[1:]
+from sqlalchemy import select
+from app.auth.models import UserSession
+from app.conversations.models import Conversation
+from app.db.session import get_session_factory
+from app.notifications.push_models import PushDelivery, PushSubscription
+
+owner, contact, conversation = sys.argv[1:]
+owner_id = UUID(owner)
+sessions = get_session_factory()
+with sessions.begin() as db:
+    session_id = db.scalar(select(UserSession.id).where(UserSession.user_id == owner_id))
+    target_id = db.scalar(select(Conversation.id).where(
+        Conversation.id == UUID(conversation), Conversation.user_id == owner_id,
+    ))
+    assert target_id is not None
+    device = PushSubscription(
+        user_id=owner_id, session_id=session_id, endpoint="https://web.push.apple.com/synthetic",
+        p256dh="fixture", auth="fixture",
+    )
+    db.add(device)
+    db.flush()
+    device_id = device.id
+    db.add(PushDelivery(
+        user_id=owner_id, subscription_id=device_id, conversation_id=target_id,
+        source_id=uuid4(), kind="incoming_message",
+    ))
 base = [sys.executable, "-m", "app.customer_data.cli"]
 scope = ["--owner", owner, "--contact", contact]
 subprocess.run(base + ["export", *scope, "--output", "/tmp/export.zip"], check=True)
@@ -216,6 +242,7 @@ with ZipFile("/tmp/export.zip") as archive:
     rows = json.loads(archive.read("customer.json"))
     assert len(rows["messages"]) == 3 and len(rows["message_transcriptions"]) == 3
     assert rows["customer_intelligence_entries"] and rows["commercial_projections"]
+    assert len(rows["push_deliveries"]) == 1 and "push_subscriptions" not in rows
     assert sum(name.startswith("media/") for name in archive.namelist()) == 3
 assert Path("/tmp/export.zip").stat().st_mode & 0o777 == 0o600
 subprocess.run(base + ["preview-retention"], check=True, capture_output=True)
@@ -225,12 +252,15 @@ assert subprocess.run(apply, capture_output=True).returncode != 0
 os.environ["BI3LI_RETENTION_ALLOW_ERASURE"] = "true"
 subprocess.run(apply, check=True)
 subprocess.run(apply, check=True)
+with sessions() as db:
+    assert db.get(PushSubscription, device_id) is not None
+    assert db.scalar(select(PushDelivery.id).where(PushDelivery.subscription_id == device_id)) is None
 assert not any(
     (Path("/var/lib/bi3li/media") / value.replace("-", "")).exists()
     for value in json.loads(Path("/tmp/plan.json").read_text())["attachments"]
 )
 """
-    compose("run", "--rm", "--no-deps", "-T", "api", "python", "-", owner_id, contact,
+    compose("run", "--rm", "--no-deps", "-T", "api", "python", "-", owner_id, contact, conversation,
             stdin=script.encode())
     compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "120")
     webhook(owner, "1001")

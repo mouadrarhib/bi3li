@@ -49,7 +49,8 @@ def provision(
          "-keyout", str(directory / "meta.key"), "-out", str(directory / "meta.pem")],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
-    (directory / "meta.key").chmod(0o444)
+    for name in ("meta.key", "meta.pem"):
+        (directory / name).chmod(0o444)
     def encode_voice(data: bytes) -> bytes:
         return run(
             "docker", "run", "--rm", "--network", "none", "-i", "--entrypoint", "ffmpeg",
@@ -63,6 +64,8 @@ def provision(
             combined.setparams(original.getparams())
             combined.writeframes(original.readframes(original.getnframes()) * 3)
         (directory / "long.ogg").write_bytes(encode_voice(buffer.getvalue()))
+    for name in ("voice.ogg", "long.ogg"):
+        (directory / name).chmod(0o444)
     env = directory / "staging.env"
     env.write_text(
         f"BI3LI_RELEASE={release}\nBI3LI_HTTP_PORT={port - 1}\nBI3LI_HTTPS_PORT={port}\n"
@@ -224,8 +227,15 @@ with get_session_factory()() as db:
         assert redirect.status_code == 308 and redirect.headers["location"] == f"{origin}/pilotage"
         page = owner.get("/pilotage").raise_for_status()
         assert "text/html" in page.headers["content-type"]
+        assert page.headers["referrer-policy"] == "same-origin"
         script = page.text.split('src="/assets/', 1)[1].split('"', 1)[0]
         assert owner.get(f"/assets/{script}").raise_for_status()
+        manifest = owner.get("/manifest.webmanifest").raise_for_status().json()
+        assert manifest["display"] == "standalone"
+        for icon in manifest["icons"]:
+            assert owner.get(icon["src"]).raise_for_status().headers["content-type"].startswith("image/")
+        worker = owner.get("/sw.js").raise_for_status()
+        assert "javascript" in worker.headers["content-type"]
         assert owner.get(f"{API}/unknown").status_code == 404
         assert owner.get(f"{API}/auth/me").status_code == 401
         verify_token = (directory / "meta_verify").read_text()
@@ -239,7 +249,7 @@ with get_session_factory()() as db:
         assert response.raise_for_status().text == "12345"
         sign_in(owner, OWNER)
         sign_in(other, OTHER)
-        print("PASS: TLS, SPA, route isolation, Meta handshake, and two MFA sessions", flush=True)
+        print("PASS: TLS, SPA, install assets, route isolation, Meta handshake, and two MFA sessions", flush=True)
 
         with socket(owner) as ws:
             webhook(owner, "1001")
@@ -348,7 +358,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sample", required=True, type=Path, help="Local public/synthetic speech WAV")
     parser.add_argument("--models", default=ROOT / ".local/deploy-models", type=Path)
-    parser.add_argument("--release", default="staging-12.4")
+    parser.add_argument("--release", default="v1-rc-final")
     parser.add_argument("--port", default=18443, type=int)
     parser.add_argument("--proxy-subnet", default=IPv4Network("10.203.82.0/28"), type=IPv4Network)
     args = parser.parse_args()

@@ -3,7 +3,7 @@ set -eu
 
 # Compose mounts file-backed secrets; do not place their values in Compose environment metadata.
 for name in BI3LI_DB_PASSWORD BI3LI_AUTH_MFA_ENCRYPTION_KEY \
-    META_ACCESS_TOKEN META_APP_SECRET META_VERIFY_TOKEN
+    META_ACCESS_TOKEN META_APP_SECRET META_VERIFY_TOKEN DEEPSEEK_API_KEY
 do
     if [ -r "/run/secrets/$name" ]; then
         export "$name=$(cat "/run/secrets/$name")"

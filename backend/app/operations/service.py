@@ -43,7 +43,9 @@ def media_problems(db: Session, storage: MediaStorage) -> tuple[int, int]:
     return checked, missing
 
 
-def _queue(db: Session, name: str, timestamp, condition, age_limit: int) -> Check:
+def _queue(db: Session, name: str, timestamp, condition, age_limit: int, *, enabled: bool = True) -> Check:
+    if not enabled:
+        return Check(name=name, state="disabled", detail="Worker disabled")
     count, oldest = db.execute(select(func.count(), func.min(timestamp)).where(condition)).one()
     age = max(0, int((datetime.now(UTC) - oldest).total_seconds())) if oldest else 0
     return Check(
@@ -136,9 +138,9 @@ def infrastructure(db: Session, settings: OperationsSettings) -> list[Check]:
         _queue(db, "Transcription queue", MessageTranscription.created_at,
                MessageTranscription.available_at.is_not(None), age),
         _queue(db, "Dossier work due", IntelligenceJob.available_at,
-               IntelligenceJob.available_at <= now, age),
+               IntelligenceJob.available_at <= now, age, enabled=deepseek),
         _queue(db, "Reply work due", ReplyPreparation.available_at,
-               ReplyPreparation.available_at <= now, age),
+               ReplyPreparation.available_at <= now, age, enabled=deepseek),
         _queue(db, "Unpublished due notifications", CommercialNotification.scheduled_for,
                CommercialNotification.active & CommercialNotification.published_at.is_(None)
                & (CommercialNotification.scheduled_for <= now), age),

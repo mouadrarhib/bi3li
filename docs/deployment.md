@@ -1,5 +1,9 @@
 # Bi3Li deployment and staging
 
+For the first production install of `v1.0.0`, use the
+[fresh V1 production runbook](v1-production-install.md). The generic logical
+import procedure below is outside that release.
+
 The Compose stack targets **Linux x86-64** with Docker Engine, BuildKit and
 Docker Compose v2.24 or newer. Allow about **4 vCPU, 8 GiB RAM and 80 GB of disk**
 for staging and a small pilot. Use `deploy/.env` for non-secret Compose settings;
@@ -12,12 +16,16 @@ media, commercial and PostgreSQL notification loops. Dossier and reply workers
 remain disabled. `transcription` runs the existing polling worker against a
 private fihrIA-ASR server. The `db`, `api`, `asr` and `transcription` services
 publish no host ports. Only Caddy publishes HTTP and HTTPS.
+Use one ASR slot, three ASR threads/CPU quota, and the default 3 GiB ASR
+limit on the 4-vCPU/8-GiB VPS. The steady container limits total 6.25 GiB;
+leave the remainder for the host, Docker, and one-off maintenance.
 For encrypted backups, WAL retention, and outage procedures, follow
 [Operational recovery](operational-recovery.md).
 
 ## 1. Prepare the host and configuration
 
-1. On the VPS, install Git, CA certificates, OpenSSL, curl and the matching
+1. On the VPS, install Git, CA certificates, OpenSSL, curl, GnuPG, rsync,
+   GNU coreutils and the matching
    [official Docker Engine and Compose plugin](https://docs.docker.com/engine/install/).
    Check `docker version` and `docker compose version`. Docker access is
    privileged; restrict it and SSH to the release operators. Keep the public
@@ -32,7 +40,7 @@ For encrypted backups, WAL retention, and outage procedures, follow
    ```
 
 3. For a **new** installation, generate separate files for the database roles
-   and MFA encryption key. The Meta files are empty until needed. The command
+   and MFA encryption key. The Meta and DeepSeek files are empty until needed. The command
    refuses to overwrite files. The directory is `0700`; the individual files
    need to be readable inside the non-root containers because local Compose
    mounts file-backed secrets without remapping their UID/GID.
@@ -47,11 +55,12 @@ For encrypted backups, WAL retention, and outage procedures, follow
        openssl rand -hex 32 > ".secrets/$name"
      done
      openssl rand -base64 32 | tr '+/' '-_' > .secrets/mfa
-     for name in meta_access meta_app meta_verify; do
+      for name in meta_access meta_app meta_verify deepseek_key; do
        : > ".secrets/$name"
      done
      chmod 0444 .secrets/db_admin .secrets/db_app .secrets/db_migrate \
-       .secrets/mfa .secrets/meta_access .secrets/meta_app .secrets/meta_verify
+        .secrets/mfa .secrets/meta_access .secrets/meta_app .secrets/meta_verify \
+        .secrets/deepseek_key
    )
    ```
 
@@ -69,8 +78,8 @@ For encrypted backups, WAL retention, and outage procedures, follow
    sh scripts/provision-fihria-models.sh .local/deploy-models
    ```
 
-   The script uses the publisher's pinned Hugging Face revision and verifies
-   both SHA-256 digests before accepting the files. To reuse an existing asset
+   The script uses the publisher's [pinned Apache-2.0 model revision](https://huggingface.co/fihriaLab/fihrIA-ASR-0.6B-GGUF/blob/9214202587e33a5d26772567df96ab529b5e5343/README.md)
+   and verifies both SHA-256 digests before accepting the files. To reuse an existing asset
    directory, point `BI3LI_ASR_MODEL_DIR` to it and run the same script against
    that directory for verification. The bind is read-only and must be readable
    by UID 10001. Do not add the weights or tokens to Git, a Docker build context
@@ -105,10 +114,9 @@ do not autogenerate or apply removal operations based on that check.
 
 The PostgreSQL 18 volume is mounted at `/var/lib/postgresql`. First-time role
 initialization applies only to an empty volume. It is not an import or migration
-procedure for a laptop database. For an existing installation, stage a
-separately restored copy, design its ownership and grants explicitly, and
-compare schema and data before any cutover. Do not point the new stack at a
-legacy data directory. The API and transcription worker mount the **same** media
+procedure for a laptop database. For an existing installation, see the
+[logical import procedure](#import-an-existing-workspace). Do not point the new
+stack at a legacy data directory. The API and transcription worker mount the **same** media
 volume at `/var/lib/bi3li/media` with UID/GID 10001 and root mode `0700`.
 Temporary files, atomic renames, and hard links therefore stay within one
 filesystem.
@@ -139,7 +147,7 @@ the README.
 
 ```sh
 backend/.venv/bin/python deploy/staging-smoke.py \
-  --release staging-12.4 --sample /path/to/sample.wav
+  --release v1-rc-final --sample /path/to/sample.wav
 ```
 
 The test uses its own random Compose project, fresh PostgreSQL volume, synthetic
@@ -151,6 +159,51 @@ and removes its containers, retaining isolated synthetic named volumes. It does
 not load secrets or connect to a laptop DB. See [security verification](production-security.md)
 and the [Milestone 12.2 baseline](staging-verification.md).
 
+### Import an existing workspace
+
+Use private staging, a separate project name and an empty target volume. Shut
+off provider dispatch and stop writers for the final source capture. Preserve
+the matching media tree and MFA key in encrypted storage. Take a PostgreSQL
+custom-format logical dump (`pg_dump -Fc --no-owner --no-privileges`) using the
+source connection and a compatible client, and transfer it encrypted. Restore
+before the first `migrate` on the target. Confirm `dc ps` shows only the intended
+new project's database and confirm `public` has no application tables.
+
+The rehearsed source also contains the private `bi3li_legacy_migrations` schema.
+Grant database-level `CREATE` to the migration role only for the restore so it
+can create that schema. Do not grant that role or legacy schema access to the
+runtime role. In a Bash shell, with `DB_DUMP_GPG` pointing to the verified
+encrypted custom dump and the surrounding deployment environment loaded:
+
+```bash
+(
+  set -uo pipefail
+  restore_grant() {
+    dc exec -T --user postgres db psql -X -U postgres -d bi3li -v ON_ERROR_STOP=1 -c "$1"
+  }
+  gpg --decrypt "$DB_DUMP_GPG" >/dev/null || exit 1
+  restore_grant 'GRANT CREATE ON DATABASE bi3li TO bi3li_migrator' || exit 1
+  trap "restore_grant 'REVOKE CREATE ON DATABASE bi3li FROM bi3li_migrator'" EXIT
+  gpg --decrypt "$DB_DUMP_GPG" |
+    dc exec -T --user postgres db pg_restore -U postgres -d bi3li --role=bi3li_migrator \
+      --no-owner --no-privileges --exit-on-error --single-transaction || exit 1
+  restore_grant 'REVOKE CREATE ON DATABASE bi3li FROM bi3li_migrator' || exit 1
+  trap - EXIT
+) || exit 1
+dc run --rm --no-deps migrate &&
+  dc run --rm --no-deps migrate python -m alembic current --check-heads
+```
+
+Stop if the restore, privilege revocation or migration fails. Compare source
+and target row counts and inspect `alembic check` drift before starting app
+writers. Preserve any legacy tables. Restore the media tree with the original
+blob names, hard links and UID/GID 10001 permissions, then run
+`dc run --rm --no-deps ops python -m app.operations.cli audit-media`.
+For a data cutover, run `dc run --rm --no-deps ops python -m app.operations.cli
+hold-after-restore --confirm-isolated` on the **imported copy** before starting
+its API; it revokes imported sessions, pauses AI and sets the dispatch hold.
+Sign in again with MFA and follow the [reconciliation steps](operational-recovery.md#restore-a-fresh-isolated-project).
+
 ## 3. Prepare public HTTPS after staging approval
 
 Keep the base Compose file and add `compose.production.yaml` explicitly. Set
@@ -160,19 +213,29 @@ Keep the base Compose file and add `compose.production.yaml` explicitly. Set
 record. Open inbound TCP 80/443, leave the database and ASR private, and confirm
 only the intended IPv4/IPv6 interfaces are reachable. Caddy uses public ACME in
 this mode and persists certificates and renewal state in its named volume.
+Prepare the encrypted backup repository and load its private environment first.
+Use the same project and layer order for scheduled backups and monitoring.
 
 ```sh
 dc() {
   docker compose --env-file deploy/.env -p bi3li \
-    -f compose.yaml -f compose.production.yaml "$@"
+    -f compose.yaml -f compose.production.yaml -f compose.backup.yaml "$@"
 }
 dc config --quiet
 dc up -d --no-build --wait --wait-timeout 120
 ```
 
 The override gives **only the API** provider egress. `META_OUTBOUND_ENABLED`
-remains `false` unless explicitly approved and set in the production override.
-DeepSeek and auto-send remain disabled. For a separately authorized Meta setup,
+remains `false` unless explicitly approved in `deploy/.env`. The production
+overlay expects `.secrets/deepseek_key` (empty at launch; create it with
+the same protections if upgrading an existing secret directory).
+Keep `DEEPSEEK_ENABLED=false` and automatic sending off for V1. To configure
+DeepSeek after approval, put the token in that file, set `DEEPSEEK_MODEL`,
+and finish the price, limits and activation steps in
+[AI administration](ai-administration.md#configure-and-enable). Apply secret
+changes by recreating the API.
+
+For a separately authorized Meta setup,
 install scoped Meta credentials in the mounted files, set the matching
 identifiers in `deploy/.env`, then recreate `api` (this also refreshes rewritten
 secret-file bind mounts). Use the existing CLI:
@@ -184,9 +247,11 @@ dc exec api bi3li-entrypoint python -m app.cli associate-whatsapp --email operat
 ```
 
 Register `https://<hostname>/api/v1/whatsapp/webhook` with Meta only after
-approval. The send path still requires the configured authorized recipient and
-the existing service-window checks. This procedure does not onboard general
-customer recipients or authorize real messages.
+approval and subscribe the WABA's `messages` field. The Meta settings require
+`META_AUTHORIZED_RECIPIENT` even with outbound disabled; use the explicitly
+approved operator/test number. The send path still requires that single
+recipient and the existing service-window checks. This procedure does not
+onboard general customer recipients or authorize real messages.
 
 ## 4. Operate and release
 

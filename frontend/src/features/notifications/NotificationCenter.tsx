@@ -8,6 +8,7 @@ import { ApiError } from "../../lib/api";
 import { useCursorPages } from "../conversations/useCursorPages";
 import { LibraryDialog } from "../resources/LibraryDialog";
 import { loadNotifications, markAllNotifications, markNotification, notificationLabels, type NotificationItem } from "./api";
+import { DevicePushPreferences } from "./DevicePushPreferences";
 
 const dateTime = new Intl.DateTimeFormat("fr-MA", {
   dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Casablanca",
@@ -110,6 +111,7 @@ export function NotificationCenter({ connected, revision, invalidate, close, onE
       </div>
     </div>
     <div className="library-dialog-body notification-body">
+      <DevicePushPreferences />
       {!connected && <p className="notification-meta" role="status">Reconnexion en cours…</p>}
       {mutationError && <Alert tone="error">Impossible de modifier l’état de lecture. Réessayez.</Alert>}
       {list.error ? <Alert tone="error">

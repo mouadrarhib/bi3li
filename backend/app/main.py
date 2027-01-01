@@ -21,6 +21,8 @@ from app.customer_intelligence.router import router as customer_intelligence_rou
 from app.customer_intelligence.worker import intelligence_lifespan
 from app.db.session import get_db
 from app.labels.router import router as labels_router
+from app.notifications.push_router import router as push_router
+from app.notifications.push_service import push_lifespan
 from app.notifications.router import router as notifications_router
 from app.operations.router import router as operations_router
 from app.realtime.router import router as realtime_router
@@ -47,6 +49,7 @@ async def lifespan(app: FastAPI):
     async with (
         media_worker_lifespan(app, auto_transcribe=auto_transcribe),
         commercial_projection_lifespan(),
+        push_lifespan(),
         intelligence_lifespan(),
         reply_preparation_lifespan(auto_transcribe=auto_transcribe) as preparations,
         transcription_notifications_lifespan(
@@ -96,6 +99,7 @@ app.include_router(conversations_router)
 app.include_router(customer_intelligence_router)
 app.include_router(labels_router)
 app.include_router(notifications_router)
+app.include_router(push_router)
 app.include_router(operations_router)
 app.include_router(realtime_router)
 app.include_router(reply_suggestions_router)

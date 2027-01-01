@@ -62,6 +62,135 @@ test("Notifications update live and preserve a draft and Client Fiche edit", asy
   assert.deepEqual(sends, []);
 });
 
+test("The installable worker caches only public icons and opens an authorized push target", async (t) => {
+  const { page } = await inbox(t, { width: 390, notifications: true });
+  const context = page.context();
+  const endpoint = "https://web.push.apple.com/synthetic";
+  const delivery = id(770);
+  let permitted = true;
+  let lookups = 0;
+  await context.route("**/api/v1/notifications/push/target", async (route) => {
+    assert.deepEqual(route.request().postDataJSON(), { id: delivery, endpoint });
+    assert.equal(route.request().headers()["origin"], origin);
+    lookups++;
+    await route.fulfill(permitted ? {
+      json: { kind: "callback_due", conversation_id: first, record_id: id(799) },
+    } : { status: 404, json: { detail: "Notification unavailable" } });
+  });
+  const manifest = await (await context.request.get(`${origin}/manifest.webmanifest`)).json();
+  assert.equal(manifest.display, "standalone");
+  assert.equal(manifest.start_url, "/conversations");
+  assert.equal(manifest.scope, "/");
+  for (const { src, sizes } of manifest.icons) {
+    const image = await (await context.request.get(`${origin}${src}`)).body();
+    const [width, height] = sizes.split("x").map(Number);
+    assert.equal(image.readUInt32BE(16), width);
+    assert.equal(image.readUInt32BE(20), height);
+  }
+  await page.waitForFunction(() => !!globalThis.navigator.serviceWorker.controller);
+  const worker = context.serviceWorkers()[0];
+  await worker.evaluate((url) => {
+    globalThis.registration.pushManager.getSubscription = async () => ({ endpoint: url });
+    // Simulate the OS tray while keeping worker push/lookup/click handlers real.
+    const tray = new Map();
+    globalThis.registration.showNotification = async (title, options) => {
+      tray.set(options.tag, { title, ...options, close: () => tray.delete(options.tag) });
+    };
+    globalThis.registration.getNotifications = async () => [...tray.values()];
+  }, endpoint);
+  await page.evaluate(async () => {
+    const image = new globalThis.Image();
+    image.src = "/pwa/icon-192.png";
+    await image.decode();
+    await globalThis.fetch("/api/v1/notifications");
+  });
+  const cached = await worker.evaluate(async () => {
+    const cache = await globalThis.caches.open("bi3li-public-icons-v1");
+    return (await cache.keys()).map((request) => new URL(request.url).pathname);
+  });
+  assert.deepEqual(cached, ["/pwa/icon-192.png"]);
+
+  const push = () => worker.evaluate((identifier) => new Promise((resolve, reject) => {
+    const event = new globalThis.Event("push");
+    Object.assign(event, {
+      data: { json: () => ({ id: identifier }) },
+      waitUntil: (work) => work.then(resolve, reject),
+    });
+    globalThis.dispatchEvent(event);
+  }), delivery);
+  await push();
+  await push();
+  const shown = await worker.evaluate(async () => (await globalThis.registration.getNotifications())
+    .map(({ title, body, tag }) => ({ title, body, tag })));
+  assert.deepEqual(shown, [{
+    title: "Bi3Li", body: "Rappel téléphonique à échéance", tag: `bi3li-push-${delivery}`,
+  }]);
+  await worker.evaluate(async () => {
+    const [client] = await globalThis.clients.matchAll({ type: "window" });
+    // Only the OS can grant focus activation. Keep the real client postMessage.
+    Object.getPrototypeOf(client).focus = async () => client;
+    const [notification] = await globalThis.registration.getNotifications();
+    await new Promise((resolve, reject) => {
+      const event = new globalThis.Event("notificationclick");
+      Object.assign(event, { notification, waitUntil: (work) => work.then(resolve, reject) });
+      globalThis.dispatchEvent(event);
+    });
+  });
+  await page.waitForURL(`**/conversations/${first}?action=fiche_sales_record&record=${id(799)}`);
+  await page.getByRole("dialog", { name: "Dossier de conversation" }).waitFor();
+  permitted = false;
+  await push();
+  assert.equal(await worker.evaluate(async () => (await globalThis.registration.getNotifications()).length), 0);
+  assert.equal(lookups, 4);
+});
+
+test("Mobile notification permission and the device preference change only after an explicit tap", async (t) => {
+  const { page, pushState } = await inbox(t, { width: 390, mobilePush: true });
+  const bell = page.getByRole("button", { name: "Notifications", exact: true });
+  await bell.click();
+  const settings = page.getByRole("region", { name: "Notifications sur cet appareil" });
+  const enable = settings.getByRole("button", { name: "Activer", exact: true });
+  await enable.waitFor();
+  assert.deepEqual(pushState.writes, []);
+  assert.equal(await page.evaluate(() => globalThis.pushPermissionRequests), 0);
+  await enable.click();
+  await settings.getByText("Activées pour cette session.").waitFor();
+  assert.deepEqual(pushState.writes, ["PUT"]);
+  assert.equal(await page.evaluate(() => globalThis.pushPermissionRequests), 1);
+  await settings.getByRole("button", { name: "Désactiver", exact: true }).click();
+  await enable.waitFor();
+  assert.deepEqual(pushState.writes, ["PUT", "DELETE"]);
+});
+
+for (const width of [360, 390, 430, 768, 1440]) {
+  test(`Inbox and Resources fit ${width}px with reachable navigation`, async (t) => {
+    const { page } = await inbox(t, { width });
+    await page.goto(`${origin}/conversations`);
+    const nav = page.getByRole("navigation", { name: "Workspace" });
+    await nav.getByRole("link", { name: "Inbox" }).waitFor();
+    assert.equal(await page.locator("html").evaluate((root) => root.scrollWidth), width);
+    for (const control of await nav.getByRole("link").all()) {
+      const box = await control.boundingBox();
+      assert.ok(box && box.width >= 44 && box.height >= 44);
+    }
+    await nav.getByRole("link", { name: "Resources" }).click();
+    const search = page.getByRole("searchbox", { name: "Search resources" });
+    await search.waitFor();
+    await search.fill("Documentation");
+    if (width === 390) {
+      await page.setViewportSize({ width, height: 500 });
+      await page.locator("html[data-workspace-keyboard]").waitFor({ state: "attached" });
+      assert.ok(await nav.isHidden());
+      assert.ok(await search.isVisible());
+      await search.blur();
+      await page.setViewportSize({ width, height: 820 });
+    }
+    assert.equal(await page.locator("html").evaluate((root) => root.scrollWidth), width);
+    await nav.getByRole("link", { name: "Inbox" }).click();
+    await page.waitForURL("**/conversations");
+  });
+}
+
 for (const width of [360, 390, 430, 768, 1440]) {
   for (const theme of ["light", "dark"]) {
     test(`Notifications fit ${width}px in ${theme} mode`, async (t) => {
@@ -365,13 +494,36 @@ after(async () => {
 });
 
 async function inbox(t, { width = 1440, theme = "light", fail = false, delayFirst = false, pilotage = false,
-  notifications = false } = {}) {
+  notifications = false, mobilePush = false } = {}) {
   const page = await browser.newPage({
     viewport: { width, height: width < 768 ? 820 : 900 }, hasTouch: width < 768, colorScheme: theme,
     reducedMotion: "reduce",
   });
   t.after(() => page.close());
   page.setDefaultTimeout(6000);
+  const pushState = { enabled: false, writes: [] };
+  if (mobilePush) {
+    await page.addInitScript(() => {
+      let subscription;
+      let permission = "default";
+      Object.defineProperty(globalThis.Notification, "permission", { get: () => permission });
+      globalThis.pushPermissionRequests = 0;
+      globalThis.PushManager.prototype.getSubscription = async () => subscription ?? null;
+      globalThis.PushManager.prototype.subscribe = async (options) => {
+        globalThis.pushPermissionRequests++;
+        permission = "granted";
+        subscription = {
+          endpoint: "https://web.push.apple.com/synthetic",
+          options: { applicationServerKey: options.applicationServerKey.buffer },
+          toJSON: () => ({
+            endpoint: "https://web.push.apple.com/synthetic", keys: { p256dh: "key", auth: "secret" },
+          }),
+          unsubscribe: async () => { subscription = undefined; return true; },
+        };
+        return subscription;
+      };
+    });
+  }
   const records = new Map([[first, fixture(first)], [second, fixture(second, false)]]);
   let socket, connections = 0;
   const sends = [], forbidden = [], reads = [], chatReads = [], messageReads = [], updates = [], search = [];
@@ -428,6 +580,16 @@ async function inbox(t, { width = 1440, theme = "light", fail = false, delayFirs
     const message = (message_id, content) => ({ id: message_id, direction: "inbound", message_type: "text", content,
       attachments: [], status: "received", idempotency_key: null, message_timestamp: at, reply_to: null, reply_to_id: null });
     if (path === "/api/v1/auth/me") return json({ id: id(100), email: "ventes@example.test", full_name: "Conseiller Bi3Li" });
+    if (path === "/api/v1/notifications/push/status") return json({
+      enabled: pushState.enabled, public_key: mobilePush ? "A".repeat(87) : null,
+      session_id: id(800), user_id: id(100),
+    });
+    if (mobilePush && path === "/api/v1/notifications/push/subscription") {
+      assert.equal(req.postDataJSON().session_id, id(800));
+      pushState.writes.push(req.method());
+      pushState.enabled = req.method() === "PUT";
+      return route.fulfill({ status: 204 });
+    }
     if (path === "/api/v1/notifications/unread") return json({ unread: notices.filter((row) => !row.read_at).length });
     if (path === "/api/v1/notifications") {
       const unread = notices.filter((row) => !row.read_at);
@@ -452,6 +614,7 @@ async function inbox(t, { width = 1440, theme = "light", fail = false, delayFirs
     }, ...(pilotage ? [{ id: queueLabel, name: "Flotte", kind: "custom", color: "teal", customer_count: 1 }] : [])]);
     if (path === "/api/v1/account/automatic-sending") return json({ enabled: false, test_recipient_configured: false, activity: [] });
     if (path === "/api/v1/conversations") return list([details(first), details(second)]);
+    if (path === "/api/v1/resources") return json([resource]);
     if (path === "/api/v1/vehicle-models") return json(pilotage
       ? [{ id: queueModel, make: "Renault", model: "Trafic", archived: false, cover_id: null }] : []);
     if (path === "/api/v1/commercial/summary" && pilotage) {
@@ -607,7 +770,7 @@ async function inbox(t, { width = 1440, theme = "light", fail = false, delayFirs
   await page.goto(`${origin}${pilotage ? "/pilotage" : `/conversations/${first}`}`);
   const dialog = page.getByRole("dialog", { name: "Dossier de conversation" });
   return {
-    page, dialog, open, records, sends, forbidden, reads, chatReads, messageReads, updates, search, release,
+    page, dialog, open, records, sends, forbidden, reads, chatReads, messageReads, updates, search, release, pushState,
     queueQueries, summaryQueries,
     failQueue(value) { failQueue = value; },
     failSummary(value) { summaryUnavailable = value; },

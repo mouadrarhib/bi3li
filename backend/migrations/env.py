@@ -14,6 +14,7 @@ from app.customer_intelligence import models as intelligence_models  # noqa: F40
 from app.db.base import Base
 from app.labels import models as label_models  # noqa: F401
 from app.notifications import models as notification_models  # noqa: F401
+from app.notifications import push_models  # noqa: F401
 from app.operations import models as operations_models  # noqa: F401
 from app.reply_suggestions import models as reply_models  # noqa: F401
 from app.resource_library import models as resource_models  # noqa: F401

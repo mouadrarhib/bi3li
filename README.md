@@ -7,6 +7,10 @@ and shared app wiring. Unused modules are placeholders.
 For the production-shaped Docker stack, local HTTPS staging and the VPS release
 procedure, see [Deployment](docs/deployment.md). The Docker defaults bind to
 loopback and disable DeepSeek and WhatsApp sending.
+For the V1 launch decision, setup controls, and remaining release gates, see
+[Milestone 12.8 — V1 release readiness](docs/v1-release-readiness.md).
+For a fresh installation of the frozen `v1.0.0` release, use the
+[V1 production runbook](docs/v1-production-install.md).
 See [Private AI administration](docs/ai-administration.md) for sales account
 provisioning, on/off controls, pricing and budget enforcement.
 See [Production security and customer data](docs/production-security.md) for
@@ -1282,9 +1286,23 @@ Open **Alertes** from workspace navigation or the mobile conversation header.
 The notification center shows unread counts and links to existing assistance
 and Client Fiche controls. Apply `python -m alembic upgrade head` before
 starting the API. The existing commercial worker processes reminders from
-PostgreSQL. See the [notification rules and mobile push audit](docs/commercial-notifications.md).
+PostgreSQL. See the [notification rules](docs/commercial-notifications.md).
 See the [commercial verification closeout](docs/commercial-verification.md)
 for combined workflow tests, performance measurements, and local deployment checks.
+
+### Install Bi3Li and enable mobile notifications
+
+On Android, install Bi3Li from Chrome’s browser menu. On iOS 16.4 or later,
+open the HTTPS site in Safari, use **Share → Add to Home Screen**, and launch
+Bi3Li from its new icon. Once signed in, open **Alertes → Notifications sur cet
+appareil → Activer**. Each device opts in separately. Signing out or having
+the session expire stops push on that session; sign in and opt in again to resume.
+
+From `backend/`, reinstall the backend dependencies and run
+`python -m alembic upgrade head`. Configure the optional backend-only
+`BI3LI_PUSH_VAPID_PRIVATE_KEY` and `BI3LI_PUSH_VAPID_SUBJECT` variables to
+enable delivery. See [setup and smartphone acceptance](docs/mobile-push-acceptance.md)
+for key setup, HTTPS requirements and the private test procedure.
 
 ### Client fiche API
 

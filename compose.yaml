@@ -279,7 +279,7 @@ services:
     security_opt: [no-new-privileges:true]
     logging: *logs
     cpus: ${BI3LI_ASR_CPUS:-3}
-    mem_limit: 4g
+    mem_limit: ${BI3LI_ASR_MEMORY_LIMIT:-3g}
 
   transcription:
     <<: *runtime

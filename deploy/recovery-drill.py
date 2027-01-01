@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 import httpx
+import pyotp
 from staging_smoke_support import API, LocalStack, fixtures
 
 
@@ -24,10 +25,9 @@ def enroll(stack: LocalStack, client: httpx.Client, email: str, password: str) -
         client.post(f"{API}/auth/mfa/setup").raise_for_status()
     else:
         assert step == "mfa_required"
-    code = stack.python("""
+    secret = stack.python("""
 import sys
 from cryptography.fernet import Fernet
-import pyotp
 from sqlalchemy import select
 from app.auth.models import MFAFactor, User
 from app.core.config import AuthSettings
@@ -35,9 +35,15 @@ from app.db.session import get_session_factory
 with get_session_factory()() as db:
     factor = db.scalar(select(MFAFactor).join(User).where(User.email == sys.argv[1]))
     cipher = Fernet(AuthSettings().mfa_encryption_key.get_secret_value())
-    print(pyotp.TOTP(cipher.decrypt(factor.encrypted_secret.encode()).decode()).now())
+    print(cipher.decrypt(factor.encrypted_secret.encode()).decode())
 """, email)
-    client.post(f"{API}/auth/mfa/verify", json={"code": code}).raise_for_status()
+    totp = pyotp.TOTP(secret)
+    attempt = time.time()
+    response = client.post(f"{API}/auth/mfa/verify", json={"code": totp.at(attempt)})
+    # A slow fixture request can cross into the next TOTP period.
+    if response.status_code == 401 and time.time() // totp.interval > attempt // totp.interval:
+        response = client.post(f"{API}/auth/mfa/verify", json={"code": totp.now()})
+    response.raise_for_status()
 
 
 def send_webhook(client: httpx.Client, key: bytes, *, messages=(), statuses=()) -> None:
@@ -166,7 +172,9 @@ root = Path("/var/lib/bi3li/media")
             '--passphrase-file "$BI3LI_BACKUP_KEY_FILE" --decrypt "$1" | tar -t -f -',
             "config-inspection", str(backup / "config.tar.gpg"), capture=True,
         )
-        assert {"db_admin", "db_app", "db_migrate", "mfa", "meta_access"} <= set(fixture_config.splitlines())
+        assert {"db_admin", "db_app", "db_migrate", "mfa", "meta_access", "deepseek_key"} <= set(
+            fixture_config.splitlines()
+        )
         step = client.get(f"{API}/conversations/{conversation}/fiche").raise_for_status().json()["revision"]
         client.post(f"{API}/conversations/{conversation}/fiche/sales", json={
             "expected_revision": step, "entry": {"kind": "task", "action": "follow_up",
@@ -293,13 +301,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sample", type=Path, required=True)
     parser.add_argument("--browser", action="store_true")
+    parser.add_argument("--release", default="v1-rc-final")
     parser.add_argument("--source-port", type=int, default=20443)
     parser.add_argument("--restore-port", type=int, default=21443)
     parser.add_argument("--proxy-subnet", type=IPv4Network, default=IPv4Network("10.203.85.0/28"))
     args = parser.parse_args()
     with TemporaryDirectory(prefix="bi3li124-", ignore_cleanup_errors=True) as temporary:
         directory = Path(temporary)
-        source, restored = fixtures(directory, args.sample, args.proxy_subnet, args.source_port, args.restore_port)
+        source, restored = fixtures(
+            directory, args.sample, args.proxy_subnet, args.source_port, args.restore_port,
+            release=args.release,
+        )
+        (directory / "deepseek_key").touch(mode=0o600)
+        (directory / "deepseek_key").write_text(token_hex(32))
         try:
             verify(source, restored, directory, browser=args.browser)
         finally:

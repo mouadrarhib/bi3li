@@ -87,6 +87,7 @@ class LocalStack:
 
 def fixtures(
     directory: Path, sample: Path, subnet: IPv4Network, source_port: int, restore_port: int,
+    *, release: str,
 ) -> tuple[LocalStack, LocalStack]:
     context = subprocess.check_output(["docker", "context", "inspect", "--format",
                                        "{{.Endpoints.docker.Host}}"], text=True).strip()
@@ -100,7 +101,7 @@ def fixtures(
     assert spec and spec.loader
     fixture = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fixture)
-    env_file = fixture.provision(directory, sample, "staging-12.4", ROOT / ".local/deploy-models",
+    env_file = fixture.provision(directory, sample, release, ROOT / ".local/deploy-models",
                                  source_port, subnet)
     # Use the same fixture credentials and model assets against a distinct cluster.
     env_file.write_text(env_file.read_text() + (

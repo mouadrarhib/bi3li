@@ -81,6 +81,7 @@ class MFAFactor(Base):
 
 class UserSession(Base):
     __tablename__ = "user_sessions"
+    __table_args__ = (UniqueConstraint("user_id", "id", name="uq_user_sessions_owner_id"),)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), index=True)

@@ -16,6 +16,15 @@ class Settings(BaseSettings):
     app_name: str = "Bi3Li"
 
 
+class PushSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="BI3LI_PUSH_", env_file=ENV_FILE, extra="ignore", hide_input_in_errors=True
+    )
+
+    vapid_private_key: SecretStr | None = None
+    vapid_subject: str = ""
+
+
 class AuthSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="BI3LI_AUTH_", env_file=ENV_FILE, extra="ignore", hide_input_in_errors=True

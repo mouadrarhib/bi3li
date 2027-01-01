@@ -107,6 +107,7 @@ async def api(sessions, tmp_path):
         phone_number_id=owner.phone_id,
         display_number="12025550101",
         authorized_recipient=owner.recipient,
+        outbound_enabled=True,
         api_version="v99.0",
         access_token="test-token",
         app_secret="test-secret",

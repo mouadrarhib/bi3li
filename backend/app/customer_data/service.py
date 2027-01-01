@@ -8,6 +8,7 @@ from sqlalchemy import ColumnElement, Table, delete, func, inspect, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app.ai_admin import models as ai_admin_models  # noqa: F401
 from app.assistance import models as assistance_models  # noqa: F401
 from app.commercial import models as commercial_models  # noqa: F401
 from app.contacts.models import Contact
@@ -18,6 +19,7 @@ from app.customer_intelligence import models as intelligence_models  # noqa: F40
 from app.db.base import Base
 from app.labels import models as label_models  # noqa: F401
 from app.notifications import models as notification_models  # noqa: F401
+from app.notifications import push_models  # noqa: F401
 from app.operations import models as operations_models  # noqa: F401
 from app.reply_suggestions import models as reply_models  # noqa: F401
 from app.resource_library import models as resource_models  # noqa: F401
@@ -31,7 +33,7 @@ CONVERSATION_TABLES = (
     "conversation_assistance", "customer_intelligence_operations", "customer_intelligence_entries",
     "customer_intelligence_jobs", "resource_recommendation_reviews", "reply_preparations",
     "message_resource_items", "conversation_resource_vehicles", "automatic_send_activity",
-    "commercial_notifications",
+    "push_deliveries", "commercial_notifications",
 )
 
 

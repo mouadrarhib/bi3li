@@ -185,6 +185,7 @@ def seed(
         phone_number_id=phone,
         authorized_recipient=TARGET,
         auto_send_test_recipient=TARGET,
+        outbound_enabled=True,
         display_number="12025550125",
         api_version="v22.0",
     )
