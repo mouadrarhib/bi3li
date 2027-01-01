@@ -1,0 +1,42 @@
+# Opt in after configuring the existing paired GoWA slot. This reuses Caddy
+# and the existing private networks; it does not publish a GoWA port.
+services:
+  web:
+    environment:
+      BI3LI_GOWA_RELAY_IP: ${BI3LI_PROXY_IP:-10.203.81.2}
+      BI3LI_API_UPSTREAM: ${BI3LI_API_PROXY_IP:-10.203.81.3}:8000
+    networks:
+      proxy:
+        aliases: [bi3li-gowa-relay.internal]
+      speech: {}
+    volumes:
+      - type: bind
+        source: ./deploy/local-gowa.caddy
+        target: /etc/caddy/local.d/gowa.caddy
+        read_only: true
+        bind:
+          create_host_path: false
+          selinux: z
+  api:
+    environment:
+      BI3LI_GOWA_CA_FILE: /run/secrets/BI3LI_GOWA_CA
+      BI3LI_OPS_LOCAL_PROTECTION_UNVERIFIED: "true"
+      DEEPSEEK_ENABLED: "true"
+      DEEPSEEK_MODEL: deepseek-flash
+    networks:
+      public:
+        gw_priority: 1
+    secrets:
+      - source: local_gowa_ca
+        target: BI3LI_GOWA_CA
+      - source: local_deepseek
+        target: DEEPSEEK_API_KEY
+  ops:
+    environment:
+      BI3LI_OPS_LOCAL_PROTECTION_UNVERIFIED: "true"
+
+secrets:
+  local_gowa_ca:
+    file: ${BI3LI_HEALTH_CA_FILE:?Set the local Caddy CA certificate path}
+  local_deepseek:
+    file: ${BI3LI_CONFIG_SECRETS:?Set the deployment secrets directory}/deepseek_key

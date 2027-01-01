@@ -12,20 +12,25 @@ window are blocked. A model draft is not permission to send.
 
 ## Before requesting activation
 
-1. Verify encryption at rest for live storage and complete an isolated restore
-   from an independent encrypted backup. Review the customer notice, data
-   retention and approval to send the necessary conversation content to
-   DeepSeek. The current local Docker pilot does not yet meet these gates.
+1. Review the customer notice, retention and authorization to send necessary
+   conversation content to DeepSeek. Verify live-storage encryption and an
+   independent restore before a production rollout. For the explicitly
+   accepted local-only exception, the commercial overlay reports both as
+   **unverified warnings** in Operations. It does not waive data-handling
+   requirements, clear recovery holds or alter storage-pressure protections.
 2. Keep the existing GoWA device and volume. Confirm the signed webhook target
    and signing secret for the exact owner-bound slot. Configure a private HTTPS
    GoWA origin with a certificate trusted by the backend container. The
    management-only HTTP origin is deliberately incompatible with sending.
-3. On that already-paired slot, provision a separate key scoped to **only**
-   `whatsapp:read` and `whatsapp:send` for the same device. Put it in
-   `production_send_api_key` and set `production_auto_send: true` in that
-   private `GOWA_DEVICES` entry after the operator approves staging the
-   configuration. Keep the existing `api_key` and `webhook_secret` separate.
-   Check the provider's key scopes directly: the app's read-only connection
+3. GoWA v10.11.1 supports **one active device key per slot**. Rotate only the
+   already-paired slot's REST key to `whatsapp:read` and `whatsapp:send`.
+   Put it in `api_key`, set `use_device_key_for_commercial_replies: true`,
+   keep `manage_session` off, and keep `webhook_secret` separate. Set
+   `commercial_manual_replies: true` for explicit inbox sends and
+   `production_auto_send: true` to allow the owner to authorize automation.
+   No session-management scope is needed. Where a provider supports separate
+   keys, `production_send_api_key` remains an alternative to the shared key.
+   Check GoWA's key scopes directly: the app's read-only connection
    probe verifies device and linked identity, and does not prove send scope.
    Do not replace the paired session, scan a QR code, or import history.
 4. Load the API key as a private backend secret; configure `DEEPSEEK_MODEL=deepseek-flash`.
@@ -43,6 +48,30 @@ window are blocked. A model draft is not permission to send.
 
    The corresponding peak entries in the nanodollars-per-token price fields
    are `6`, `300` and `1200`. Recheck before publication.
+
+## Existing local Docker pilot
+
+Append `compose.local-commercial.yaml` to the existing Compose layers. The
+overlay reuses Caddy and the existing Docker networks. Caddy terminates TLS on
+`bi3li-gowa-relay.internal:8443`, bound to the internal proxy interface; no
+relay port is published. Point `GOWA_BASE_URL` at that HTTPS origin and keep
+`GOWA_PRIVATE_MANAGEMENT_HTTP=false`. The API trusts the existing local Caddy
+CA only for its GoWA client. GoWA reaches Bi3Li's signed webhook on the
+existing internal speech network at
+`http://api:8000/api/v1/whatsapp/gowa/webhook/<slot>`; subscribe to
+`message,message.ack`. Keep the GoWA instance, slot and volumes. Do not
+change bindings or import history.
+
+The DeepSeek capability is prepared in the API container. Run
+`bash scripts/load-local-deepseek-key.sh` from a terminal and paste the key
+at the hidden prompt. It writes to the private `deepseek_key` file and
+recreates only the API while AI processing is paused. Keep that file out
+of Git and never paste the key into the browser or CLI arguments. Then use
+**Administration** with recent MFA to
+set the two platform and two owner budgets and enable or pause AI processing.
+Use **Account settings** to enable reply preparation and separately authorize
+or pause production replies. Explicit manual replies are sent only when a
+signed-in owner presses **Send** in an eligible conversation.
 
 ## One controlled live activation window (requires separate approval)
 

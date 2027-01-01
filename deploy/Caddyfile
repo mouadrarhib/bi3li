@@ -41,7 +41,7 @@ https://{$BI3LI_HOST:localhost} {
 		request_body {
 			max_size 3145728
 		}
-		reverse_proxy api:8000
+		reverse_proxy {$BI3LI_API_UPSTREAM:api:8000}
 	}
 
 	@upload path_regexp ^/api/v1/(conversations/[^/]+/messages/media|resources/[^/]+/items/upload|vehicle-models/[^/]+/cover)$
@@ -49,7 +49,7 @@ https://{$BI3LI_HOST:localhost} {
 		request_body {
 			max_size 100065536
 		}
-		reverse_proxy api:8000
+		reverse_proxy {$BI3LI_API_UPSTREAM:api:8000}
 	}
 
 	@api path /api /api/*
@@ -57,7 +57,7 @@ https://{$BI3LI_HOST:localhost} {
 		request_body {
 			max_size 131072
 		}
-		reverse_proxy api:8000 {
+		reverse_proxy {$BI3LI_API_UPSTREAM:api:8000} {
 			stream_close_delay 30s
 		}
 	}
@@ -75,3 +75,5 @@ http://127.0.0.1:2016 {
 	root * /srv
 	file_server
 }
+
+import /etc/caddy/local.d/*.caddy

@@ -20,6 +20,7 @@ class OperationsSettings(BaseSettings):
     queue_max_age_seconds: int = Field(default=300, gt=0)
     disk_min_free_percent: int = Field(default=15, ge=1, le=99)
     disk_critical_free_bytes: int = Field(default=GIB, gt=0)
+    local_protection_unverified: bool = False
 
 
 @lru_cache

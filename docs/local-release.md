@@ -62,9 +62,11 @@
 
 ## Commercial intake is a separate decision
 
-A healthy local release does not authorize commercial intake. Keep Meta and
-GoWA intake, DeepSeek and automatic sending off. Leave any already-paired GoWA
-instance and its storage untouched; do not re-pair or import history. Require
-verified live-storage encryption, an independent verified restore and explicit
-approval before enabling commercial intake. See
-[Operational recovery](operational-recovery.md).
+A healthy local release does not authorize commercial intake. Keep intake,
+DeepSeek and automatic sending off by default. The operator can explicitly
+accept unverified encryption and independent recovery for the loopback-only
+installation and use the [local commercial configuration](gowa-production-replies.md).
+That exception does not clear recovery holds or change customer-data requirements.
+Leave existing GoWA sessions paired and do not import history. For other
+environments, verify encryption and independent recovery before enabling intake.
+See [Operational recovery](operational-recovery.md).

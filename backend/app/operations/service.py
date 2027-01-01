@@ -3,6 +3,8 @@ from os import environ
 from urllib.error import URLError
 from urllib.request import urlopen
 
+from pydantic import ValidationError
+from pydantic_settings import SettingsError
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -24,6 +26,7 @@ from app.operations.storage import (
 from app.operations.telemetry import heartbeat_age, storage_failure_age, webhook_counts
 from app.reply_suggestions.models import ReplyPreparation
 from app.transcription.models import MessageTranscription
+from app.whatsapp.gowa_config import GoWASettings
 from app.whatsapp.media import MediaStorage
 
 from .queries import active_hold, unknown_sends, unreviewed_count
@@ -91,6 +94,13 @@ def infrastructure(db: Session, settings: OperationsSettings) -> list[Check]:
         _disk_check("PostgreSQL filesystem", host_disks.get("db"), settings, pauses_work=True),
         _disk_check("Backup repository filesystem", host_disks.get("backup"), settings, pauses_work=False),
     ]
+    if settings.local_protection_unverified:
+        checks.extend([
+            Check(name="Local encryption at rest", state="warning",
+                  detail="Encryption of live Docker storage has not been verified."),
+            Check(name="Independent backup recovery", state="warning",
+                  detail="The local backup is on the same drive. An independent restore has not been verified."),
+        ])
     database_failure_age = storage_failure_age("database", settings.directory)
     for name, failure_age in (
         ("Database writes", database_failure_age),
@@ -115,6 +125,11 @@ def infrastructure(db: Session, settings: OperationsSettings) -> list[Check]:
     )))
     automatic = ASRAutomationSettings().auto_transcribe
     deepseek = environ.get("DEEPSEEK_ENABLED", "").lower() == "true"
+    try:
+        gowa = GoWASettings()
+        gowa_intake = gowa.enabled and bool(gowa.devices)
+    except (SettingsError, ValidationError):
+        gowa_intake = False
     if automatic:
         try:
             with urlopen(f"{str(ASRSettings().base_url).rstrip('/')}/health", timeout=2) as result:
@@ -131,7 +146,7 @@ def infrastructure(db: Session, settings: OperationsSettings) -> list[Check]:
             ("Commercial worker", "commercial.pulse", 60, True),
             ("Notification worker", "notifications.pulse", 60, True),
             ("WebSocket relay", "event-relay.pulse", 60, True),
-            ("Media worker", "media.pulse", 150, bool(environ.get("META_WABA_ID"))),
+            ("Media worker", "media.pulse", 150, gowa_intake or bool(environ.get("META_WABA_ID"))),
             ("Transcription worker", "transcription.pulse", 345, automatic),
             ("Dossier worker", "dossier.pulse", 180, deepseek),
             ("Reply worker 1", "reply-0.pulse", 180, deepseek),

@@ -33,7 +33,7 @@ from app.realtime.schemas import (
     MessageEventData,
 )
 from app.realtime.service import EventBatch, event_transaction
-from app.reply_suggestions.automatic_queries import stop_for_failed_delivery
+from app.reply_suggestions.automatic_queries import lock_contact, stop_for_failed_delivery
 from app.resource_library.models import MessageResourceItem
 from app.resource_library.service import lock_shareable_file, verify_shareable_text
 from app.whatsapp.automatic_target import (
@@ -261,26 +261,40 @@ def _send_outgoing(
                 or gowa_automatic_target(account, config, production=production) != settings
             ):
                 raise OutgoingMessageForbidden
-            recipient = (
-                production_recipient(db, account, contact) if production
-                else device.authorized_recipient if contact.phone_number == device.authorized_recipient else None
-            )
+            commercial_manual = dispatch_guard is None and automatic_send_id is None and device.commercial_manual_replies
+            if production or commercial_manual:
+                credentials = device.commercial_credentials()
+                if (credentials is None or not config.base_url.startswith("https://")
+                        or account.gowa_jid != f"{account.phone_number}@s.whatsapp.net"):
+                    raise OutgoingMessageForbidden
+                recipient = production_recipient(db, account, contact)
+                device = credentials
+            else:
+                recipient = device.authorized_recipient if contact.phone_number == device.authorized_recipient else None
             if not recipient:
                 raise OutgoingMessageForbidden
-            if production:
-                assert dispatch_guard is not None
-                credentials = device.production_credentials()
-                assert credentials is not None
-                device = credentials
+            if production or commercial_manual:
                 gowa_guard = dispatch_guard
+                bound_account_id = account.id
+                bound_jid = account.gowa_jid
 
-                def check_production_destination(session: Session, dispatching: bool) -> None:
-                    gowa_guard(session, dispatching)
+                def check_commercial_destination(session: Session, dispatching: bool) -> None:
+                    if gowa_guard is not None:
+                        gowa_guard(session, dispatching)
+                    else:
+                        lock_contact(session, **scope)
+                        lock_inbound_version(session, **scope)
+                        inbound = latest_inbound_at(session, **scope)
+                        clock = datetime.now(UTC)
+                        if inbound is None or not clock - CUSTOMER_SERVICE_WINDOW < inbound <= clock:
+                            raise AutomaticDispatchBlocked("window_closed")
                     latest = get_outgoing_target(session, **scope)
-                    if latest is None or production_recipient(session, *latest) != recipient:
+                    if (latest is None or not latest[0].is_active or latest[0].id != bound_account_id
+                            or latest[0].gowa_jid != bound_jid
+                            or production_recipient(session, *latest) != recipient):
                         raise AutomaticDispatchBlocked("unauthorized")
 
-                dispatch_guard = check_production_destination
+                dispatch_guard = check_commercial_destination
             gowa = (config.base_url, slot, device, account.gowa_jid, recipient)
         elif (
             client is None or not isinstance(settings, WhatsAppSettings)

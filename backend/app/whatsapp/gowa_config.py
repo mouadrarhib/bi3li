@@ -29,6 +29,8 @@ class GoWADeviceSettings(BaseModel):
     auto_send_test_recipient: str | None = None
     production_auto_send: bool = False
     production_send_api_key: SecretStr | None = None
+    commercial_manual_replies: bool = False
+    use_device_key_for_commercial_replies: bool = False
 
     @field_validator("api_key", "webhook_secret", "production_send_api_key")
     @classmethod
@@ -51,6 +53,10 @@ class GoWADeviceSettings(BaseModel):
             self.pairing_owner is not None and not self.manage_session
         ):
             raise ValueError("Pairing requires a designated owner, number and managed session.")
+        if self.use_device_key_for_commercial_replies and (
+            self.manage_session or self.production_send_api_key is not None
+        ):
+            raise ValueError("A shared device sending key must not be used for session management.")
         return self
 
     @property
@@ -60,7 +66,12 @@ class GoWADeviceSettings(BaseModel):
         return None
 
     def production_credentials(self) -> "GoWADeviceSettings | None":
-        if not self.production_auto_send or self.production_send_api_key is None:
+        return self.commercial_credentials() if self.production_auto_send else None
+
+    def commercial_credentials(self) -> "GoWADeviceSettings | None":
+        if self.use_device_key_for_commercial_replies:
+            return self
+        if self.production_send_api_key is None:
             return None
         return self.model_copy(update={"api_key": self.production_send_api_key})
 

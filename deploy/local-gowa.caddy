@@ -1,0 +1,10 @@
+# This listener is only reachable on the existing internal Docker proxy network.
+https://bi3li-gowa-relay.internal:8443 {
+	bind {$BI3LI_GOWA_RELAY_IP}
+	tls internal
+	@deviceApi path /devices/*/status /send/message /send/image /send/video /send/audio /send/file /message/*/download /statics/*
+	handle @deviceApi {
+		reverse_proxy bi3li-gowa.internal:3000
+	}
+	respond 404
+}

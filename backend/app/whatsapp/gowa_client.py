@@ -2,6 +2,8 @@ import re
 from collections.abc import Generator
 from datetime import datetime
 from hashlib import sha256
+from os import environ
+from ssl import create_default_context
 from time import monotonic
 from typing import Literal, Self
 from urllib.parse import quote, unquote
@@ -92,12 +94,14 @@ class GoWAClient:
         self.jid = jid
         self.recipient = recipient
         self.origin = httpx.URL(base_url)
+        ca_file = environ.get("BI3LI_GOWA_CA_FILE")
         self.http = httpx.Client(
             base_url=base_url,
             headers={"Authorization": f"Bearer {device.api_key.get_secret_value()}"},
             timeout=httpx.Timeout(12, connect=3),
             follow_redirects=False,
             trust_env=False,
+            verify=create_default_context(cafile=ca_file) if ca_file else True,
             transport=transport,
         )
 

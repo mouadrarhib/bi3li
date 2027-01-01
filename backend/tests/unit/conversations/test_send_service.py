@@ -27,6 +27,7 @@ from app.core.config import WhatsAppSettings
 from app.resource_library.models import MessageResourceItem, Resource, ResourceItem
 from app.resource_library.service import LibraryNotFound
 from app.whatsapp.client import WhatsAppAPIError, WhatsAppCloudClient
+from app.whatsapp.gowa_config import GoWASettings
 from app.whatsapp.media import MediaFile, MediaStorage
 from app.whatsapp.models import WhatsAppAccount
 from app.whatsapp.schemas import WebhookStatus
@@ -143,6 +144,38 @@ def test_pending_is_committed_before_sending_then_sent_is_persisted(outgoing):
         assert event.data.idempotency_key == result.idempotency_key
         assert event.data.message_id == result.id
     assert all(item.args[0] == outgoing.message.user_id for item in publish.call_args_list)
+
+
+@pytest.mark.parametrize("verified", [True, False])
+def test_commercial_gowa_manual_send_requires_a_verified_customer(outgoing, verified):
+    phone = "12025550102"
+    outgoing.account.provider = "gowa"
+    outgoing.account.phone_number_id = "gowa:lab"
+    outgoing.account.phone_number = "12025550101"
+    outgoing.account.gowa_jid = "12025550101@s.whatsapp.net"
+    outgoing.contact.phone_number = phone
+    device = {"api_key": "a" * 32, "webhook_secret": "b" * 32,
+              "use_device_key_for_commercial_replies": True, "commercial_manual_replies": True}
+    config = GoWASettings(
+        _env_file=None, enabled=True, outbound_enabled=True,
+        base_url="https://gowa.example.test", devices={"lab": device},
+    )
+    with (
+        patch("app.conversations.service.GoWASettings", return_value=config),
+        patch("app.conversations.service.GoWAClient") as transport,
+        patch("app.conversations.service.production_recipient", return_value=phone if verified else None),
+    ):
+        send = transport.return_value.__enter__.return_value.send_text
+        send.return_value = "provider-test"
+        if verified:
+            result, created = send_text(outgoing.db, None, None, **outgoing.args)
+            assert created and result.status == "sent"
+            assert transport.call_args.kwargs["recipient"] == phone
+            send.assert_called_once_with(CONTENT, message_id=outgoing.message.id)
+        else:
+            with pytest.raises(OutgoingMessageForbidden):
+                send_text(outgoing.db, None, None, **outgoing.args)
+            transport.assert_not_called()
 
 
 @pytest.mark.parametrize("resource", [False, True])
