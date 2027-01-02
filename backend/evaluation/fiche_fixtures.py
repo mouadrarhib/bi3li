@@ -38,7 +38,7 @@ def fleet(turn: int, context: dict) -> list[dict]:
                 currency="MAD",
                 on="o1",
             ),
-            _fact("je veux un crédit", "payment_method", "financing", on="v1"),
+            _fact("je veux un crédit", "payment_method", "financing", on="v1", owner_level="vehicle"),
             _fact("48 mois", "financing_duration", 48, on="v1"),
             _fact("35 000 DH d'apport", "down_payment", 35000, currency="MAD", on="v1"),
         ]
@@ -54,8 +54,8 @@ def fleet(turn: int, context: dict) -> list[dict]:
     return [
         _claim("opportunity", "Pour un autre achat, rien à voir avec la flotte"),
         _claim("vehicle", "Duster", model="Duster", on="n1"),
-        _fact("pour ma famille", "intended_usage", "ma famille", on="n2"),
-        _fact("je paie comptant", "payment_method", "cash", on="n1"),
+        _fact("pour ma famille", "intended_usage", "ma famille", on="n2", owner_level="vehicle"),
+        _fact("je paie comptant", "payment_method", "cash", on="n2", owner_level="purchase"),
     ]
 
 
@@ -71,14 +71,18 @@ def finance(turn: int, context: dict) -> list[dict]:
         return [
             _claim("opportunity", "بغيت نشري دوكر"),
             _claim("vehicle", "دوكر", model="دوكر", on="n1"),
-            _fact("عندي عقد دائم", "eligibility_support", "عندي عقد دائم", on="n1"),
-            _fact("بغيت ناخدو بالكريدي", "payment_method", "financing", on="n1"),
+            _fact(
+                "عندي عقد دائم", "eligibility_support", "عندي عقد دائم", on="n2",
+                owner_level="purchase", document_type="employment_contract",
+                document_status="reported_available",
+            ),
+            _fact("بغيت ناخدو بالكريدي", "payment_method", "financing", on="n2", owner_level="purchase"),
         ]
     if turn == 3:
         return [
             _fact("قدمت طلب التمويل", "financing_application_status", "submitted", on="o1"),
             _claim("event", "أنا جاهزة للشراء", kind="ready_to_purchase", on="o1"),
-            _claim("event", "خصني الطوموبيل فهاذ السيمانة", kind="within_7_days", on="o1"),
+            _claim("event", "خصني الطوموبيل فهاذ السيمانة", kind="within_7_days", on="v1", owner_level="purchase"),
         ]
     if turn == 4:
         detail = "J'ai signé le bon de commande"
@@ -99,13 +103,14 @@ def conflict(turn: int, context: dict) -> list[dict]:
     if turn == 1:
         return [_fact("Smiti Nabil", "first_name", "Nabil"), _fact("sakn f Salé", "city", "Salé")]
     if turn == 2:
-        return [_fact("J'habite à Rabat", "city", "Rabat")]
+        return [_fact("J'habite à Rabat", "city", "Rabat", revision_basis="assertion")]
     if turn == 3:
         return [
             _fact(
                 "Correction : j'habite à Témara, pas à Salé",
                 "city",
                 "Témara",
+                revision_basis="correction",
                 correct=_prior(context, "city", value="Salé"),
             )
         ]
@@ -132,6 +137,7 @@ def residence_change(turn: int, context: dict) -> list[dict]:
                 "Sefrou était une erreur : je vis à Fès.",
                 "city",
                 "Fès",
+                revision_basis="correction",
                 correct=_prior(context, "city", value="Sefrou"),
             )
         ]
@@ -140,6 +146,7 @@ def residence_change(turn: int, context: dict) -> list[dict]:
             "انتقلت من Fès ووليت ساكن فإفران.",
             "city",
             "إفران",
+            revision_basis="move",
             correct=_prior(context, "city", value="Fès"),
         )
     ]

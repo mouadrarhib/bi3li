@@ -252,12 +252,29 @@ class QuantityFact(_OpportunityTarget):
     value: int = Field(gt=0, le=2_147_483_647)
 
 
+SupportingDocumentType = Literal[
+    "employment_certificate", "employment_contract", "income_proof", "bank_statement",
+    "identity_document", "other",
+]
+SupportingDocumentStatus = Literal["reported_available", "reported_missing", "planned"]
+
+
 class ScopedPurchaseFact(_OpportunityTarget):
     field: Literal[
         "intended_usage", "eligibility_support", "customer_reported_progress",
         "salesperson_reported_progress",
     ]
     value: Detail
+
+    document_type: SupportingDocumentType | None = None
+    document_status: SupportingDocumentStatus | None = None
+
+    @model_validator(mode="after")
+    def check_document_report(self) -> "ScopedPurchaseFact":
+        if self.document_type is not None or self.document_status is not None:
+            if self.field != "eligibility_support" or self.document_type is None or self.document_status is None:
+                raise ValueError("Structured document reports require both fields on eligibility support.")
+        return self
 
 
 class _PlanOnly(_ContractModel):

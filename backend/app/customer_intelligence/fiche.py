@@ -61,6 +61,7 @@ from app.customer_intelligence.schemas import (
     MoneyFact,
     RecordEvent,
     Retract,
+    ScopedPurchaseFact,
     SetFact,
     VehicleNameFact,
 )
@@ -133,6 +134,8 @@ def _fact(item: Bound) -> FicheFact:
     if not isinstance(op, (SetFact, CorrectFact)):
         raise TypeError("Expected a fact observation.")
     return FicheFact(
+        document_type=op.fact.document_type if isinstance(op.fact, ScopedPurchaseFact) else None,
+        document_status=op.fact.document_status if isinstance(op.fact, ScopedPurchaseFact) else None,
         field="reported_sales_stage" if op.fact.field == "sales_stage" else op.fact.field,
         value=op.fact.value,
         currency=op.fact.currency if isinstance(op.fact, MoneyFact) else None,

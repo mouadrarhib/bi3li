@@ -30,6 +30,7 @@ from evaluation.fiche_cases import FicheCase
 from evaluation.fiche_city_checks import recorded_city_checks
 from evaluation.fiche_sales_checks import sales_checkpoint, sales_lifecycle, schedule_callback
 from evaluation.fiche_score import (
+    reviewed_wording_differences,
     differences,
     expectation,
     extraction_marks,
@@ -253,6 +254,7 @@ def exercise(sessions, case: FicheCase, exchange: Exchange, headers: dict, row: 
             )
             actual = fiche_marks(fiche, turns)
             changes = differences(expected, actual)
+            reviewed = reviewed_wording_differences(case, expected, actual)
             checks = _city_checks(fiche, case, index)
             edits = int(bool(case.manual_city and case.manual_city[0] <= index))
             checks["revision"] = fiche.revision == index + edits + sales_edits
@@ -287,6 +289,8 @@ def exercise(sessions, case: FicheCase, exchange: Exchange, headers: dict, row: 
                     "checks": checks,
                     "history_checks": history_checks(case, fiche, turns, index),
                     "differences": changes,
+                    "reviewed_wording_exact": all(checks.values())
+                    and not reviewed["missing"] and not reviewed["unexpected"],
                     "exact": all(checks.values())
                     and not changes["missing"]
                     and not changes["unexpected"],
@@ -345,6 +349,7 @@ def grade(case: FicheCase, row: dict) -> None:
     expected, final = expectation(case, protected_city=row.get("origin") == "reconstructed")
     row["extraction_differences"] = differences(expected, row.get("extracted", []))
     row["final_differences"] = differences(final, row.get("final", []))
+    row["reviewed_final_differences"] = reviewed_wording_differences(case, final, row.get("final", []))
     row["corrections"] = differences(
         [mark for mark in expected if mark.qualifier.startswith("correct:")],
         [mark for mark in row.get("extracted", []) if mark.qualifier.startswith("correct:")],

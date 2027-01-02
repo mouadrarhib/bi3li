@@ -115,6 +115,7 @@ def _known(field: FicheField | None) -> bool:
     return bool(
         field
         and field.value is not None
+        and field.document_status not in {"reported_missing", "planned"}
         and not field.budget_range_conflict
         and field.status in {"explicit", "manual_override", "provider_metadata"}
     )

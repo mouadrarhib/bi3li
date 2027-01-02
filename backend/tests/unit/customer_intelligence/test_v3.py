@@ -593,3 +593,100 @@ def test_stale_request_snapshot_cannot_redirect_a_correction(customer):
     )
     r = a.submit(msg, stale.proposals)
     assert r.issues and not r.automatic_review_safe and a.state.city.value == "Fès"
+
+
+@pytest.mark.parametrize("level", ["purchase", "vehicle"])
+def test_payment_anchor_preserves_resource_vehicle_context(customer, level):
+    from app.customer_intelligence.views import vehicle_context
+
+    analysis = ConversationAnalysis()
+    submit(analysis, customer("Clio"), {"type": "vehicle", "model": "Clio"})
+    before = vehicle_context(analysis.state)
+    receipt = submit(
+        analysis, customer("Je paie comptant.", "2"),
+        {"type": "fact", "field": "payment_method", "value": "cash",
+         "on": "v1", "owner_level": level},
+    )
+    assert not receipt.issues
+    purchase, = analysis.state.opportunities.values()
+    vehicle, = analysis.state.vehicles.values()
+    owner, other = (purchase, vehicle) if level == "purchase" else (vehicle, purchase)
+    assert owner["payment_method"].value == "cash"
+    assert "payment_method" not in other
+    assert vehicle_context(analysis.state) == before
+
+
+def test_city_assertion_keeps_target_for_later_move(customer):
+    analysis = ConversationAnalysis()
+    city = {"type": "fact", "field": "city"}
+    submit(analysis, customer("Rabat"), city | {"value": "Rabat"})
+    submit(analysis, customer("Je vis à Fès.", "2"),
+           city | {"value": "Fès", "revision_basis": "assertion", "correct": "f1"})
+    assert analysis.state.city.value == "Rabat"
+    assert any(item.value == "Fès" for item in analysis.state.conflicts)
+    receipt = submit(analysis, customer("Je viens de déménager de Rabat à Safi.", "3"),
+                     city | {"value": "Safi", "revision_basis": "move", "correct": "f1"})
+    assert not receipt.issues
+    assert analysis.state.city.value == "Safi"
+
+
+def test_vehicle_use_and_explicit_quantity_survive_omitting_inferred_interest(customer):
+    analysis = ConversationAnalysis()
+    receipt = submit(
+        analysis, customer("Pour la famille, je veux précisément 1 Duster."),
+        {"type": "opportunity"},
+        {"type": "vehicle", "model": "Duster", "on": "n1"},
+        {"type": "fact", "field": "intended_usage", "value": "famille",
+         "on": "n2", "owner_level": "vehicle", "q": "Pour la famille"},
+        {"type": "fact", "field": "quantity", "value": 1, "on": "n2", "q": "1 Duster"},
+        {"type": "fact", "field": "interest_level", "value": "high", "on": "n2",
+         "mode": "inferred"},
+    )
+    assert not receipt.issues
+    purchase, = analysis.state.opportunities.values()
+    vehicle, = analysis.state.vehicles.values()
+    assert "intended_usage" not in purchase
+    assert vehicle["intended_usage"].value == "famille"
+    assert vehicle["quantity"].value == 1
+    assert "interest_level" not in vehicle
+
+
+def test_finance_scope_applies_to_duration_and_down_payment(customer):
+    analysis = ConversationAnalysis()
+    submit(analysis, customer("Jumper"), {"type": "vehicle", "model": "Jumper"})
+    receipt = submit(
+        analysis, customer("Pour le Jumper, financement sur 60 mois et apport de 70 000 DH.", "2"),
+        {"type": "fact", "on": "v1", "owner_level": "vehicle", "field": "financing_duration",
+         "value": 60, "q": "Pour le Jumper, financement sur 60 mois"},
+        {"type": "fact", "on": "v1", "owner_level": "vehicle", "field": "down_payment",
+         "value": 70000, "currency": "MAD", "q": "apport de 70 000 DH"},
+    )
+    assert not receipt.issues
+    vehicle, = analysis.state.vehicles.values()
+    assert vehicle["financing_duration"].value == 60
+    assert vehicle["down_payment"].value == 70000
+
+
+@pytest.mark.parametrize("status", ["reported_available", "reported_missing", "planned"])
+def test_finance_document_preserves_report_status_and_source(customer, status):
+    from app.customer_intelligence.fiche import _fact
+
+    analysis = ConversationAnalysis()
+    submit(analysis, customer("Clio"), {"type": "vehicle", "model": "Clio"})
+    quote = {
+        "reported_available": "J’ai une attestation de travail.",
+        "reported_missing": "Je n’ai pas d’attestation de travail.",
+        "planned": "Je peux obtenir une attestation de travail.",
+    }[status]
+    receipt = submit(
+        analysis, customer(quote, str(uuid4())),
+        {"type": "fact", "on": "o1", "field": "eligibility_support",
+         "value": "attestation de travail", "document_type": "employment_certificate",
+         "document_status": status},
+    )
+    assert not receipt.issues
+    purchase, = analysis.state.opportunities.values()
+    fact = purchase["eligibility_support"]
+    assert _fact(fact).document_type == "employment_certificate"
+    assert _fact(fact).document_status == status
+    assert fact.operation.evidence == quote

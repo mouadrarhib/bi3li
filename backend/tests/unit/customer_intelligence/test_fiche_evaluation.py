@@ -71,3 +71,29 @@ def test_extraction_only_exchange_blocks_other_provider_phases_before_transport(
     live.handle_request.assert_not_called()
     assert budget.spent == 0
     assert calls == []
+
+
+def test_article_normalization_keeps_scope_and_strict_grade():
+    usage = Mark(2, "p2/Van", "intended_usage", value_key("intended_usage", "la livraison"))
+    shortened = replace(usage, value=value_key("intended_usage", "livraison"))
+    scores = metrics([([usage], [shortened]), ([usage], [replace(shortened, owner="p2")])])
+    assert scores["overall"]["exact"]["recall"] == [0, 2]
+    assert scores["overall"]["article_normalized"]["recall"] == [1, 2]
+
+
+def test_reviewed_finance_wording_keeps_owner_turn_and_modality():
+    from evaluation.fiche_cases import HOLDOUT
+    from evaluation.fiche_score import reviewed_wording_differences
+
+    case = next(case for case in HOLDOUT if case.name == "fiche-finance-holdout")
+    expected = Mark(2, "p2", "eligibility_support", value_key("eligibility_support", "عندي شهادة عمل"))
+    reviewed = replace(expected, value=value_key("eligibility_support", "شهادة عمل"))
+    assert not differences([expected], [reviewed])["matched"]
+    assert reviewed_wording_differences(case, [expected], [reviewed])["matched"] == [expected]
+    for actual in (
+        replace(reviewed, owner="p2/Clio"),
+        replace(reviewed, turn=3),
+        replace(reviewed, qualifier="inferred"),
+        replace(reviewed, value=value_key("eligibility_support", "يمكنني الحصول على شهادة عمل")),
+    ):
+        assert not reviewed_wording_differences(case, [expected], [actual])["matched"]
