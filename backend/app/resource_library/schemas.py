@@ -161,6 +161,7 @@ class CatalogResource(BaseModel):
     vehicle_id: UUID | None
     vehicle: str | None
     vehicle_model: str | None = Field(default=None, exclude=True)
+    formats: tuple[ItemKind, ...] = ()
 
 
 class ItemFilters(Page):

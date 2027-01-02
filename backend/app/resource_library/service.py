@@ -206,10 +206,12 @@ class ResourceLibrary:
         ids: list[UUID] | None = None,
     ) -> list[CatalogResource]:
         entries: dict[UUID, CatalogResource] = {}
+        formats: dict[UUID, set[ItemKind]] = {}
         for resource, item_id, kind, mime, size, make, model in queries.recommendation_items(
             self.db, self.user_id, limit=limit, ids=ids
         ):
-            if resource.id in entries:
+            item_kind = ItemKind(kind)
+            if item_kind in formats.get(resource.id, ()):
                 continue
             if kind != ItemKind.TEXT:
                 if mime is None:
@@ -218,6 +220,7 @@ class ResourceLibrary:
                     _require_media_file(storage, item_id, size)
                 except (LibraryNotFound, OSError):
                     continue
+            formats.setdefault(resource.id, set()).add(item_kind)
             entries[resource.id] = CatalogResource(
                 id=resource.id,
                 title=resource.title,
@@ -226,7 +229,10 @@ class ResourceLibrary:
                 vehicle=f"{make} {model}" if make is not None and model is not None else None,
                 vehicle_model=model,
             )
-        return list(entries.values())
+        return [
+            entry.model_copy(update={"formats": tuple(sorted(formats[entry.id]))})
+            for entry in entries.values()
+        ]
 
     def _contact_id(self, conversation_id: UUID) -> UUID:
         contact_id = queries.owned_contact_id(self.db, self.user_id, conversation_id)

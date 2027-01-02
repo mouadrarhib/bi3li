@@ -12,7 +12,7 @@ import httpx
 
 from app.customer_intelligence.provider import DeepSeekExtractor, ExtractionError
 from app.customer_intelligence.state import CustomerState
-from app.resource_library.schemas import CatalogResource, CatalogVehicle
+from app.resource_library.schemas import CatalogResource, CatalogVehicle, ItemKind
 from app.resource_recommendations.queries import CustomerTurn
 from app.resource_recommendations.schemas import ResourceRecommendation
 from app.resource_recommendations.service import recommend_resources
@@ -22,6 +22,7 @@ CLIO_PDF = CatalogResource(
     id=UUID(int=6),
     title="Brochure Clio",
     description="Fiche et équipements Renault Clio",
+    formats=(ItemKind.DOCUMENT,),
     vehicle_id=CLIO,
     vehicle="Renault Clio",
 )
@@ -29,6 +30,7 @@ SANDERO_PDF = CatalogResource(
     id=UUID(int=7),
     title="Brochure Sandero",
     description="Équipements de la Dacia Sandero",
+    formats=(ItemKind.DOCUMENT,),
     vehicle_id=SANDERO,
     vehicle="Dacia Sandero",
 )
@@ -36,6 +38,7 @@ FINANCING = CatalogResource(
     id=UUID(int=8),
     title="Documents financement",
     description="Liste des justificatifs",
+    formats=(ItemKind.DOCUMENT,),
     vehicle_id=None,
     vehicle=None,
 )
@@ -46,6 +49,7 @@ EXPRESS_PHOTOS = CatalogResource(
     id=UUID(int=12),
     title="Photos Renault Express Van",
     description="Photos extérieures",
+    formats=(ItemKind.PHOTO,),
     vehicle_id=EXPRESS,
     vehicle="Renault Express Van",
 )
@@ -53,10 +57,75 @@ MASTER_PHOTOS = CatalogResource(
     id=UUID(int=13),
     title="Photos Renault Master",
     description="Photos extérieures",
+    formats=(ItemKind.PHOTO,),
     vehicle_id=MASTER,
     vehicle="Renault Master",
 )
 PHOTO_CATALOG = (EXPRESS_PHOTOS, MASTER_PHOTOS)
+# Metadata derived from the supplied Express Van brochure. The PDF remains outside Git.
+EXPRESS_BROCHURE = CatalogResource(
+    id=UUID(int=30),
+    title="Renault Express Van 2024",
+    description="Brochure française : transport, habitabilité, motorisations et dimensions.",
+    formats=(ItemKind.DOCUMENT,),
+    vehicle_id=EXPRESS,
+    vehicle="Renault Express Van",
+)
+CLIO_AUDIO = CatalogResource(
+    id=UUID(int=31),
+    title="Clio audio",
+    description="Présentation en note vocale",
+    formats=(ItemKind.AUDIO,),
+    vehicle_id=CLIO,
+    vehicle="Renault Clio",
+)
+
+
+def express_text(resource_number: int, title: str, description: str) -> CatalogResource:
+    return CatalogResource(
+        id=UUID(int=resource_number),
+        title=title,
+        description=description,
+        formats=(ItemKind.TEXT,),
+        vehicle_id=EXPRESS,
+        vehicle="Renault Express Van",
+    )
+
+
+EXPRESS_INFO = express_text(
+    32,
+    "Express Van 2024 — Infos véhicule",
+    "Résumé écrit du fourgon et de son espace de chargement. "
+    "Le catalogue indique jusqu’à 3,7 m³ selon la configuration et une ouverture latérale de 716 mm.",
+)
+EXPRESS_CASH_PRICE = express_text(
+    33,
+    "Express Van 2024 — Prix au comptant",
+    "Donnée fictive de test : 165 000 DH TTC pour un achat comptant (cash).",
+)
+EXPRESS_PERSONAL_PAPERS = express_text(
+    34,
+    "Express Van — Pièces pour achat comptant particulier",
+    "Checklist fictive de test : copie de la CIN et justificatif de domicile pour un particulier.",
+)
+EXPRESS_COMPANY_PAPERS = express_text(
+    35,
+    "Express Van — Pièces pour achat comptant société",
+    "Checklist fictive de test : registre de commerce, ICE et CIN du représentant de la société.",
+)
+EXPRESS_CATALOG = (
+    *PHOTO_CATALOG, EXPRESS_BROCHURE, EXPRESS_INFO, EXPRESS_CASH_PRICE,
+    EXPRESS_PERSONAL_PAPERS, EXPRESS_COMPANY_PAPERS, FINANCING, SANDERO_PDF,
+)
+EXPRESS_INTERIOR_PHOTOS = CatalogResource(
+    id=UUID(int=36),
+    title="Photos intérieures Renault Express Van",
+    description="Photos du poste de conduite et de l’espace de chargement.",
+    formats=(ItemKind.PHOTO,),
+    vehicle_id=EXPRESS,
+    vehicle="Renault Express Van",
+)
+EXPRESS_PHOTO_CATALOG = (*EXPRESS_CATALOG, EXPRESS_INTERIOR_PHOTOS)
 GREETINGS = tuple(
     {"speaker": "inbound", "text": text}
     for text in (
@@ -211,7 +280,253 @@ CASES = (
         ),
         catalog=PHOTO_CATALOG,
     ),
+    Case(
+        "vehicle_correction_in_one_message",
+        "Pas la Clio, envoyez la brochure Sandero",
+        output("resource_request", SANDERO, SANDERO_PDF.id) | {"vehicle_evidence": "Sandero"},
+        output("resource_request", SANDERO, SANDERO_PDF.id),
+    ),
+    Case(
+        "clio_voice_format_wrong_model_pick",
+        "بغيت تقديم ديال كليو فويس",
+        {
+            "intent": "resource_request",
+            "vehicle_id": str(CLIO),
+            "human_assistance_required": False,
+            "vehicle_evidence": "كليو فويس",
+            "requested_items": [{
+                "vehicle_id": str(CLIO),
+                "topic": "vehicle presentation",
+                "format": "audio",
+                "candidate_resource_ids": [str(CLIO_PDF.id)],
+            }],
+        },
+        output("resource_request", CLIO),
+        source="voice_transcript",
+        catalog=(*CATALOG, CLIO_AUDIO),
+    ),
+    Case(
+        "clio_voice_format_correct_model_pick",
+        "بغيت تقديم ديال كليو فويس",
+        {
+            "intent": "resource_request",
+            "vehicle_id": str(CLIO),
+            "human_assistance_required": False,
+            "vehicle_evidence": "كليو",
+            "requested_items": [{
+                "vehicle_id": str(CLIO),
+                "topic": "vehicle presentation",
+                "format": "audio",
+                "candidate_resource_ids": [str(CLIO_PDF.id), str(CLIO_AUDIO.id)],
+            }],
+        },
+        output("resource_request", CLIO, CLIO_AUDIO.id),
+        source="voice_transcript",
+        catalog=(*CATALOG, CLIO_AUDIO),
+    ),
+    Case(
+        "express_dimensions_pdf",
+        "Sift lia PDF dyal Express Van li fih les dimensions de chargement.",
+        output("resource_request", EXPRESS, EXPRESS_BROCHURE.id),
+        output("resource_request", EXPRESS, EXPRESS_BROCHURE.id),
+        catalog=EXPRESS_CATALOG,
+    ),
+    Case(
+        "express_voice_format_wrong_model_pick",
+        "بغيت تقديم ديال إكسبريس فويس",
+        {
+            "intent": "resource_request",
+            "vehicle_id": str(EXPRESS),
+            "human_assistance_required": False,
+            "vehicle_evidence": "إكسبريس",
+            "requested_items": [{
+                "vehicle_id": str(EXPRESS),
+                "topic": "vehicle presentation",
+                "format": "audio",
+                "candidate_resource_ids": [str(EXPRESS_BROCHURE.id)],
+            }],
+        },
+        output("resource_request", EXPRESS),
+        source="voice_transcript",
+        catalog=EXPRESS_CATALOG,
+    ),
+    Case(
+        "express_photos_and_brochure",
+        "Envoyez les photos et la brochure de l'Express Van.",
+        {
+            "intent": "resource_request",
+            "vehicle_id": str(EXPRESS),
+            "human_assistance_required": False,
+            "requested_items": [
+                {
+                    "vehicle_id": str(EXPRESS),
+                    "topic": "exterior photos",
+                    "format": "photo",
+                    "candidate_resource_ids": [str(EXPRESS_BROCHURE.id), str(EXPRESS_PHOTOS.id)],
+                },
+                {
+                    "vehicle_id": str(EXPRESS),
+                    "topic": "vehicle brochure",
+                    "format": "document",
+                    "candidate_resource_ids": [str(EXPRESS_PHOTOS.id), str(EXPRESS_BROCHURE.id)],
+                },
+            ],
+        },
+        output("resource_request", EXPRESS, EXPRESS_PHOTOS.id, EXPRESS_BROCHURE.id),
+        catalog=EXPRESS_CATALOG,
+    ),
+    Case(
+        "express_corrects_sandero",
+        "Pas la Sandero, envoyez le PDF Express Van.",
+        output("resource_request", EXPRESS, EXPRESS_BROCHURE.id) | {"vehicle_evidence": "Express Van"},
+        output("resource_request", EXPRESS, EXPRESS_BROCHURE.id),
+        catalog=EXPRESS_CATALOG,
+    ),
+    Case(
+        "express_implicit_engine_brochure",
+        "صيفط ليا بروشور فيه الموتورات ديالو",
+        output("resource_request", EXPRESS, EXPRESS_BROCHURE.id),
+        output("resource_request", EXPRESS, EXPRESS_BROCHURE.id),
+        earlier=({"speaker": "inbound", "text": "Je cherche un Renault Express Van."},),
+        catalog=EXPRESS_CATALOG,
+    ),
+    Case(
+        "express_no_photos_in_brochure_request",
+        "Juste la brochure PDF Express Van, sans les photos séparées.",
+        output("resource_request", EXPRESS, EXPRESS_BROCHURE.id),
+        output("resource_request", EXPRESS, EXPRESS_BROCHURE.id),
+        catalog=EXPRESS_CATALOG,
+    ),
+    Case(
+        "express_written_vehicle_info",
+        "Un résumé écrit des infos Express Van svp.",
+        output("resource_request", EXPRESS, EXPRESS_INFO.id),
+        output("resource_request", EXPRESS, EXPRESS_INFO.id),
+        catalog=EXPRESS_CATALOG,
+    ),
+    Case(
+        "express_cash_price",
+        "Ch7al taman Express Van cash ?",
+        output("resource_request", EXPRESS, EXPRESS_CASH_PRICE.id),
+        output("resource_request", EXPRESS, EXPRESS_CASH_PRICE.id),
+        catalog=EXPRESS_CATALOG,
+    ),
+    Case(
+        "express_personal_cash_papers",
+        "شنو الوراق باش نشري إكسبريس كاش باسمي؟",
+        output("resource_request", EXPRESS, EXPRESS_PERSONAL_PAPERS.id)
+        | {"vehicle_evidence": "إكسبريس"},
+        output("resource_request", EXPRESS, EXPRESS_PERSONAL_PAPERS.id),
+        catalog=EXPRESS_CATALOG,
+    ),
+    Case(
+        "express_company_cash_papers",
+        "Quelles pièces pour acheter un Express Van au comptant au nom de ma société ?",
+        output("resource_request", EXPRESS, EXPRESS_COMPANY_PAPERS.id),
+        output("resource_request", EXPRESS, EXPRESS_COMPANY_PAPERS.id),
+        catalog=EXPRESS_CATALOG,
+    ),
+    Case(
+        "express_financing_papers",
+        "Pour Express Van, envoyez la liste des justificatifs de crédit.",
+        {
+            "intent": "resource_request",
+            "vehicle_id": str(EXPRESS),
+            "human_assistance_required": False,
+            "requested_items": [{
+                "vehicle_id": str(EXPRESS),
+                "topic": "financing documents",
+                "format": "document",
+                "candidate_resource_ids": [str(FINANCING.id)],
+            }],
+        },
+        output("resource_request", EXPRESS, FINANCING.id),
+        catalog=EXPRESS_CATALOG,
+    ),
+    Case(
+        "express_cash_price_and_papers",
+        "Sift lia taman cash w les papiers pour acheter en tant que particulier.",
+        output("resource_request", EXPRESS, EXPRESS_CASH_PRICE.id, EXPRESS_PERSONAL_PAPERS.id),
+        output("resource_request", EXPRESS, EXPRESS_CASH_PRICE.id, EXPRESS_PERSONAL_PAPERS.id),
+        earlier=({"speaker": "inbound", "text": "Je cherche un Renault Express Van."},),
+        catalog=EXPRESS_CATALOG,
+    ),
+    Case(
+        "express_exterior_photos_arabizi",
+        "3afak sift lia tsawer dyal Express Van mn barra.",
+        output("resource_request", EXPRESS, EXPRESS_PHOTOS.id),
+        output("resource_request", EXPRESS, EXPRESS_PHOTOS.id),
+        catalog=EXPRESS_PHOTO_CATALOG,
+    ),
+    Case(
+        "express_cargo_photos_darija",
+        "عافاك صيفط ليا تصاور ديال بلاصة الشحن فإكسبريس.",
+        output("resource_request", EXPRESS, EXPRESS_INTERIOR_PHOTOS.id)
+        | {"vehicle_evidence": "إكسبريس"},
+        output("resource_request", EXPRESS, EXPRESS_INTERIOR_PHOTOS.id),
+        catalog=EXPRESS_PHOTO_CATALOG,
+    ),
+    Case(
+        "express_both_photo_sets_arabizi",
+        "Bghit tsawer dyal Express Van mn dakhel w mn barra, bla PDF.",
+        output("resource_request", EXPRESS, EXPRESS_INTERIOR_PHOTOS.id, EXPRESS_PHOTOS.id),
+        output("resource_request", EXPRESS, EXPRESS_INTERIOR_PHOTOS.id, EXPRESS_PHOTOS.id),
+        catalog=EXPRESS_PHOTO_CATALOG,
+    ),
+    Case(
+        "express_implicit_cabin_photos_darija",
+        "واش عندك تصاور ديالها من الداخل؟",
+        output("resource_request", EXPRESS, EXPRESS_INTERIOR_PHOTOS.id),
+        output("resource_request", EXPRESS, EXPRESS_INTERIOR_PHOTOS.id),
+        earlier=({"speaker": "inbound", "text": "كنقلب على رونو إكسبريس باش نخدم فالتوصيل."},),
+        catalog=EXPRESS_PHOTO_CATALOG,
+    ),
+    Case(
+        "express_missing_cargo_photos_arabizi",
+        "Sift lia tsawer dyal blaset chargement f Express Van.",
+        {
+            "intent": "resource_request",
+            "vehicle_id": str(EXPRESS),
+            "human_assistance_required": False,
+            "requested_items": [{
+                "vehicle_id": str(EXPRESS),
+                "topic": "cargo-area photos",
+                "format": "photo",
+                "candidate_resource_ids": [str(EXPRESS_INTERIOR_PHOTOS.id), str(EXPRESS_PHOTOS.id)],
+            }],
+        },
+        output("resource_request", EXPRESS),
+        removed=(EXPRESS_INTERIOR_PHOTOS.id,),
+        catalog=EXPRESS_PHOTO_CATALOG,
+    ),
+    Case(
+        "express_or_master_ambiguous_photos_darija",
+        "عافاك صيفط ليا تصاور ديال داك الفان من برا.",
+        output("ambiguous", human=True),
+        output("ambiguous", human=True),
+        earlier=({"speaker": "inbound", "text": "باقي ما ختاريتش بين إكسبريس وماستر."},),
+        catalog=EXPRESS_PHOTO_CATALOG,
+    ),
 )
+
+
+def mock_proposal(case: Case) -> dict[str, object]:
+    """Express older fixture picks as one deliverable per pick."""
+    proposal = dict(case.proposal)
+    if "requested_items" in proposal:
+        return proposal
+    offered = {str(entry.id): entry for entry in case.catalog}
+    proposal["requested_items"] = [
+        {
+            "vehicle_id": str(entry.vehicle_id) if entry and entry.vehicle_id else None,
+            "topic": entry.title if entry else "unavailable fixture resource",
+            "format": entry.formats[0] if entry and entry.formats else None,
+            "candidate_resource_ids": [resource_id],
+        }
+        for resource_id in proposal.pop("recommended_resource_ids")
+        for entry in (offered.get(resource_id),)
+    ]
+    return proposal
 
 
 def run_case(case: Case, *, raw: str | None = None) -> ResourceRecommendation:
@@ -250,8 +565,8 @@ def run_case(case: Case, *, raw: str | None = None) -> ResourceRecommendation:
         assert context["resources"] == [item.model_dump(mode="json") for item in case.catalog]
         assert context["vehicle_catalog"] == [item.model_dump(mode="json") for item in vehicles.values()]
         assert payload["thinking"] == {"type": "disabled"}
-        assert payload["max_tokens"] == 512
-        content = json.dumps(case.proposal) if raw is None else raw
+        assert payload["max_tokens"] == 1024
+        content = json.dumps(mock_proposal(case)) if raw is None else raw
         return httpx.Response(
             200, json={"choices": [{"finish_reason": "stop", "message": {"content": content}}]}
         )

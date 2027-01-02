@@ -3,22 +3,38 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.resource_library.schemas import ItemKind
+
 MAX_RECOMMENDATIONS = 5
+MAX_CANDIDATES_PER_ITEM = 3
 CatalogID = Annotated[UUID, Field(strict=False)]
 
 
-class ResourceRecommendation(BaseModel):
+class RecommendationIntent(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     intent: Literal[
         "resource_request", "vehicle_comparison", "ambiguous", "human_assistance", "other"
     ]
     vehicle_id: CatalogID | None
-    recommended_resource_ids: list[CatalogID] = Field(max_length=MAX_RECOMMENDATIONS)
     human_assistance_required: bool
 
 
-class RecommendationProposal(ResourceRecommendation):
+class ResourceRecommendation(RecommendationIntent):
+    recommended_resource_ids: list[CatalogID] = Field(max_length=MAX_RECOMMENDATIONS)
+
+
+class RequestedItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    vehicle_id: CatalogID | None
+    topic: str = Field(min_length=1, max_length=120, pattern=r"\S")
+    format: Annotated[ItemKind, Field(strict=False)] | None
+    candidate_resource_ids: list[CatalogID] = Field(max_length=MAX_CANDIDATES_PER_ITEM)
+
+
+class RecommendationProposal(RecommendationIntent):
+    requested_items: list[RequestedItem] = Field(max_length=MAX_RECOMMENDATIONS)
     vehicle_evidence: str | None = Field(default=None, min_length=1, max_length=360)
 
 
