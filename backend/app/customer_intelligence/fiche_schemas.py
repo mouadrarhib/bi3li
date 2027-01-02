@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints,
 
 from app.customer_intelligence.outcomes import ProcessingOutcome
 from app.customer_intelligence.sales_schemas import SalesAssistance
+from app.customer_intelligence.schemas import SupportingDocumentStatus, SupportingDocumentType
 
 type FactValue = str | int | bool | list[str]
 type EvidenceMode = Literal["explicit", "inferred", "question", "planned"]
@@ -39,6 +40,8 @@ class FicheFact(BaseModel):
     value: FactValue | None = None
     currency: Literal["MAD"] | None = None
     catalog_vehicle_id: UUID | None = None
+    document_type: SupportingDocumentType | None = None
+    document_status: SupportingDocumentStatus | None = None
 
 
 class FicheObservation(FicheFact):

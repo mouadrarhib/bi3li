@@ -22,6 +22,14 @@ def test_recommendations(case):
     assert run_case(case).model_dump(mode="json") == case.expected
 
 
+EMPTY_PROPOSAL = {
+    "intent": "other",
+    "vehicle_id": None,
+    "human_assistance_required": False,
+    "requested_items": [],
+}
+
+
 @pytest.mark.parametrize(
     "raw",
     [
@@ -32,13 +40,34 @@ def test_recommendations(case):
             '{"intent":"other","intent":"resource_request","vehicle_id":null,'
             '"recommended_resource_ids":[],"human_assistance_required":false}'
         ),
-        json.dumps(output("other") | {"reply": "Bonjour"}),
-        json.dumps(output("other") | {"human_assistance_required": "false"}),
-        json.dumps(output("other") | {"vehicle_id": "Clio"}),
-        json.dumps(output("other") | {"recommended_resource_ids": [str(CLIO)] * 6}),
-        json.dumps(output("other") | {"recommended_resource_ids": str(CLIO)}),
-        json.dumps(output("other") | {"recommended_resource_ids": [True]}),
-        json.dumps(output("other") | {"intent": "send_whatsapp"}),
+        json.dumps(EMPTY_PROPOSAL | {"reply": "Bonjour"}),
+        json.dumps(EMPTY_PROPOSAL | {"human_assistance_required": "false"}),
+        json.dumps(EMPTY_PROPOSAL | {"vehicle_id": "Clio"}),
+        json.dumps(EMPTY_PROPOSAL | {"requested_items": [{}] * 6}),
+        json.dumps(EMPTY_PROPOSAL | {"requested_items": "audio"}),
+        json.dumps(EMPTY_PROPOSAL | {"intent": "send_whatsapp"}),
+        json.dumps({"intent": "other", "vehicle_id": None, "human_assistance_required": False}),
+        json.dumps({
+            "intent": "other", "vehicle_id": None, "human_assistance_required": False,
+            "requested_items": [{
+                "vehicle_id": None, "topic": "presentation", "format": "voice",
+                "candidate_resource_ids": [],
+            }],
+        }),
+        json.dumps({
+            "intent": "other", "vehicle_id": None, "human_assistance_required": False,
+            "requested_items": [{
+                "vehicle_id": None, "topic": "presentation", "format": "audio",
+                "candidate_resource_ids": [str(CLIO_PDF.id)] * 4,
+            }],
+        }),
+        json.dumps({
+            "intent": "other", "vehicle_id": None, "human_assistance_required": False,
+            "requested_items": [{
+                "vehicle_id": None, "topic": "presentation", "format": "audio",
+                "candidate_resource_ids": [True],
+            }],
+        }),
     ],
 )
 def test_rejects_invalid_json_contract(raw):

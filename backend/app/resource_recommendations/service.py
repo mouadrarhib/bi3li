@@ -1,4 +1,5 @@
 import json
+import re
 from typing import Literal, Protocol
 from uuid import UUID
 
@@ -19,12 +20,12 @@ from app.customer_intelligence.views import (
 from app.resource_library.queries import catalog_vehicles, owned_vehicle
 from app.resource_library.schemas import CatalogResource
 from app.resource_library.service import ResourceLibrary
-from app.resource_library.vehicle_resolution import reference_matches
+from app.resource_library.vehicle_resolution import catalog_matches, reference_matches
 from app.resource_recommendations import queries
 from app.resource_recommendations.prompts import RECOMMEND_RESOURCES
 from app.resource_recommendations.schemas import (
-    MAX_RECOMMENDATIONS,
     RecommendationProposal,
+    RequestedItem,
     ResourceRecommendation,
 )
 from app.whatsapp.media import MediaStorage
@@ -32,6 +33,11 @@ from app.whatsapp.media import MediaStorage
 CATALOG_LIMIT = 60
 MAX_OUTPUT_BYTES = 4_096
 
+
+_REJECTED_MODEL = re.compile(
+    r"^\s*(?:non\s+pas|pas|not)\s+(?:(?:la|le|les|the)\s+)?([^,;.!?]+)[,;.!?]\s*",
+    re.IGNORECASE,
+)
 
 class RecommendationProvider(Protocol):
     def complete_json(
@@ -92,12 +98,18 @@ def recommend_resources(
 
     with ai_scope(user_id, "resource_recommendation"):
         completion = provider.complete_json(
-            RECOMMEND_RESOURCES, context, max_tokens=512, thinking="disabled"
+            RECOMMEND_RESOURCES, context, max_tokens=1024, thinking="disabled"
         )
     proposal = _parse(completion.raw_json)
-    result = ResourceRecommendation.model_validate(proposal.model_dump(exclude={"vehicle_evidence"}))
+    result = ResourceRecommendation(
+        intent=proposal.intent,
+        vehicle_id=proposal.vehicle_id,
+        human_assistance_required=proposal.human_assistance_required,
+        recommended_resource_ids=[],
+    )
     offered = {entry.id: entry for entry in catalog}
     vehicle_id = result.vehicle_id
+    requested_items = proposal.requested_items
     if result.intent in {"ambiguous", "vehicle_comparison"} or vehicle_id not in vehicles:
         result.vehicle_id = None
     elif vehicle_id is not None:
@@ -105,10 +117,22 @@ def recommend_resources(
             entry["vehicle"] for entry in context.get("previously_sent", []) if entry.get("quoted")
         }
         verified = catalog_ids_for_message(state, message_id)
+        evidence_text = turn.text
+        rejected = _REJECTED_MODEL.match(turn.text)
+        if rejected is not None:
+            rejected_label = " ".join(rejected[1].casefold().split())
+            rejected_ids = {
+                vehicle.id for vehicle in vehicles.values()
+                if rejected_label in {vehicle.name.casefold(), vehicle.model.casefold()}
+            }
+            remaining_text = turn.text[rejected.end():]
+            if len(rejected_ids) == 1 and catalog_matches(remaining_text, vehicles) - rejected_ids:
+                # Check the cited model in the affirmative part of the correction.
+                evidence_text = remaining_text
         if not reference_matches(
             vehicle_id,
             proposal.vehicle_evidence,
-            turn.text,
+            evidence_text,
             vehicles,
             verified=verified,
             excluded=catalog_exclusions_for_message(state, message_id),
@@ -120,7 +144,7 @@ def recommend_resources(
             ),
         ):
             result.vehicle_id = None
-            result.recommended_resource_ids = []
+            requested_items = []
             if result.intent != "human_assistance":
                 result.intent = "ambiguous"
 
@@ -136,16 +160,17 @@ def recommend_resources(
             if vehicle is None or vehicle.archived:
                 result.vehicle_id = None
 
-        selected = [
-            resource_id
-            for resource_id in dict.fromkeys(result.recommended_resource_ids)
-            if resource_id in offered and _compatible(result, offered[resource_id])
-        ]
+        selected: dict[UUID, None] = {}
+        for item in requested_items:
+            for candidate in item.candidate_resource_ids:
+                if candidate in offered and _compatible(result, item, offered[candidate]):
+                    selected[candidate] = None
+                    break
         available = (
             {
                 entry.id
                 for entry in ResourceLibrary(db, user_id).recommendation_catalog(
-                    storage, limit=MAX_RECOMMENDATIONS, ids=selected
+                    storage, limit=len(selected), ids=list(selected)
                 )
                 if entry == offered.get(entry.id)
             }
@@ -158,6 +183,8 @@ def recommend_resources(
                     (message_id, AssistanceReason.SALESPERSON_REVIEW)
                 }, latest=True,
             )
+    # Revalidation can remove a choice. A lower-ranked alternative has not been
+    # verified to cover the same specific content as the chosen resource.
     result.recommended_resource_ids = [
         resource_id for resource_id in selected if resource_id in available
     ]
@@ -166,11 +193,14 @@ def recommend_resources(
     return result
 
 
-def _compatible(result: ResourceRecommendation, entry: CatalogResource) -> bool:
+def _compatible(
+    result: ResourceRecommendation, item: RequestedItem, entry: CatalogResource
+) -> bool:
     if result.intent in {"ambiguous", "other"}:
         return False
     return (
-        entry.vehicle_id is None
-        or result.intent == "vehicle_comparison"
-        or entry.vehicle_id == result.vehicle_id
+        (entry.vehicle_id is None or entry.vehicle_id == item.vehicle_id)
+        and (item.vehicle_id is None or result.intent == "vehicle_comparison"
+             or item.vehicle_id == result.vehicle_id)
+        and (item.format is None or item.format in entry.formats)
     )

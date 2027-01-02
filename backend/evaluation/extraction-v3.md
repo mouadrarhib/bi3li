@@ -6,6 +6,20 @@ The schema describes the response, not the context or the database. It is not
 sent with the prompt. Configuration selects one protocol before the request.
 V3 changes extraction only. A reply recommendation is a separate existing stage.
 
+For new payment, purchase detail and timing observations, `owner_level` can
+disambiguate the `on` anchor. A vehicle anchor with `purchase` resolves to its
+parent. A `vehicle` level requires an actual vehicle anchor. Corrections inherit
+their target's owner. City observations may declare `revision_basis` as
+`assertion`, `correction` or `move`. An assertion cannot replace a prior city.
+The latter two require a correction target. Earlier responses without these
+attributes retain their original interpretation.
+
+Customer-reported supporting documents can carry an optional pair of
+`document_type` and `document_status`. The status distinguishes possession,
+absence and a plan to obtain the document. The original quote and purchase
+scope remain part of the observation. This is customer-reported evidence and
+does not set the salesperson's document verification status.
+
 ## Automotive completeness examples
 
 Given `v1` = Express and `v2` = Master in the same plan, quantities and uses

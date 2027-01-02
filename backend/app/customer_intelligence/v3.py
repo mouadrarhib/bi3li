@@ -105,6 +105,9 @@ class _Compiler:
                 raise ValueError("Vehicle quote is not verbatim")
         op = message.model_dump(include={"source_message_id", "source_part", "revision"})
         mode = item.pop("mode")
+        if mode == "inferred" and item.get("field") == "interest_level":
+            # A purchase inquiry is evidence of intent, without an intensity rating.
+            return []
         op.update(
             operation_id=alias,
             subject=item.pop("by"),
@@ -123,6 +126,27 @@ class _Compiler:
 
         on = item.pop("on", None)
         scope = self.scopes[on] if on else self._implicit_scope(category, item)
+        # A vehicle can anchor evidence for its parent purchase. Resolve only
+        # the explicit level, never guess a purchase from the number of vehicles.
+        level = item.pop("owner_level", None)
+        if level is not None:
+            if item.get("field") not in {
+                "payment_method", "budget_min", "budget_max", "down_payment", "monthly_payment",
+                "financing_duration", "eligibility_support", "intended_usage",
+            } and item.get("kind") not in TIMELINE:
+                raise ValueError("Owner level is unsupported for this observation")
+            if not on or "correct" in item:
+                raise ValueError("An explicit owner level needs a direct anchor")
+            if level == "purchase":
+                scope = _scope(scope["opportunity_id"])
+            elif "vehicle_id" not in scope:
+                raise ValueError("A purchase cannot identify a specific vehicle")
+        revision = item.pop("revision_basis", None)
+        if revision == "assertion":
+            # A bare assertion cannot supersede another city.
+            item.pop("correct", None)
+        elif revision and "correct" not in item:
+            raise ValueError("City replacement requires the current fact handle")
         local = {"local": alias}
         result = []
         if category == "vehicle" and (item.get("correct") or (on and on.startswith("v"))):

@@ -71,6 +71,14 @@ def summarize(cases, rows: list[dict], budget: Budget) -> dict:
             sum(step["exact"] for row in rows for step in row.get("checkpoints", [])),
             total_turns,
         ],
+        "api_checkpoints_reviewed_wording": [
+            sum(step["reviewed_wording_exact"] for row in rows for step in row.get("checkpoints", [])),
+            total_turns,
+        ],
+        "final_fields_reviewed_wording": [
+            sum(len(row["reviewed_final_differences"]["matched"]) for row in rows),
+            sum(len(expected) for expected, _ in projected),
+        ],
         "final_api_exact": [
             sum(
                 len(row.get("checkpoints", [])) == len(case.turns)

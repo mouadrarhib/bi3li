@@ -339,11 +339,42 @@ def differences(expected: list[Mark], actual: list[Mark]) -> dict:
     }
 
 
+# Reviewed equivalents for the frozen synthetic conversation. Match the whole
+# mark so credit cannot transfer to another owner, source turn or evidence state.
+def reviewed_wording_differences(case: FicheCase, expected: list[Mark], actual: list[Mark]) -> dict:
+    if case.name != "fiche-finance-holdout":
+        return differences(expected, actual)
+    equivalents = {}
+    for turn, field, wanted, found in (
+        (2, "eligibility_support", "عندي شهادة عمل", "شهادة عمل"),
+        (5, "salesperson_reported_progress", "J’ai enregistré la commande",
+         "J’ai enregistré la commande dans notre registre"),
+    ):
+        expected_mark = Mark(turn, "p2", field, value_key(field, wanted))
+        actual_mark = replace(expected_mark, value=value_key(field, found))
+        if expected_mark in expected:
+            equivalents[actual_mark] = expected_mark
+    return differences(expected, [equivalents.get(mark, mark) for mark in actual])
+
+
+def _wording_key(mark: Mark) -> Mark:
+    """Ignore leading French articles only on descriptive labels."""
+    if mark.field not in {"profession", "intended_usage"}:
+        return mark
+    value = json.loads(mark.value)
+    if isinstance(value, str):
+        article, _, noun = value.partition(" ")
+        if article.casefold() in {"le", "la", "les"} and noun:
+            return replace(mark, value=value_key(mark.field, noun))
+    return mark
+
+
 def metrics(comparisons: list[tuple[list[Mark], list[Mark]]]) -> dict:
     def scores(fields: set[str]) -> dict:
         totals = {}
         for name, project in (
             ("exact", lambda mark: mark),
+            ("article_normalized", _wording_key),
             ("value", lambda mark: (mark.turn, mark.field, mark.value)),
             ("ownership", lambda mark: (mark.turn, mark.field, mark.owner)),
         ):
@@ -366,6 +397,7 @@ def metrics(comparisons: list[tuple[list[Mark], list[Mark]]]) -> dict:
     observed = {mark.field for pair in comparisons for side in pair for mark in side}
     known = set().union(*CATEGORIES.values())
     return {
+        "overall": scores(observed),
         "by_field": {field: scores({field}) for field in sorted(known | observed)},
         "by_category": {name: scores(fields) for name, fields in CATEGORIES.items()}
         | {"other": scores(observed - known)},

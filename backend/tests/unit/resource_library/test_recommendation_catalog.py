@@ -51,6 +51,8 @@ def test_catalog_requires_an_available_item_and_falls_back_to_category(tmp_path)
         (old, uuid4(), "text", None, None, None, None),
         (old, uuid4(), "text", None, None, None, None),
         (photo, media_id, "photo", "image/jpeg", 5, "Dacia", "Sandero"),
+        (photo, uuid4(), "text", None, None, "Dacia", "Sandero"),
+        (photo, uuid4(), "audio", "audio/ogg", 5, "Dacia", "Sandero"),
         (missing, uuid4(), "photo", "image/jpeg", 5, None, None),
         (changed_size, media_id, "photo", "image/jpeg", 99, None, None),
     ]
@@ -59,4 +61,5 @@ def test_catalog_requires_an_available_item_and_falls_back_to_category(tmp_path)
 
     assert [entry.id for entry in catalog] == [old.id, photo.id]
     assert [entry.description for entry in catalog] == ["Existing category", "Interior photos"]
+    assert [entry.formats for entry in catalog] == [("text",), ("photo", "text")]
     assert catalog[1].vehicle == "Dacia Sandero" and catalog[1].vehicle_id == vehicle_id

@@ -520,6 +520,16 @@
           "pattern": "^[^\\x00]+$",
           "title": "Value",
           "type": "string"
+        },
+        "revision_basis": {
+          "default": null,
+          "enum": [
+            "assertion",
+            "correction",
+            "move"
+          ],
+          "title": "Revision Basis",
+          "type": "string"
         }
       },
       "required": [
@@ -1477,6 +1487,15 @@
           ],
           "default": null,
           "title": "On"
+        },
+        "owner_level": {
+          "default": null,
+          "enum": [
+            "purchase",
+            "vehicle"
+          ],
+          "title": "Owner Level",
+          "type": "string"
         }
       },
       "required": [
@@ -2014,6 +2033,15 @@
           ],
           "default": null,
           "title": "On"
+        },
+        "owner_level": {
+          "default": null,
+          "enum": [
+            "purchase",
+            "vehicle"
+          ],
+          "title": "Owner Level",
+          "type": "string"
         }
       },
       "required": [
@@ -2210,6 +2238,15 @@
           ],
           "default": null,
           "title": "On"
+        },
+        "owner_level": {
+          "default": null,
+          "enum": [
+            "purchase",
+            "vehicle"
+          ],
+          "title": "Owner Level",
+          "type": "string"
         }
       },
       "required": [
@@ -2511,6 +2548,15 @@
           ],
           "default": null,
           "title": "On"
+        },
+        "owner_level": {
+          "default": null,
+          "enum": [
+            "purchase",
+            "vehicle"
+          ],
+          "title": "Owner Level",
+          "type": "string"
         }
       },
       "required": [
@@ -3292,6 +3338,43 @@
           "title": "Value",
           "type": "string"
         },
+        "document_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "employment_certificate",
+                "employment_contract",
+                "income_proof",
+                "bank_statement",
+                "identity_document",
+                "other"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Document Type"
+        },
+        "document_status": {
+          "anyOf": [
+            {
+              "enum": [
+                "reported_available",
+                "reported_missing",
+                "planned"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Document Status"
+        },
         "on": {
           "anyOf": [
             {
@@ -3305,6 +3388,15 @@
           ],
           "default": null,
           "title": "On"
+        },
+        "owner_level": {
+          "default": null,
+          "enum": [
+            "purchase",
+            "vehicle"
+          ],
+          "title": "Owner Level",
+          "type": "string"
         }
       },
       "required": [

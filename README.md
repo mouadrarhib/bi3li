@@ -1652,6 +1652,12 @@ ranked resource-group UUIDs. An empty list means no eligible match was selected.
 An ambiguous request or a request that needs staff sets the assistance flag; the flag
 does not trigger an action. Invalid upstream completions return `502`.
 
+DeepSeek describes each requested deliverable with a topic, vehicle, format, and ranked
+candidate IDs. The backend selects the first eligible candidate per deliverable and
+deduplicates the results. A candidate must match the requested format and may be vehicle-specific or
+generally applicable. A pick that becomes unavailable is dropped during revalidation. Replay files must contain
+completions that use the structured requested-items contract.
+
 The model receives the customer turn, a bounded set of recent readable turns and older
 text or voice anchors, previously sent vehicle resource references, compact verified V2
 signals through that turn, and metadata for up to 60 recent eligible resources.

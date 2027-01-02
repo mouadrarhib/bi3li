@@ -128,6 +128,15 @@ def _observations(payload: object) -> tuple[type[Claim], ...]:
             )
         if "opportunity_id" in fields and model is not v2.ComparisonEvent:
             attributes["on"] = (Scope | None, None)
+        if model in (
+            v2.PaymentMethodFact, v2.MoneyFact, v2.FinancingDurationFact,
+            v2.ScopedPurchaseFact, v2.OpportunityEvent,
+        ):
+            attributes["owner_level"] = (Literal["purchase", "vehicle"], Field(default=None))
+        if model is v2.CityFact:
+            attributes["revision_basis"] = (
+                Literal["assertion", "correction", "move"], Field(default=None)
+            )
         if "vehicle_ids" in fields:
             attributes["vehicles"] = (list[Scope], Field(min_length=2, max_length=8))
         if "quotation_id" in fields:

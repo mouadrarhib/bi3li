@@ -197,6 +197,11 @@ manual-override checks inspect the API's linked history and hidden-by-override
 automatic value. Offline usage is unavailable, and offline timings measure local
 reconstruction and processing only.
 
+The financing holdout also reports a supplemental reviewed-wording score for
+two adjudicated text variants. It requires the same field, owner, source turn
+and evidence status. The strict results and pass criteria still use exact
+values.
+
 The command exits nonzero on an incomplete or mismatched run. The holdout
 target is at least 95% exact cases (3/3 at this size). Replay requires the
 complete first-attempt holdout report and matching frozen expectations. It
